@@ -1,5 +1,5 @@
 """SR-248, SR-250: with the owner's switch on, a proposed record that only repeats their words is
-approved on the judge model's clear verdict, without a question (``by: auto-model``; owner,
+approved on the judge model's plain "no", without a question (``by: auto-model``; owner,
 2027-01-01: "Haiku alone"). The model is a stub. What the decision model approved before stands."""
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "capture"))
 from iaso.api import open_core  # noqa: E402
+from iaso.contracts import DispatchError  # noqa: E402
 from iaso.understand import judge, verdict  # noqa: E402
 from understand import test_judge_cascade  # noqa: E402
 from understand.fakes import FakeDispatcher, as_worker  # noqa: E402
@@ -77,7 +78,7 @@ def model_for(*ids: str) -> FakeDispatcher:
 
 
 def asked(model: FakeDispatcher) -> list[str]:
-    return [r["id"] for job in model.jobs for r in job.inputs["records"]]
+    return [r["id"] for job in model.ran("judge") for r in job.inputs["records"]]
 
 
 # ---- SR-248 -------------------------------------------------------------------------------
@@ -94,45 +95,60 @@ def test_ex1_a_record_that_repeats_the_owner_is_approved_without_a_question(
         world: Path, monkeypatch: pytest.MonkeyPatch, record_id: str) -> None:
     core = configure(world)
     fast_track_on(core, monkeypatch)
-    _, _, applied = judged(core, [record_id], clear(record_id, confidence=0.9))   # at the bar
+    _, _, applied = judged(core, [record_id], clear(record_id))
     [approval] = approvals(applied)
     assert approval["by"] == "auto-model" and approval["session"] == SESSION
     assert approval["auto"] == {"model": "haiku", "model_version": "fake:haiku",
-                                "confidence": 0.9, "clear": True, "prompt_via": "hook"}
+                                "repeats": True, "clear": True, "prompt_via": "hook"}
     assert judge.open_questions(open_core(world), SESSION) == []
     write(world, applied)
     assert confirmation(world, record_id) == ("confirmed", "auto-model")
 
 
 @pytest.mark.sr("SR-248")
-@pytest.mark.parametrize("change", [
-    {"confidence": 0.89}, {"clear": False}, {"beyond": ["a dashboard"]},
-    {"contradicts": ["every page"]}, {"verdict": "beyond"}, {"assumptions": [
-        {"text": "only public pages", "reading": "narrows"}]}])
-def test_ex3_a_verdict_short_of_clear_at_the_bar_approves_nothing(
-        world: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any]) -> None:
+@pytest.mark.parametrize("question", ["repeats", "added"])
+@pytest.mark.parametrize("cases", [
+    [{"case": 1, "label": "yes"}], [], [{"case": 2, "label": "no"}],
+    [{"case": 1, "label": "no"}, {"case": 1, "label": "yes"}], DispatchError("run", "no answer")])
+def test_ex3_without_a_plain_no_nothing_is_approved_however_sure_the_judge_is(
+        world: Path, monkeypatch: pytest.MonkeyPatch, cases: Any,
+        question: str) -> None:
     core = configure(world)
     fast_track_on(core, monkeypatch)
     model = clear("SR-001")
-    model.script["judge"]["verdicts"][0].update(change)
+    model.script[question] = cases if isinstance(cases, Exception) else {"cases": cases}
     _, _, applied = judged(core, ["SR-001"], model)
-    assert approvals(applied) == []
+    assert approvals(applied) == [] and len(model.ran("judge")) == 1
 
 
 @pytest.mark.sr("SR-248")
-def test_the_owners_own_minimum_raises_the_bar(
+def test_the_judge_cannot_say_in_passing_that_a_record_only_repeats_the_owner(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     core = configure(world)
     fast_track_on(core, monkeypatch)
-    core.log_append("events", "config", {"by": "owner", "auto_approve": {
-        "enabled": True, "min_probability": 0.97}})
-    assert approvals(judged(core, ["SR-001"], clear("SR-001", confidence=0.95))[2]) == []
-    assert approvals(judged(core, ["SR-001"], clear("SR-001", confidence=0.97))[2])
+    model = FakeDispatcher({"judge": clear("SR-001").script["judge"]})
+    model.script["judge"]["verdicts"][0]["repeats"] = True
+    assert approvals(judged(core, ["SR-001"], model)[2]) == []
+
+
+@pytest.mark.sr("SR-248")
+def test_a_long_list_is_asked_ten_at_a_time_and_each_answer_is_its_own(
+        world: Path, monkeypatch: pytest.MonkeyPatch, write_record: Any) -> None:
+    core = configure(world)
+    fast_track_on(core, monkeypatch)
+    for n in range(2, 13):
+        write_record(world, requirement_text(n, f"Page {n} loads", f"Page {n} loads in two seconds",
+                                             intent=1, examples=(("a page", "asked", "it loads"),)))
+    ids = [f"SR-{n:03}" for n in range(1, 13)]
+    model = clear(*ids[:6], ids[11])
+    _, _, applied = judged(open_core(world), ids, model)
+    assert [len(j.inputs["records"]) for j in model.ran("repeats")] == [10, 2]
+    assert sorted(a["records"][0]["id"] for a in approvals(applied)) == [*ids[:6], ids[11]]
 
 
 @pytest.mark.sr("SR-251")
 @pytest.mark.parametrize(("case", "why"), [
-    ("no verdict", "without a question round"), ("unclear verdict", "without a question round"),
+    ("no verdict", "without a question round"), ("another verdict", "without a question round"),
     ("rejected since", "without a question round"), ("another version", "without a question round"),
     ("quote only", "without a question round"), ("switch off", "without the owner's config"),
     ("no prompt", "no earlier prompt"), ("its own message", "recorded itself"),
@@ -151,8 +167,8 @@ def test_an_approval_from_the_owners_words_is_checked_again_when_it_is_read(
     item = {"id": "SR-001", "hash": given["hash"]}
     if case == "no verdict":
         entries = [e for e in entries if e[0] != "verdict"]
-    elif case == "unclear verdict":
-        given["clear"] = False
+    elif case == "another verdict":
+        del given["repeats"]
     elif case == "another version":
         given["hash"] = "sha256:0"
     elif case == "quote only":

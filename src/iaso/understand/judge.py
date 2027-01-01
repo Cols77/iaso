@@ -497,8 +497,9 @@ def _limits_back(core: Any, session: str, limits: Mapping[str, Sequence[str]]) -
 
 def _clear(raw: Mapping[str, Any], payload: Mapping[str, Any], **extra: Any) -> dict[str, Any]:
     """The ``auto`` payload of an approval on the judge model's clear verdict."""
+    how = {"repeats": True} if payload.get("repeats") else {"confidence": payload["score"]}
     return {"model": payload["model"], "model_version": str(raw.get("judge") or payload["model"]),
-            "confidence": payload["score"], "clear": True, **extra}
+            **how, "clear": True, **extra}
 
 
 def _after_round(raw: Mapping[str, Any], payload: Mapping[str, Any]
@@ -1915,6 +1916,9 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                    "score": confidence if verdict == "supported" else 0,
                    "model": str(raw.get("model") or model), "premise_digest": digest}
         payload.update({k: bool(raw[k]) for k in ("clear", "answer_corrects") if k in raw})
+        if raw.get("repeats") is True:      # a plain yes or no (``repeats``): no confidence
+            payload.update(repeats=True)
+            del payload["score"]
         if item["id"] in limits:    # what the landing lists (``let_through.other_lines``)
             payload["limits"] = narrowing
         if item["id"] in in_sets:   # the set it was judged in: a send-back counts in that set

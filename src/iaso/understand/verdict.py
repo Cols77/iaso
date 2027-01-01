@@ -207,7 +207,15 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
     label = f"{getattr(dispatcher, 'name', 'model')}:{model}"
     questions: list[Any] = []
     unreachable = bool(gap)         # SR-359: a record too large is not the judge's fault
-    parts = _split(job, entries)       # SR-298: split before sending
+    from iaso.understand import repeats
+
+    plain = set() if gap else repeats.ask(core, job, entries, dispatcher, on_step)   # SR-248
+    # the answer's schema wants a confidence; a plain "no" gives none and ``apply`` logs none
+    verdicts += [{"id": i, "verdict": "supported", "confidence": 1, "clear": True,
+                  "repeats": True, "by": MODEL, "judge": label, "model": model}
+                 for i in sorted(plain)]
+    rest = [e for e in entries if str(e.get("id")) not in plain]
+    parts = _split(job, rest) if rest else []      # SR-298: split before sending
     for n, part in enumerate(parts):
         sub = dataclasses.replace(job, inputs={**job.inputs, "records": part})
         user = _dump(sub.inputs)
@@ -223,7 +231,8 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
         sent = {str(entry.get("id")) for entry in part}
         for raw in answer.get("verdicts") or ():
             if isinstance(raw, Mapping) and str(raw.get("id")) in sent:
-                verdicts.append({**raw, "by": MODEL, "judge": label, "model": model})
+                verdicts.append({**raw, "by": MODEL, "judge": label, "model": model,
+                                 "repeats": False})
         questions += answer.get("questions") or ()
         extra = {k: v for k, v in answer.items() if k not in ("verdicts", "questions")}
     if questions:

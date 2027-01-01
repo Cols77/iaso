@@ -110,7 +110,7 @@ def test_ex3_auto_approve_on_and_calibrated_confirms_with_the_judges_verdict(
     approvals = [e.payload for e in core.log_read("events", ["approval"])
                  if e.payload.get("by") == "auto-model"]
     assert len(approvals) == 2
-    assert approvals[0]["auto"]["confidence"] >= 0.9 and approvals[0]["auto"]["model_version"]
+    assert approvals[0]["auto"]["repeats"] is True and approvals[0]["auto"]["model_version"]
 
 
 @pytest.mark.sr("SR-248")

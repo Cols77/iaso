@@ -5,15 +5,15 @@ On while the latest ``config`` event says on, written by the owner: with no sess
 ``/iaso auto-approve on`` the prompt hook saw (``ownerconfig``, SR-115). ``config.yaml``'s
 ``auto_approve`` is a mirror: on without that event is off, and ``iaso validate`` warns.
 
-The judge model alone reads every record (owner, 2027-01-01); ``fast_track`` says whether a record
-it finds clear is approved there without a question (SR-248): a proposed INT or requirement whose
-every quote is verbatim in a prompt the prompt hook logged, when the verdict is ``supported``, says
-the intent is clear, finds nothing beyond or against the owner's words and is scored at or above
-the accept bar (0.9) and the owner's own minimum. Never: a record that ever had an approval, an
-edit of a confirmed record, a member of an escalated set or a prompt the prompt hook did not log
-(a message the agent recorded itself, R13 Q4). Such an approval is ``by: auto-model``, written by
-the worker only, hash-pinned like any approval, and re-checked against the logged verdict
-(``understand.recheck_model.from_words``).
+The judge model alone reads every record (owner, 2027-01-01); ``fast_track`` says whether one is
+approved without a question (SR-248): a proposed INT or requirement whose every quote is verbatim
+in a prompt the prompt hook logged, when that model answers two short questions
+(``understand.repeats``) with a plain "no": nothing against the owner's words, nothing new. No
+confidence is asked, so the owner's minimum applies to the older approvals only. Never: a record
+that ever had an approval, an edit of a confirmed record, a member of an escalated set or a prompt
+the prompt hook did not log (a message the agent recorded itself, R13 Q4). Such an approval is
+``by: auto-model``, written by the worker only, hash-pinned like any approval, and re-checked
+against the logged verdict (``understand.recheck_model.from_words``).
 
 ``recheck`` reads the ``by: auto-judge`` approvals the decision model gave until 2027-01-01: they
 stand as they were given, and no new one is written.
@@ -114,22 +114,25 @@ def _kind_threshold(calibration: LogEntry, kind: str) -> float | None:
 DECIDER_FLOOR = 0.9   # the old decision-model approvals' floor; nothing lowers it
 
 
-def fast_track(core: Core, record: Any, verdict: Mapping[str, Any]) -> bool:
-    """Whether the judge model's logged ``verdict`` (its payload) approves ``record`` without a
-    question (SR-248, SR-250): the owner's switch on, the verdict clear at or above the bar, the
-    premise the owner's verified words, and a proposed record never approved before and in no
-    escalated set."""
+def may_fast_track(core: Core) -> Callable[[Any], bool]:
+    """Whether a record may be approved without a question (SR-248, SR-250): the owner's switch
+    on, and a proposed intent or requirement never approved before and in no escalated set."""
     from iaso.capture.spec import escalated_ids
     from iaso.understand.claim import approved_before
-    from iaso.understand.recheck_model import accept_bar, request_clear
 
-    state = auto_approve_state(core)
-    return (state.effective and record.kind in CLAIM_KIND
-            and request_clear(verdict, max(accept_bar(core), state.min_probability))
-            and core.status([record.id])[record.id].confirmation == "proposed"
-            and record.id not in escalated_ids(core)
-            and verdict.get("premise") != "quote-only"
-            and record.id not in approved_before(core))
+    if not auto_approve_state(core).effective:
+        return lambda record: False
+    barred = {*escalated_ids(core), *approved_before(core)}
+    return lambda record: (record.kind in CLAIM_KIND and record.id not in barred and
+                           core.status([record.id])[record.id].confirmation == "proposed")
+
+
+def fast_track(core: Core, record: Any, verdict: Mapping[str, Any]) -> bool:
+    """Whether the judge model's logged ``verdict`` (its payload) approves ``record`` without a
+    question: it found that the record only repeats the owner's verified words (``repeats``)."""
+    from iaso.understand.recheck_model import repeats
+
+    return repeats(verdict) and may_fast_track(core)(record)
 
 
 # the one refusal that rests on ``escalated`` (``confirm.checked`` looks for it)

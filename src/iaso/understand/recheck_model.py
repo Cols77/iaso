@@ -28,6 +28,8 @@ def problem(entry: LogEntry, core: Any) -> str | None:
             for r in records):
         return "auto-model approval names no record at a version"
     confidence = auto.get("confidence") if isinstance(auto, Mapping) else None
+    if isinstance(auto, Mapping) and auto.get("repeats") is True:
+        confidence = 1      # a plain yes or no: it gives none
     if not isinstance(auto, Mapping) or not auto.get("model") or isinstance(
             confidence, bool) or not isinstance(confidence, (int, float)) \
             or not 0 <= confidence <= 1:
@@ -56,6 +58,13 @@ def request_clear(verdict: Mapping[str, Any], bar: float) -> bool:
         and not verdict.get("beyond") and not verdict.get("contradicts") \
         and not verdict.get("answers") and isinstance(score, (int, float)) \
         and not isinstance(score, bool) and score >= bar
+
+
+def repeats(verdict: Mapping[str, Any]) -> bool:
+    """A logged verdict that the record only repeats the owner's verified words (SR-248)."""
+    return verdict.get("repeats") is True and verdict.get("verdict") == "supported" \
+        and verdict.get("premise") != "quote-only" and not verdict.get("answers") \
+        and not verdict.get("beyond") and not verdict.get("contradicts")
 
 
 def from_request(entry: LogEntry, core: Any) -> bool:
@@ -90,6 +99,7 @@ def from_words(entry: LogEntry, core: Any) -> bool:
     at the hash it names, says so (``_verdicts_clear``). ``words_problem`` checks the rest."""
     payload = entry.payload
     return core is not None and not payload.get("answers") and not payload.get("set") \
+        and (payload.get("auto") or {}).get("repeats") is True \
         and _verdicts_clear(entry, core, None)
 
 
@@ -120,8 +130,8 @@ def words_problem(payload: Mapping[str, Any], config: Mapping[str, Any] | None,
 
 def _verdicts_clear(entry: LogEntry, core: Any, anchor: str | None) -> bool:
     """Whether the latest verdict logged before ``entry`` on each record it names, at that hash,
-    was given in the set ``anchor`` (None: in no set, on the owner's verified words) and is
-    ``request_clear``, with no owner answer, rejection or take-back since."""
+    was given in the set ``anchor`` and is ``request_clear`` (None: in no set, and it
+    ``repeats`` the owner), with no owner answer, rejection or take-back since."""
     named = {(str(r.get("id")), str(r.get("hash"))) for r in entry.payload.get("records") or ()
              if isinstance(r, Mapping)}
     ids = {i for i, _ in named}
@@ -147,8 +157,8 @@ def _verdicts_clear(entry: LogEntry, core: Any, anchor: str | None) -> bool:
                        and (str(r.get("id")), str(r.get("hash"))) in named}
     bar = accept_bar(core)
     return all(i in latest and i not in answered | undone and latest[i].get("set") == anchor
-               and (anchor is not None or latest[i].get("premise") != "quote-only")
-               and request_clear(latest[i], bar) for i in ids)
+               and (repeats(latest[i]) if anchor is None else request_clear(latest[i], bar))
+               for i in ids)
 
 
 def cited_answers_problem(payload: Mapping[str, Any], logged: Mapping[str, Mapping[str, Any]],

@@ -89,11 +89,17 @@ def run(core: Any, ids: list[str], *, model: FakeDispatcher):
                                 dispatcher=model)
 
 
-def clear(*ids: str, confidence: float = 0.95) -> FakeDispatcher:
-    """The judge model finding each record supported and the owner's intent clear."""
-    return FakeDispatcher({"judge": {"verdicts": [
-        {"id": i, "verdict": "supported", "confidence": confidence, "beyond": [],
-         "contradicts": [], "clear": True} for i in ids]}})
+def clear(*ids: str) -> FakeDispatcher:
+    """The judge model saying of each record that it only repeats the owner (no to both short
+    questions), and finding it clear when it reads it at length."""
+    def no(job: Any) -> dict[str, Any]:
+        return {"cases": [{"case": n, "sentence": "", "label": "no" if i in ids else "yes"}
+                          for n, i in enumerate(job.inputs["records"], 1)]}
+
+    return FakeDispatcher({"repeats": no, "added": no,
+        "judge": {"verdicts": [
+            {"id": i, "verdict": "supported", "confidence": 0.95, "beyond": [],
+             "contradicts": [], "clear": True} for i in ids]}})
 
 
 def by_id(cascaded: Any) -> dict[str, dict[str, Any]]:
@@ -117,7 +123,7 @@ def test_ex1_the_judge_model_answers_alone_and_approves_what_repeats_the_owner(
     job, cascaded = run(core, ["INT-001", "SR-001"], model=model)
     assert {i: (v["verdict"], v["by"], v["model"]) for i, v in by_id(cascaded).items()} == {
         i: ("supported", "model", "haiku") for i in ("INT-001", "SR-001")}
-    assert len(model.jobs) == 1
+    assert [j.kind for j in model.jobs] == ["repeats", "added"]  # nothing left to read
     entries = judge.apply(core, job, cascaded.answer).entries
     assert [e["payload"]["by"] for e in entries if e["kind"] == "approval"] == ["auto-model"] * 2
     assert not any("decider_score" in e["payload"] for e in entries)

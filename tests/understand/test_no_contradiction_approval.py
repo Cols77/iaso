@@ -79,7 +79,7 @@ def test_ex3_a_reversal_of_confirmed_behaviour_asks_one_question(
         ("SR-001", "contradicts"), questions=[asking("SR-001")],
         **{"SR-001": {"contradicts": ["pages load faster"]}})})
     applied = judged(core, ["SR-001"], model)
-    assert approvals(applied) == [] and len(model.jobs) == 1
+    assert approvals(applied) == [] and len(model.ran("judge")) == 1
     (question,) = written(world)
     assert "load faster" in question["question"].lower()        # the behaviour, plain words
     assert [r["id"] for r in question["records"]] == ["SR-001"]

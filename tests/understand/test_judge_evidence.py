@@ -30,7 +30,7 @@ def test_uncited_matching_words_are_not_added_and_do_not_block_approval(world, m
     model = FakeDispatcher({"judge": {"verdicts": [{"id": "SR-001", "verdict": "supported"}]}})
     result = verdict.cascade(core, job, system="judge", schema={}, dispatcher=model)
     assert [v["verdict"] for v in result.answer["verdicts"]] == ["supported"]
-    assert len(model.calls) == 1
+    assert [j.kind for j in model.jobs] == ["repeats", "judge"]
 
 
 @pytest.mark.parametrize(("count", "size"), [(1, 61000), (65, 900)])
