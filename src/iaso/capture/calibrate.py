@@ -139,10 +139,13 @@ def variations(item: Item) -> list[Item]:
 def labelled_set(core: Core) -> list[Item]:
     from iaso.confirm import checked, remaining
     from iaso.understand.claim import premise_problem
+    from iaso.understand.judge import entry_for
+    from iaso.understand.premise import committed
+    from iaso.understand.verdict import _premise_text
 
     index = core.index()
     statuses = core.status()
-    prompts = _prompts(core)
+    prompts, known = _prompts(core), committed(core)
     revoked: set[str] = set()
     auto: set[str] = set()
     for entry, problem in checked(core):
@@ -156,6 +159,10 @@ def labelled_set(core: Core) -> list[Item]:
         if entry.kind == "approval" and entry.payload.get("by") == "auto-judge":
             auto |= ids
     standing = remaining(core)
+
+    def read(record: Any, premise: str) -> str:     # as the judge reads it: typed answers too
+        return _premise_text(entry_for(core, record, statuses, known)) or premise
+
     items: list[Item] = []
     seen_rejected: set[tuple[str, str]] = set()
     corrected: set[tuple[str, str]] = set()
@@ -200,13 +207,14 @@ def labelled_set(core: Core) -> list[Item]:
                               record.hash, thin))
         elif status.confirmation == "confirmed" and latest and \
                 latest[-1][1] in ("owner", "agent-relayed", "owner-words", "owner-answer"):
-            items.append(Item(record_id, kind, "yes", "owner", premise, parts, record.hash, thin))
+            items.append(Item(record_id, kind, "yes", "owner", read(record, premise), parts,
+                              record.hash, thin))
         elif status.confirmation == "confirmed" and latest and \
                 latest[-1][1] in ("auto-judge", "auto-model") and \
                 latest[-1][2].payload.get("answers") and \
                 (record_id, record.hash) not in corrected:   # approved on the owner's answers
-            items.append(Item(record_id, kind, "yes", "answer", premise, parts, record.hash,
-                              thin))
+            items.append(Item(record_id, kind, "yes", "answer", read(record, premise), parts,
+                              record.hash, thin))
     generated = [v for item in items if item.label == "yes" for v in variations(item)]
     return items + generated
 
