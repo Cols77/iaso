@@ -1,0 +1,21 @@
+{
+  "id": "clash.v1",
+  "title": "How likely a new rule cannot be followed together with each rule in force",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rules"],
+  "properties": {
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "p"],
+        "properties": {
+          "id": {"type": "string"},
+          "p": {"type": "number", "minimum": 0, "maximum": 1}
+        }
+      }
+    }
+  }
+}

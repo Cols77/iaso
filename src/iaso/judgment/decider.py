@@ -673,6 +673,22 @@ class DeciderBackend:
         return self._judgment(record, "contradiction", "contradiction", new.id, verdict,
                               probability=sure, confidence=sure, pair=record.state_hash)
 
+    def clashes(self, new: str, rules: Mapping[str, str]) -> dict[str, float]:
+        """How likely the requirement ``new`` cannot be followed together with each of ``rules``
+        (id -> text). Only a hint: as sure as ``rule_pair`` it is not."""
+        out: dict[str, float] = {}
+        ids = list(rules)
+        for at in range(0, len(ids), CLASHES_A_REQUEST):
+            part = ids[at:at + CLASHES_A_REQUEST]
+            record = self._ask([(i, JudgmentQuestion.noul(
+                "Is there a situation in which this other rule of the same product and the new "
+                f"rule cannot both be followed: \"{rules[i]}\"",
+                "yes, following one means breaking the other",
+                "no, they are about different things or both can be followed")) for i in part],
+                f"NEW RULE, about to be added:\n{new}\n", hint=True)
+            out |= {i: float(record.answers[i].value) for i in part}
+        return out
+
     def choose(self, question: str, options: Sequence[str], *, subject: str,
                context: str = "") -> Judgment:
         choices: dict[str, str | None] = {str(o): None for o in list(options)[:254]}
@@ -702,6 +718,7 @@ RULE_PAIR = JudgmentQuestion.choice(
 # Both from 108 labelled pairs. On 128 others: under the second, 31 of 58 real ones and 2 of 70
 # false; under the first, 41 and 9.
 BOTH_STAY, MAYBE_STAY = 0.92, 0.8
+CLASHES_A_REQUEST = 24
 
 
 def _rule(record: Record) -> str:
