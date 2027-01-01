@@ -62,7 +62,22 @@ For every record return a verdict:
   did say; if you cannot point at a specific added commitment, the verdict is not `beyond`.
 - `contradicts`: the record conflicts with the owner's words, or with a related confirmed record.
   Name what conflicts, and with which record and example (for example "SR-004 EX-2 says X, which
-  conflicts with SR-001 EX-1"), in `contradicts`.
+  conflicts with SR-001 EX-1"), in `contradicts`. Whenever you answer `contradicts` and no entry
+  of `answers` settles the point, write its question in the same answer.
+  A general request can touch a confirmed rule without mentioning it ("use the same colours
+  everywhere" and "errors stay red"). So take the examples of each related confirmed record one
+  by one: would each still come out as written once this record is built?
+  - One comes out worse for someone than the owner confirmed: `contradicts`, also when the record
+    does exactly what the request asks, and however small the case. The owner may not have seen
+    it: words that do not mention the rule do not say they chose to give it up, and neither does
+    an assumption of the agent's. Name both, and ask one question that says what they gain and
+    what they lose with each choice.
+  - All come out the same, because the record keeps the rule as an exception to the request
+    (errors stay red, all else changes): `supported`. The exception is right, though the request
+    says "everywhere" or "all".
+  - All come out the same or better, sooner or in more cases (a daily report that now comes every
+    hour), or a protection gets stronger and breaks none of them (a lock that closes after five
+    minutes now closes after two): `supported`.
 - `waiting`: you cannot settle the record from the owner's words and your doubt is not about
   what the owner meant: it is about the agent's own records (whether they are consistent with
   each other, converge, are tested, linked, or match a diff). Say why in `reason`. Such a doubt
