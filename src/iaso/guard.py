@@ -200,6 +200,99 @@ def _without_heredocs(text: str) -> str:
     return "\n".join(out)
 
 
+# ; && || and a lone & end a statement; a pipe does not, so `cat <<X | bash` stays one
+_STATEMENT = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|(&&|\|\||;|(?<![<>|])&(?!>))""")
+_REDIRECT = re.compile(r"""\d*(?:<<-?\s*['"]?\w+['"]?|&?>>?&?\s*[^\s;&|<>]+|<\s*[^\s;&|<>]+)""")
+_COMMENT = re.compile(r"""('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")|(?<![^\s;])#[^\n]*""")
+_MARK = "__heredoc__"
+
+
+def _reads_script(words: Sequence[str]) -> str:
+    """``"python"`` or ``"shell"`` when this simple command runs its standard input as a
+    script, else ``""`` (it names a script, ``-c`` or ``-m``: its input is data)."""
+    rest = list(words)
+    while rest and not (_PY.match(_base(rest[0])) or _SHELLS.match(_base(rest[0]))):
+        word = rest.pop(0)
+        if _base(word) in ("uv", "uv.exe") and rest[:1] == ["run"]:
+            rest.pop(0)
+        elif not (_ASSIGN.match(word) or word in _PREFIX_WORDS
+                  or word in ("rtk", "proxy", "timeout")
+                  or word.startswith("-") or word[:1].isdigit()):
+            return ""
+    if not rest:
+        return ""
+    kind = "python" if _PY.match(_base(rest[0])) else "shell"
+    args = iter(rest[1:])
+    for word in args:
+        if word == "-" or (kind == "shell" and re.fullmatch(r"-[a-z]*s[a-z]*", word)):
+            return kind
+        if word in ("-W", "-X", "-o", "-O"):
+            next(args, None)
+        elif not word.startswith("-") \
+                or (kind == "python" and word[:2] in ("-c", "-m")) \
+                or (kind == "shell" and re.fullmatch(r"-[a-z]*c[a-z]*", word)):
+            return ""
+    return kind
+
+
+def _fed_to(line: str, start: int) -> str:
+    """What runs the here-document opened at ``line[start:]``: the command it is written on,
+    or one that command is piped into (``_reads_script``)."""
+    marked = f"{line[:start]} {_MARK} {line[start:]}"
+    cuts = [0, *(m.start(1) for m in _STATEMENT.finditer(marked) if m.group(1)), len(marked)]
+    for begin, end in zip(cuts, cuts[1:]):
+        statement = marked[begin:end].lstrip(";&| ")
+        if _MARK not in statement:
+            continue
+        fed = False
+        for segment in _segments(statement):
+            fed = fed or _MARK in segment
+            if fed:
+                kind = _reads_script(_words(_REDIRECT.sub(" ", segment.replace(_MARK, " "))))
+                if kind:
+                    return kind
+    return ""
+
+
+def _with_scripts(text: str) -> str:
+    """``_without_heredocs``, but a body an interpreter runs stays, without its comments: it
+    is part of the command. For the checks that look for a path."""
+    out: list[str] = []
+    waiting: list[tuple[str, bool, str]] = []
+    body: list[str] = []
+    opener = ""
+
+    def close() -> None:
+        kind = waiting.pop(0)[2]
+        if kind:
+            script = "\n".join(body)
+            if kind == "shell":
+                script = _with_scripts(script)   # it may hold data here-documents of its own
+            out.append(_COMMENT.sub(lambda m: m.group(1) or "", script))
+        body.clear()
+
+    for line in text.split("\n"):
+        if waiting:
+            delim, strip_tabs, _ = waiting[0]
+            if (line.lstrip("\t") if strip_tabs else line).strip() == delim:
+                close()
+            else:
+                body.append(line)
+            continue
+        out.append(line)
+        if line.endswith("\\") and not _HEREDOC.search(line):
+            opener += line[:-1]
+            continue
+        whole, opener = opener + line, ""
+        for match in _HEREDOC.finditer(line):
+            start = len(whole) - len(line) + match.start()
+            waiting.append((match.group(2), match.group(0).startswith("<<-"),
+                            _fed_to(whole, start)))
+    while waiting:   # never closed: the shell feeds the rest in all the same
+        close()
+    return "\n".join(out)
+
+
 def _segments(text: str) -> list[str]:
     """Split a command line into simple commands at ``;``, ``&&``, ``||``, ``|``, ``&``,
     newlines and parentheses outside quotes, and at ``$( )`` and backquotes anywhere but
@@ -339,12 +432,12 @@ def denied_command(text: str) -> str | None:
     """The plain reason the shell command ``text`` is refused, or ``None``."""
     if MARKER_NAME in (text or ""):
         return MARKER_REASON
-    if _LEVELS_FILE.search(_without_heredocs(text or "").replace("\\", "/")) \
-            and not _LEVELS_READ.fullmatch(text):
+    run = _with_scripts(text or "")
+    if _LEVELS_FILE.search(run.replace("\\", "/")) and not _LEVELS_READ.fullmatch(text):
         return LEVELS_REASON
-    if _OWNER_PATHS.search(_without_heredocs(text or "").replace("\\", "/")):   # SR-538
+    if _OWNER_PATHS.search(run.replace("\\", "/")):   # SR-538
         return STORE_REASON
-    if "iaso-ideas.json" in _without_heredocs(text or ""):   # SR-646
+    if "iaso-ideas.json" in run:   # SR-646
         return IDEAS_REASON
     for words in commands(text):
         args = iaso_args(words)
