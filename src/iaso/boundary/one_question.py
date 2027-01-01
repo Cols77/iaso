@@ -1,6 +1,7 @@
 """SR-703 (EX-19 to EX-26, DEC-1235): one question to the owner approves the
 requirements of large requests that hold a landing (SR-516). The judge reads each one first, and
-the question lists those it found to match the owner's words, with any gap it noted. The answer
+the question lists those it found to match the owner's words, with any gap it noted and, for up to
+``SHOWN`` of them, the text itself. The answer
 hook makes the question again from the records, so only iaso's own words, about the texts as they
 are, approve anything."""
 
@@ -19,6 +20,7 @@ HEAD = ("These requirements hold the landing. The judge read each one and found 
         "them all, exactly as they are written now?")
 TAIL = "To read one first, type /iaso explain and its title."
 YES = "Yes, approve them all"
+SHOWN = 3      # up to so many, each requirement's text stands in the question itself
 ASKED_FILE = "one_question.json"   # per session: the question was made in this checkout
 OPTIONS = [
     {"label": YES, "description": "Each one listed is approved as it is written now and stops "
@@ -86,11 +88,15 @@ def _sort(core: Any, ids: Iterable[str]) -> tuple[list[str], list[str], list[tup
         elif (gap := _gap(verdict)) is None:
             out.append((title, "the judge did not find that it matches the owner's words"))
         else:
-            rows.append(f"- {title} [{_code(i, record.hash)}]" + (f": {gap}" if gap else ""))
+            text = " ".join(str(record.fields.get("statement") or "").split())
+            rows.append(f"- {title} [{_code(i, record.hash)}]" + (f": {gap}" if gap else "")
+                        + (f"\n  {text}" if text else ""))
     return rows, unread, out
 
 
 def _text(rows: Sequence[str]) -> str:
+    if len(rows) > SHOWN:       # too long to read in one question: the titles alone
+        rows = [row.partition("\n")[0] for row in rows]
     return "\n".join([HEAD, *rows, TAIL])
 
 
@@ -132,8 +138,9 @@ def _codes(payload: Mapping[str, Any]) -> list[str] | None:
     own question answered yes."""
     text = str(payload.get("question") or "")
     codes = _ROW.findall(text)
+    texts = [line for line in text.splitlines() if line.startswith("  ")]
     ours = (text.startswith(HEAD + "\n- ") and text.endswith("\n" + TAIL)
-            and len(text.splitlines()) == len(codes) + 2)
+            and len(text.splitlines()) == len(codes) + len(texts) + 2)
     return codes if ours and payload.get("answer") == YES \
         and payload.get("options") == OPTIONS else None
 

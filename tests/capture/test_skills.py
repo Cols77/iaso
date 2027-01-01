@@ -242,7 +242,8 @@ def test_sr396_ex1_the_proof_question_offers_the_evaluator_first(installed: Path
     assert f'first option, marked as the suggestion, is "{EVALUATOR_OPTION}"' in stage_a
     assert "never take it as picked from an earlier one" in stage_a and "--evaluator" in stage_a
     stage_c = text[text.find("Stage C,"):text.find("Studies:")]
-    for words in ("iaso evaluate proof", "ask nothing", "iaso proof SR-### --overrule",
+    for words in ("iaso evaluate proof", "iaso evaluate wait", "ask nothing",
+                  "iaso proof SR-### --overrule",
                   "Never record a verdict by hand"):
         assert words in stage_c, words
     # report-fe984f8c: a verified verdict is told as confirmed, not as awaiting acceptance
