@@ -215,7 +215,9 @@ _WRAPPERS = _PREFIX_WORDS | {"rtk", "proxy", "timeout", "stdbuf", "setsid", "ion
 
 def _reads_script(words: Sequence[str]) -> str:
     """``"python"`` or ``"shell"`` when this simple command runs its standard input as a
-    script, else ``""`` (it names a script, ``-c`` or ``-m``: its input is data)."""
+    script, else ``""`` (it names a script, ``-c`` or ``-m``: its input is data). shortcut:
+    perl, node, a group (``{ python3 -; } <<X``) and a script written to a file first are not
+    seen; the merge check names a made-up entry whatever wrote it."""
     rest = list(words)
     while rest and (_ASSIGN.match(rest[0]) or rest[0] in _KEYWORDS):
         rest.pop(0)
@@ -254,7 +256,7 @@ def _fed_to(line: str, start: int) -> str:
     or one that command is piped into (``_reads_script``)."""
     marked = f"{line[:start]} {_MARK} {line[start:]}"
     cuts = [0, *(m.start(1) for m in _STATEMENT.finditer(marked) if m.group(1)), len(marked)]
-    for begin, end in zip(cuts, cuts[1:]):
+    for begin, end in zip(cuts, cuts[1:], strict=False):
         statement = marked[begin:end].lstrip(";&| ")
         if _MARK not in statement:
             continue
@@ -420,7 +422,9 @@ def _row_for(args: Sequence[str]) -> Row | None:
 
 _OWNER_PATHS = re.compile(r"\.iaso/log\b|iaso-owner")
 STORE_REASON = ("iaso: refused: a shell command naming iaso's log (.iaso/log) or the owner "
-                "store is the owner's and iaso's alone; the agent never runs one.")
+                "store is the owner's and iaso's alone; the agent never runs one. To change a "
+                "source file or a test that only mentions them, use the edit or write tool, not a script "
+                "in a here-document.")
 
 
 IDEAS_REASON = ("iaso: refused: the idea ledger is written by iaso alone, so nobody passes an idea "

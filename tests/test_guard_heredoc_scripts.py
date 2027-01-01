@@ -32,7 +32,8 @@ def test_interpreter_heredoc_naming_the_log_or_owner_store_is_refused(command):
 @pytest.mark.parametrize("command", [
     "git commit -F - <<'EOF'\nExplain why .iaso/log is guarded\nEOF",
     "cat > notes.txt <<'EOF'\nthe log lives in .iaso/log/\nEOF",
-    "python - <<'EOF'\n# not .iaso/log: only the readme is read\nprint(open('README.md').read())\nEOF",
+    "python - <<'EOF'\n# not .iaso/log: only the readme is read\n"
+    "print(open('README.md').read())\nEOF",
     "uv run --with pytest pytest -q - <<'EOF'\n.iaso/log\nEOF",
     "if true; then cat > notes.txt <<'EOF'\n.iaso/log/\nEOF\nfi",
     "bash -euo pipefail build.sh <<'EOF'\n.iaso/log/\nEOF",
@@ -40,3 +41,8 @@ def test_interpreter_heredoc_naming_the_log_or_owner_store_is_refused(command):
 ])
 def test_heredoc_that_is_data_or_only_mentions_the_path_stays_allowed(command):
     assert not _refused(command), command
+
+
+def test_the_refusal_names_the_edit_tool():
+    said = guard.denied("Bash", {"command": f"python - <<'EOF'\n{LOG_WRITE}\nEOF"})
+    assert "edit or write tool" in said
