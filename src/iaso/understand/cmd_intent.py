@@ -370,6 +370,24 @@ def _intent(core: Any, intent: str) -> None:
         raise LookupError(f"no intent {intent}")
 
 
+def _live_intent(core: Any, intent: str, session: str | None) -> str:
+    """``intent``, or the one that replaced it while this session's loop was on it (benchmark
+    numer-j, 2027-01-01: the gate kept judging the replaced one against its own replacement).
+    ``_find`` then moves the loop."""
+    from iaso.query import superseded_ids
+
+    _intent(core, intent)
+    root, index = Path(core.root), core.index()
+    gone = superseded_ids(index)
+    if not session or intent not in gone:
+        return intent
+    held = {d.get("intent") for _, d in loops(root, session)
+            if not d.get("handed_to") and not _passed(d, "build")}
+    heirs = [r.id for r in index.values() if r.kind == "intent" and r.id not in gone
+             and intent in _replaced_by(root, r.id)]
+    return heirs[0] if intent in held and len(heirs) == 1 else intent
+
+
 def requirements_of(core: Any, intent: str) -> list[str]:
     """The live requirements linked to ``intent`` (derives_from or decides). A superseded one
     no longer counts; the requirement that replaces it does, wherever it was captured."""
@@ -466,6 +484,8 @@ def own_session() -> str | None:
 
 
 NO_LOOP = "iaso: No intent loop opened: the latest message is not a /iaso intent command."
+LOOP_GOES_ON = ("iaso: this session's intent loop is already open ({intent}), at its {step} step: "
+                "go on with it there; the latest message opens no second one.")
 
 
 def cmd_open(core: Any, args: argparse.Namespace) -> int:
@@ -529,7 +549,13 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
                 lines.append(f"iaso: {exc}")
         lines += [*filter(None, [levels.notice(root)]), *levels.hints(root)]
     else:   # report-b04c212a: with no loop, never "start building"
-        lines = [NO_LOOP if line == cmd_clarify.READY else line for line in outcome.lines]
+        said = NO_LOOP
+        if held := [d for _, d in loops(root, session) if session and not d.get("handed_to")
+                    and not _passed(d, "build")]:
+            step = next((s for s in STAGES if not _over(held[-1], s)), STAGES[-1])
+            said = LOOP_GOES_ON.format(
+                intent=held[-1].get("intent") or "no intent recorded yet", step=step)
+        lines = [said if line == cmd_clarify.READY else line for line in outcome.lines]
     emit({**outcome.as_json(), "loop": opened.as_posix() if opened else None, "lines": lines}
          if args.as_json else lines, args.as_json)
     return 0
@@ -568,7 +594,7 @@ def _profile_question(core: Any, session: str | None, args: argparse.Namespace) 
 
 def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
     root = Path(core.root)
-    _intent(core, args.intent)
+    args.intent = _live_intent(core, args.intent, _session(args, root))
     path, data = _find(root, _session(args, root), args.intent)
     if not _passed(data, "clarify"):
         raise ValueError("the clarify gate has not passed")
@@ -601,7 +627,7 @@ def cmd_verify(core: Any, args: argparse.Namespace) -> int:
     from iaso.understand import verification
 
     root = Path(core.root)
-    _intent(core, args.intent)
+    args.intent = _live_intent(core, args.intent, _session(args, root))
     path, data = _find(root, _session(args, root), args.intent)
     if args.line:
         verification.change(core, args.intent, data, args.line, check=args.check, by=args.by,
@@ -668,7 +694,7 @@ def _one_gate(core: Any, args: argparse.Namespace) -> int:
 
 def _gate(core: Any, args: argparse.Namespace) -> int:
     root = Path(core.root)
-    _intent(core, args.intent)
+    args.intent = _live_intent(core, args.intent, _session(args, root))
     path, data = _find(root, _session(args, root), args.intent)
     if (args.preview_file or args.plan_file) and args.stage != "plan":
         raise ValueError("the design preview belongs to the plan review")
@@ -1389,7 +1415,7 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     from iaso.capture import proof
 
     root = Path(core.root)
-    _intent(core, args.intent)
+    args.intent = _live_intent(core, args.intent, _session(args, root))
     path, data = _find(root, _session(args, root), args.intent)
     if _held_earlier(core, path, data, args.intent, ("clarify", "plan")):
         return EXIT_FINDINGS    # SR-608: a stale gate re-ran first and did not pass
