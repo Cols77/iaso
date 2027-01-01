@@ -18,6 +18,8 @@ _FENCE = re.compile(r"```(\w*)[^\n]*\n(.*?)```", re.S)
 _LINK = re.compile(r"\]\(concept:([^)\s]+)\)")
 _RECORD = re.compile(r"\b(?:INT|SR|DEC|FEAT|NC)-\d+\b")
 _UNFINISHED_EDGE = re.compile(r"(?:-+>|-\.+->|={2,}>|-{3,}|~{3,})(?:\s*\|[^|\n]*\|?)?\s*;?$")
+# A label in square brackets with a bare parenthesis in it: mermaid draws nothing (quoted, it does).
+_BARE_PAREN = re.compile(r"""\[(?!["'\[(/\\])[^\]"\n]*[()][^\]"\n]*\]""")
 
 
 def _parses(code: str) -> bool:
@@ -32,7 +34,7 @@ def _parses(code: str) -> bool:
         if len(head) > 1 and head[1] not in ("TB", "TD", "BT", "RL", "LR"):
             return False
         # Mermaid allows an edge's destination on the next line.
-        if _UNFINISHED_EDGE.search(lines[-1]):
+        if _UNFINISHED_EDGE.search(lines[-1]) or any(map(_BARE_PAREN.search, lines)):
             return False
     diagram = "\n".join(lines)
     return all(diagram.count(a) == diagram.count(b) for a, b in ("[]", "()", "{}"))

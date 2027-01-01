@@ -120,11 +120,24 @@ classDef removed fill:#3a1d1d,stroke:#f87171,stroke-dasharray:4 3,color:#ede7df
    before passing. Use the existing severity policy and identify the location, likely
    misreading, evidence and smallest correction. Keep the exercise inside review.
 
-Use `iaso intent review-plan --intent <intent> --plan-file <plan> --preview-file <markdown>`
-with the same session and baseline flags as the gate. The result contains the exact inputs
-and their revision. Write findings as `{"revision":"…","findings":[…]}` using that version.
-Pass to `intent gate plan` only after reviewing it. If the inputs change, review the new
-revision. Keep a brief even when no study is offered.
+Every project term needs its note and its link before the first review, so write the notes
+first. Then run
+`iaso intent review-plan --intent <intent> --plan-file <plan> --preview-file <markdown>`
+with the same session and baseline flags as the gate. The result contains the exact inputs,
+their revision and three more things:
+
+- `first`: links and notes that are wrong. Settle all of them and run it again; until then there
+  is no review.
+- `terms`: words that look like the project's own, with neither a note nor a link. Link each one,
+  or leave it when any reader knows it. Settle these too before you start the reviewer.
+- `review`: the file the reviewer starts from. Start `design-brief-reviewer` with that path and
+  nothing else: it leads to all the reviewer needs, the brief alone first and then the plan.
+
+Save the answer as it comes, `{"revision":"…","findings":[…]}`. Fix every finding in one go,
+then run the same command with `--findings <that answer>`: the next review gets the earlier
+findings and the changes, and reads only those. Once only low findings remain, pass that
+revision to `intent gate plan` as it is: an edit for wording makes a new revision, which needs
+another review. Keep a brief even when no study is offered.
 
 ## Optional study and delivery
 
