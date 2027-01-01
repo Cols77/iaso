@@ -1,5 +1,6 @@
 """report-fe984f8c: a request ending with the line ``Evaluator: yes`` picks the evaluator for
-the loop it opened; any other wording, an agent-recorded turn or another loop picks nothing."""
+the loop it opened, and the same line typed later picks it for the open loop; any other wording,
+an agent-recorded turn or another loop picks nothing."""
 
 from __future__ import annotations
 
@@ -180,4 +181,41 @@ def test_an_option_that_only_mentions_the_evaluator_is_not_the_pick() -> None:
 def test_an_idea_about_the_evaluator_withdraws_nothing(repo: Path) -> None:
     digest = _loop(repo, PICKED)
     _say(repo, "/iaso idea make the evaluator faster", at="2026-12-01T00:05:00Z")
+    _pick(repo, digest)
+
+
+SILENT = "/iaso intent add greet.py. I will check it by running it."
+# a loop is stamped with the real clock when it opens
+LATER = "2099-12-01T00:05:00Z"
+
+
+@pytest.mark.parametrize("reply", ["Evaluator: yes", "It greets in French.\nEvaluator: yes"])
+def test_the_line_typed_while_the_loop_is_open_picks(repo: Path, reply: str) -> None:
+    digest = _loop(repo, SILENT)
+    with pytest.raises(CaptureError, match='last line is exactly "Evaluator: yes"'):
+        _pick(repo, digest)
+    _say(repo, reply, at=LATER)
+    _pick(repo, digest)
+
+
+@pytest.mark.parametrize("text, kw", [
+    ("use the evaluator", {}), ("Evaluator: yes", {"via": "turn"}),
+    ("Evaluator: yes", {"session": "someone-else"}),
+    ("Evaluator: yes", {"at": "2026-11-30T00:00:00Z"}),
+])
+def test_other_words_another_writer_or_an_earlier_loop_pick_nothing(
+        repo: Path, text: str, kw: dict) -> None:
+    digest = _loop(repo, SILENT)
+    _say(repo, text, **{"at": LATER, **kw})
+    with pytest.raises(CaptureError):
+        _pick(repo, digest)
+
+
+def test_the_last_typed_word_on_the_evaluator_wins(repo: Path) -> None:
+    digest = _loop(repo, SILENT)
+    _say(repo, "Evaluator: yes", at=LATER)
+    _say(repo, "no evaluator after all", at="2099-12-01T00:06:00Z")
+    with pytest.raises(CaptureError):
+        _pick(repo, digest)
+    _say(repo, "Evaluator: yes", at="2099-12-01T00:07:00Z")
     _pick(repo, digest)
