@@ -1,6 +1,6 @@
 [project]
 name = "iaso"
-version = "0.1.17185"
+version = "0.1.17195"
 description = "Keep a coding agent's work aligned with the owner's intent, grounded in the project's own records."
 readme = "README.md"
 authors = [
