@@ -270,6 +270,19 @@ def test_capture_supersedes_adds_the_link_and_names_nothing_for_it(calc: Path) -
         run(open_core(calc), _relay_doc("another", supersedes=["INT-999"]))
 
 
+@pytest.mark.sr("SR-237")
+def test_ex1_a_capture_names_by_title_what_it_replaces_or_rewords(calc: Path) -> None:
+    from iaso.capture.capture import capture as run
+
+    old = run(open_core(calc), _relay_doc("The agent relays the choice the owner made")).written[1]
+    title = open_core(calc).index()[old].title
+    said = run(open_core(calc), {"updates": [
+        {"id": old, "title": "The owner chooses alone", "statement": "The agent relays nothing"}]})
+    assert f"{old} reworded ({title})" in said.lines    # the title it had
+    third = run(open_core(calc), _relay_doc("The agent never relays it", supersedes=[old]))
+    assert f"{third.written[1]} replaces {old} (The owner chooses alone)" in third.lines
+
+
 @pytest.mark.sr("SR-383")
 def test_a_captured_decision_supersedes_the_decisions_it_names(calc: Path) -> None:
     """report-5a256391: a decision's supersedes was dropped without a word."""
