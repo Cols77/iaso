@@ -423,8 +423,8 @@ def _row_for(args: Sequence[str]) -> Row | None:
 _OWNER_PATHS = re.compile(r"\.iaso/log\b|iaso-owner")
 STORE_REASON = ("iaso: refused: a shell command naming iaso's log (.iaso/log) or the owner "
                 "store is the owner's and iaso's alone; the agent never runs one. To change a "
-                "source file or a test that only mentions them, use the edit or write tool, not a script "
-                "in a here-document.")
+                "source file or a test that only mentions them, use the edit or write tool, not a "
+                "script in a here-document.")
 
 
 IDEAS_REASON = ("iaso: refused: the idea ledger is written by iaso alone, so nobody passes an idea "
