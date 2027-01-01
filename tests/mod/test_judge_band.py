@@ -13,6 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent / "capture"))
 from judge_stub import HEYGEN, PERPLEXITY, DecisionsStub, judge_once, use_judge  # noqa: E402
 
+from iaso.judgment import reuse  # noqa: E402
 from iaso.mod import handshake  # noqa: E402
 
 pytestmark = pytest.mark.sr("SR-460")
@@ -29,6 +30,7 @@ def test_ex1_ex2_ex3_the_band_follows_the_judge_through_a_fall_back(
     out = {"heygen": False}
     stub = DecisionsStub(lambda m: "credits" if m == HEYGEN and out["heygen"] else "ok")
     use_judge(repo, stub, monkeypatch)
+    monkeypatch.setattr(reuse, "get", lambda *a, **k: None)     # each one really asks
 
     judge_once(repo)                                            # EX-1
     data = band(repo)

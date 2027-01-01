@@ -16,6 +16,7 @@ from iaso.api import open_core
 from iaso.contracts import Link, LinkState, Pin, Target
 from iaso.judgment import JudgmentUnavailable, get_backend
 from iaso.judgment import decider as jev_mod
+from iaso.judgment import reuse
 from iaso.judgment.model import JudgmentQuestion, JudgmentRequest
 from iaso.judgment.state import assemble_state, is_secret_path
 
@@ -152,7 +153,7 @@ def jev_repo_url(state: Stub, repo: Path) -> str:
     return config.split("base_url: '", 1)[1].split("'", 1)[0]
 
 
-def test_fidelity_score_with_version_drift(jev_repo) -> None:
+def test_fidelity_score_with_version_drift(jev_repo, monkeypatch) -> None:
     repo, state = jev_repo
     from iaso.judgment.fidelity import build_packet
 
@@ -163,6 +164,7 @@ def test_fidelity_score_with_version_drift(jev_repo) -> None:
         "fidelity", "fits", "judge:heygen/heygen-decision-1-turbo")
     assert j.tier == "accept"
     state.model = "heygen/heygen-decision-2-turbo"
+    monkeypatch.setattr(reuse, "get", lambda *a, **k: None)   # asked again, not remembered
     j = get_backend(open_core(repo), hook=False).fidelity(build_packet(core, None, "SR-004"))
     assert j.tier == "escalate-llm"  # accept suspended on version drift
     from iaso.judgment.fidelity import unjudged
@@ -396,6 +398,7 @@ def test_openrouter_request_path_model_and_dated_version(repo: Path, stub, monke
     assert event.payload["version_drift"] is False
     assert event.payload["model_version"] == "heygen/heygen-decision-1-turbo-20260917"
     state.model = "heygen/heygen-decision-2-turbo-20261001"
+    monkeypatch.setattr(reuse, "get", lambda *a, **k: None)   # asked again, not remembered
     j = get_backend(open_core(repo), hook=False).entailment("ok", "ok", subject="probe",
                                                              claim_kind="probe")
     assert j.tier == "escalate-llm"
