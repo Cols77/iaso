@@ -225,12 +225,15 @@ def cmd_decide(command: str, argv: list[str]) -> int:
     parser.add_argument("--derives-from", action="append", default=[], dest="derives")
     parser.add_argument("--supersede", default=None, metavar="DEC")
     parser.add_argument("--rationale", default="")
+    parser.add_argument("--answer", action="append", default=[], metavar="SOURCE",
+                        help="the owner's answer it rests on (its sha256:... source)")
     args = parser.parse_args(argv)
     core = _core(args)
 
     def act() -> int:
         from iaso.approvals import Refused
         from iaso.awareness.answer import unbacked_choice
+        from iaso.understand import lineage
 
         if args.result:
             from iaso.capture.records import record_result
@@ -245,6 +248,7 @@ def cmd_decide(command: str, argv: list[str]) -> int:
                                   supersede=bool(args.supersede))
         if refusal:
             raise Refused(refusal)
+        rests_on = lineage.of_decision(core, args.answer, args.question)
         record = decide(core, args.question, args.chosen, args.alternatives,
                         matters=args.matters, recommended=args.recommended,
                         decides=args.decides, derives_from=args.derives,
@@ -255,7 +259,9 @@ def cmd_decide(command: str, argv: list[str]) -> int:
                 + (f"; {' / '.join(alts)} also fits" if alts else ""))
         if args.supersede:
             line += f" (supersedes {args.supersede})"
-        emit({"id": record.id, "path": record.path} if args.as_json else line, args.as_json)
+        lineage.decided(core, record.id, rests_on)
+        emit({"id": record.id, "path": record.path} if args.as_json
+             else [line, *lineage.unlinked_in_loop(core)], args.as_json)
         return 0
 
     return _guarded(act)

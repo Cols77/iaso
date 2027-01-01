@@ -15,6 +15,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from iaso.capture.autoapprove import CLAIM_KIND, never_on_line
 from iaso.capture.records import (
     ANSWER_NEEDS_QUESTION,
     OWNER_AGAIN,
@@ -645,6 +646,8 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         from iaso.understand.lineage import unlinked_lines
 
         lines += unlinked_lines(core, prompt_digest)
+    if any(core.index()[i].kind in CLAIM_KIND for i in written + updated if i in core.index()):
+        lines += never_on_line(core)
     lines += levels.hints(core.root)
     result = CaptureResult(written=tuple(written), updated=tuple(updated),
                            needs_owner_again=tuple(again), links=tuple(links),

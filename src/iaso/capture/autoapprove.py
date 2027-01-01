@@ -102,6 +102,25 @@ def state_line(state: AutoApproveState) -> str:
     return f"auto-approve: {now} (never switched on)"
 
 
+NEVER_ON = ("iaso: only a hint: the owner never switched on approval without a question, so the "
+            "judge approves no intent or requirement here, also where it only repeats their words. "
+            "Say so to them once: they switch it on by typing /iaso auto-approve on")
+
+
+def never_on_line(core: Core) -> list[str]:
+    """Once a session, for records just written. numer-u, 2027-01-02: 27 of 29 rules were read as
+    plain repeats of the owner, none was approved, and nothing said why. An owner who switched it
+    off knows."""
+    from iaso.capture.ownerconfig import latest
+    from iaso.judgment import notice_once
+    from iaso.stale import current_session
+
+    if latest(core.events(), core.root) is not None:
+        return []
+    line = notice_once(core.root, f"auto-approve-never-on:{current_session(core.root)}", NEVER_ON)
+    return [line] if line else []
+
+
 def _kind_threshold(calibration: LogEntry, kind: str) -> float | None:
     per_kind = calibration.payload.get("per_kind") or {}
     result = per_kind.get(kind) if isinstance(per_kind, Mapping) else None
