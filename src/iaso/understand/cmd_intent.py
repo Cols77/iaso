@@ -1675,9 +1675,11 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     from iaso import levels
 
     levels.loop_ended(root, path.parent.parent.name, data.get("levels") or {})
+    later = [row["id"] for row in proof.not_shown(core, required)]     # only after-merge ones left
     print(f"iaso: {args.intent} done: " + (
         f"with only a hint from, or skipped: {', '.join(let_through)}" if let_through else
-        "every proof shown") + " (the records stay as they are)")
+        "every proof due before the landing shown; still to show after it: " + ", ".join(later)
+        if later else "every proof shown") + " (the records stay as they are)")
     _say_hints(core)
     return 0
 

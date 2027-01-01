@@ -44,8 +44,28 @@ UPDATABLE = {"intent": ("readback", "will", "wont", "assumptions", "add_assumpti
              "decision": ("chosen", "alternatives", "rationale", "title", "recommended")}
 
 
-DROPPED = ("iaso: {id} lost {n} assumption(s): `assumptions` in an update replaces the whole list. "
-           "Put back those that still hold, under `add_assumptions`: {items}")
+DROPPED = ("iaso: {id} lost {n} of its {key}: `{key}` in an update replaces the whole list. "
+           "Put back those that still hold, {how}: {items}")
+PUT_BACK = {"assumptions": "under `add_assumptions`", "examples": "under `add_examples`",
+            "will": "in the whole `will` list", "wont": "in the whole `wont` list"}
+
+
+def _dropped(record_id: str, before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    """What an update took out of a list it replaced, one line a list. numer-r, 2027-01-01: one new
+    assumption sent alone took about 30 with it, and nothing said so. A reworded line is gone too,
+    so the other lists count only when they got shorter."""
+    def said(item: Any) -> Any:
+        return {k: item.get(k) for k in ("given", "when", "then")} \
+            if isinstance(item, Mapping) else str(item)
+
+    out = []
+    for key, how in PUT_BACK.items():
+        old, new = ([said(i) for i in fields.get(key) or ()] for fields in (before, after))
+        gone = [i for i in old if i not in new]
+        if gone and (key == "assumptions" or len(new) < len(old)):
+            out.append(DROPPED.format(id=record_id, n=len(gone), key=key, how=how,
+                                      items=json.dumps(gone, ensure_ascii=False)))
+    return out
 
 
 def check_quote(core: Core, prompt: str, quote: str) -> Mapping[str, Any]:
@@ -565,6 +585,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             links.append(core.add_link(record.id, "implemented_by", Target(path=path)).id)
         for old in item["supersedes"]:
             links.append(core.add_link(record.id, "supersedes", Target(record=old)).id)
+            superseded_lines.append(f"{record.id} replaces {old} ({index[old].title})")
             for ex, test in live_examples(core, old, record.id):  # SR-164
                 superseded_lines.append(
                     f"iaso: {old}/{ex} is still verified by {test}: retire the test too "
@@ -596,11 +617,9 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             continue
         rewritten = rewrite(core, record, changes)
         updated.append(record_id)
-        left_out = [str(a) for a in record.fields.get("assumptions") or ()
-                    if a not in (merged.get("assumptions") or ())]
-        if left_out:    # numer-r, 2027-01-01: one new entry sent alone took about 30 with it
-            gone_lines.append(DROPPED.format(id=record_id, n=len(left_out),
-                                             items=json.dumps(left_out, ensure_ascii=False)))
+        gone_lines += _dropped(record_id, record.fields, merged)
+        if record.kind == "requirement" and rewritten.hash != record.hash:   # SR-237 EX-1
+            superseded_lines.append(f"{record_id} reworded ({record.title})")
         before = statuses_before.get(record_id)
         # a proof alone leaves the hash, so the confirmation, as it was (SR-127)
         if before is not None and before.confirmation == "confirmed" and \
@@ -696,9 +715,10 @@ def _understand_after(core: Core, doc: Mapping[str, Any], result: CaptureResult,
     copied into the tracked log, DEC-116); a failing understanding layer never fails a
     capture."""
     try:
-        from iaso.understand import judge
+        from iaso.understand import clash, judge
 
         judge.queue_for_capture(core, result, prompt_digest=prompt_digest)
+        clash.queue_for_capture(core, [*result.written, *result.updated])
     except Exception:  # noqa: BLE001
         pass
 

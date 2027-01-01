@@ -54,8 +54,8 @@ sha256 of the owner's message: `message_digest` in `iaso clarify --wait --json`.
   beside `intent`: the parts the owner agreed to put off. Each becomes an idea of the ledger,
   marked as an agent's. The same part put off again in other words names the idea it updates:
   `"same_as": "I-7"`.
-- Under `updates`, `assumptions` and `examples` replace the whole list. To add to it, send only
-  the new ones as `add_assumptions` or `add_examples`.
+- Under `updates`, `will`, `wont`, `assumptions` and `examples` replace the whole list. To add
+  to the last two, send only the new ones as `add_assumptions` or `add_examples`.
 - `answer_links`, beside `intent`: the owner's answers at the question tool that the records
   rest on. The judge is shown no answer that is not linked, so it asks the owner again. Link
   only an answer that is about the record. A reply they typed that iaso could not read as a

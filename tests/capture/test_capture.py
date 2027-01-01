@@ -144,11 +144,33 @@ def test_an_assumption_an_update_leaves_out_is_named_and_goes_back(
     before = held()
     assert before and capture(calc, {"updates": [{"id": "INT-001", "assumptions": ["new"]}]}) == 0
     said = capsys.readouterr().out
-    assert held() == ["new"] and f"INT-001 lost {len(before)} assumption(s)" in said
+    assert held() == ["new"] and f"INT-001 lost {len(before)} of its assumptions" in said
     assert all(a in said for a in before)
     assert capture(calc, {"updates": [
         {"id": "INT-001", "add_assumptions": [*before, "new"]}]}) == 0
     assert held() == ["new", *before] and "lost" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("record", "key", "old", "new"), [
+    ("INT-001", "will", ["add numbers", "print the sum"], ["print the sum"]),
+    ("INT-001", "wont", ["no fractions", "no undo"], ["no undo"]),
+    ("SR-009", "examples", [{"given": "a is 1", "when": "add runs", "then": "it returns 2"},
+                            {"given": "a is 5", "when": "add runs", "then": "it returns 6"}],
+     [{"given": "a is 5", "when": "add runs", "then": "it returns 6"}])])
+def test_a_list_an_update_shortens_names_what_it_lost_and_a_rewording_does_not(
+        calc: Path, write_record, capsys, record, key, old, new) -> None:
+    write_record(calc, SR_009)
+    assert capture(calc, DOC, "--prompt", log_prompt(calc, PROMPT)) == 0
+    assert capture(calc, {"updates": [{"id": record, key: old}]}) == 0
+    capsys.readouterr()
+    assert capture(calc, {"updates": [{"id": record, key: new}]}) == 0
+    said = capsys.readouterr().out
+    gone = old[0]["given"] if key == "examples" else old[0]
+    kept = new[0]["given"] if key == "examples" else new[0]
+    assert f"{record} lost 1 of its {key}" in said and gone in said and kept not in said
+    other = [{**new[0], "given": "a is 7"}] if key == "examples" else ["something else"]
+    assert capture(calc, {"updates": [{"id": record, key: other}]}) == 0
+    assert "lost" not in capsys.readouterr().out
 
 
 GUARDS = {"clarify-gate": "kept", "records-per-change": "kept", "untraced-line": "kept",
@@ -285,6 +307,19 @@ def test_capture_supersedes_adds_the_link_and_names_nothing_for_it(calc: Path) -
     assert not any("contradicts" in line for line in second.lines)
     with pytest.raises(CaptureError):
         run(open_core(calc), _relay_doc("another", supersedes=["INT-999"]))
+
+
+@pytest.mark.sr("SR-237")
+def test_ex1_a_capture_names_by_title_what_it_replaces_or_rewords(calc: Path) -> None:
+    from iaso.capture.capture import capture as run
+
+    old = run(open_core(calc), _relay_doc("The agent relays the choice the owner made")).written[1]
+    title = open_core(calc).index()[old].title
+    said = run(open_core(calc), {"updates": [
+        {"id": old, "title": "The owner chooses alone", "statement": "The agent relays nothing"}]})
+    assert f"{old} reworded ({title})" in said.lines    # the title it had
+    third = run(open_core(calc), _relay_doc("The agent never relays it", supersedes=[old]))
+    assert f"{third.written[1]} replaces {old} (The owner chooses alone)" in third.lines
 
 
 @pytest.mark.sr("SR-383")

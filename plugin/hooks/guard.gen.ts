@@ -104,6 +104,18 @@ export const GUARD_TABLE: GuardRow[] = [
   },
   {
     "words": [
+      "computers"
+    ],
+    "firstOf": [
+      "add",
+      "remove"
+    ],
+    "unless": null,
+    "legacy": false,
+    "why": "only the owner can do this, in their own terminal or by a button"
+  },
+  {
+    "words": [
       "turn",
       "start"
     ],

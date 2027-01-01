@@ -141,8 +141,10 @@ class Judge:
         self.asked.append(shown)
         return self.answer
 
-    def within_requirement(self, **shown):     # SR-499: reads a record the fix adds
-        return self.answer
+    def within_requirement(self, **shown):     # SR-499: reads what the fix adds
+        # a repair that changes what a requirement says is the moved link's question, not this one
+        repairs = shown.get("fault") and self.answer.unchanged is False
+        return Meaning(True, "it repairs") if repairs else self.answer
 
 
 def _fix(repo: Path, fixer: Fixer, answer: Meaning, rounds: int = 3, **extra):
