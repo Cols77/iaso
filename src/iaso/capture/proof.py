@@ -636,9 +636,10 @@ def _agree_question(record: Record, kind: str, reason: str) -> str:
     if kind == "post-merge":
         return (f"Agree that the proof of {record.title} is shown only after its branch "
                 f"lands?\n\nWhy it cannot be shown before: {_flat(reason)}")
-    return (f"The evaluator could not check {record.title} only because of its own sandbox, "
-            "and a cloud VM or Docker run could not do it either. Let it land without anyone "
-            f"having seen it work?\n\nWhat was tried: {_flat(reason)}")
+    # the attempt is the agent's free text: never state where it ran as iaso's own finding
+    return (f"The evaluator could not check {record.title} only because of its own sandbox. "
+            "Let it land without anyone having seen it work?\n\nWhat the agent says was tried "
+            f"instead (iaso has not checked this): {_flat(reason)}")
 
 
 def _ask_agree(core: Core, record: Record, session: str, kind: str, reason: str
