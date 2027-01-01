@@ -8,20 +8,20 @@ intent when the owner confirmed it, next to the owner's confirmed records it
 relates to. Labelled assumptions are read against the owner's words (SR-497).
 
 ``apply`` logs one ``verdict`` per record (the score is the model's confidence for
-``supported``, 0 otherwise), approves ``by: auto-judge`` what the fast track takes, and writes
+``supported``, 0 otherwise), approves ``by: auto-model`` what the fast track takes, and writes
 the judge model's questions about the owner's intent to ``judge_questions.json`` for the
 question tool (SR-248, SR-267); a record no question covers waits with the waiting line
 (SR-245). After a question round (the premise holds the owner's answers at the record's
-version) a record is approved citing those answers: ``by: auto-judge`` when judge clears it,
-else ``by: auto-model`` when the judge model says the intent is clear (its confidence is
-logged, never compared, DEC-141); otherwise the next questions follow. An escalated spec set
+version) a record is approved citing those answers, ``by: auto-model``, when the judge model says
+the intent is clear (its confidence is logged, never compared, DEC-141); otherwise the next
+questions follow. An escalated spec set
 is one approval, written when every record of it is clear at its version (P6). No trial or
 read-back card is raised (SR-252 EX-6). Each source of a judged premise (the owner's message,
 a question-tool answer) is kept once as a ``pre-intent`` with its question, options and the
 reply it answered, and every approval names those sources in its ``trail`` (SR-208, SR-209).
 A record the owner's latest words contradict is sent back for the agent to reword (SR-209
 EX-2). When the judge says an answer corrects its reading, one ``capture-error`` rejection
-pins the record at the asked hash with the premise, the parts and the judge's score, a real 'no'
+pins the record at the asked hash with the premise and the parts, a real 'no'
 for calibration (SR-252 EX-4). It returns the log entries: the worker writes them.
 """
 
@@ -305,8 +305,7 @@ Waiting = verdict_cascade.Waiting
 
 
 def cascade(core: Any, job: Job, **context: Any) -> Any:
-    """SR-182: who answers this job. judge first where its probability clears the calibrated
-    threshold, the judge model for the rest; ``Waiting`` when neither can be reached."""
+    """Who answers this job: the judge model; ``Waiting`` when it cannot be reached."""
     return verdict_cascade.cascade(core, job, **context)
 
 
@@ -321,17 +320,6 @@ def _strings(value: Any) -> list[str]:
     if isinstance(value, str):
         value = [value]
     return [_flat(v) for v in value or () if _flat(v)]
-
-
-def _fast_tracked(core: Any, record: Any, raw: Mapping[str, Any],
-                  decider: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """The ``auto`` payload when the judge's verdict on ``record`` takes the fast track, else
-    None."""
-    if record is None or decider is None or raw.get("by") != "judge" or not decider.get("clears"):
-        return None
-    from iaso.capture.autoapprove import fast_track
-
-    return fast_track(core, record, decider)
 
 
 def _approve(core: Any, job: Job, ids: Sequence[str], item: Mapping[str, Any], by: str,
@@ -432,11 +420,10 @@ def _new_pre_intents(core: Any, session: str, items: Sequence[Mapping[str, Any]]
 
 
 def _correction(job: Job, item: Mapping[str, Any], record: Any, index: Mapping[str, Any],
-                decider: Mapping[str, Any] | None, cited: Sequence[str]) -> Mapping[str, Any]:
+                cited: Sequence[str]) -> Mapping[str, Any]:
     """SR-252 EX-4: the owner's answer corrected the judge's reading of ``record``. One
-    ``capture-error`` rejection pinned at the asked hash, with the premise and the parts judge
-    was asked about and the judge's score of this judgment, so calibration labels it 'no' with no
-    new model call."""
+    ``capture-error`` rejection pinned at the asked hash, with the premise and its parts, so
+    calibration labels it 'no'."""
     from iaso.capture.calibrate import _hypotheses
 
     pinned: dict[str, Any] = {
@@ -444,9 +431,6 @@ def _correction(job: Job, item: Mapping[str, Any], record: Any, index: Mapping[s
         "kind": verdict_cascade.CLAIM_KIND.get(record.kind),
         "premise": verdict_cascade._premise_text(item),
         "hypotheses": list(_hypotheses(index, record)[1])}
-    if decider is not None and decider.get("score") is not None:
-        pinned["decider_score"] = decider["score"]
-        pinned["decider_version"] = decider.get("model_version")
     return {"kind": "rejection", "payload": {
         "by": "owner-answer", "session": job.session, "job": job.id, "records": [pinned],
         "reason": "capture-error", "answers": list(cited)}}
@@ -511,30 +495,23 @@ def _limits_back(core: Any, session: str, limits: Mapping[str, Sequence[str]]) -
     return line
 
 
-def _after_round(core: Any, record: Any, raw: Mapping[str, Any], payload: Mapping[str, Any],
-                 decider: Mapping[str, Any] | None, in_set: bool
+def _clear(raw: Mapping[str, Any], payload: Mapping[str, Any], **extra: Any) -> dict[str, Any]:
+    """The ``auto`` payload of an approval on the judge model's clear verdict."""
+    how = {"repeats": True} if payload.get("repeats") else {"confidence": payload["score"]}
+    return {"model": payload["model"], "model_version": str(raw.get("judge") or payload["model"]),
+            **how, "clear": True, **extra}
+
+
+def _after_round(raw: Mapping[str, Any], payload: Mapping[str, Any]
                  ) -> tuple[str, dict[str, Any]] | None:
     """``(by, auto)`` when the record the owner answered about is clear after the round: a
-    ``supported`` verdict with nothing beyond or contradicting, given by judge clearing it
-    (above max(0.9, its calibrated threshold); never alone for a record of an
-    escalated set), else by the judge model saying the intent is clear (SR-248 EX-4, EX-5).
-    None: the next questions follow."""
-    from iaso.capture.autoapprove import after_round
-    from iaso.judgment.verdict import DECIDER
-
+    ``supported`` verdict with nothing beyond or contradicting, the judge model saying the
+    intent is clear (SR-248 EX-5). None: the next questions follow."""
     if payload["verdict"] != "supported" or payload["contradicts"] or payload["beyond"]:
         return None
     if payload.get("answer_corrects"):  # SR-252 EX-4: a corrected reading is never approved
         return None
-    if raw.get("by") == DECIDER and decider is not None and decider.get("clears") and not in_set:
-        auto = after_round(core, record, decider)
-        if auto is not None:
-            return "auto-judge", auto
-    if raw.get("clear") is True and raw.get("by") != DECIDER:
-        return "auto-model", {"model": payload["model"],
-                              "model_version": str(raw.get("judge") or payload["model"]),
-                              "confidence": payload["score"], "clear": True}
-    return None
+    return ("auto-model", _clear(raw, payload)) if raw.get("clear") is True else None
 
 
 def _set_approvals(core: Any, job: Job, rounds: Mapping[str, tuple[Any, ...]],
@@ -1859,7 +1836,7 @@ def _drop_question(record_id: str, dropped: Sequence[str]) -> dict[str, Any]:
 
 
 def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
-    """Log the verdicts (with the judge's score when it gave one); approve ``by: auto-judge`` the
+    """Log the verdicts; approve ``by: auto-model`` the
     records the fast track takes; write the judge's questions about the others for the
     question tool (``judge_questions.json``), and say once that a record no question covers
     waits. No card is raised. Returns the log entries in memory; the worker writes them."""
@@ -1886,6 +1863,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     rounds: dict[str, tuple[Any, ...]] = {}  # clear set records: (by, auto, answers)
     sent: dict[str, str] = {}               # contradicted by the owner's answer: reworded
     quiet: set[str] = set()                 # nothing contradicted, nothing new: never asked
+    from iaso.capture.autoapprove import fast_track
     from iaso.capture.spec import escalated_ids, escalated_sets
     from iaso.understand.recheck_model import accept_bar, request_clear
 
@@ -1938,6 +1916,9 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                    "score": confidence if verdict == "supported" else 0,
                    "model": str(raw.get("model") or model), "premise_digest": digest}
         payload.update({k: bool(raw[k]) for k in ("clear", "answer_corrects") if k in raw})
+        if raw.get("repeats") is True:      # a plain yes or no (``repeats``): no confidence
+            payload.update(repeats=True)
+            del payload["score"]
         if item["id"] in limits:    # what the landing lists (``let_through.other_lines``)
             payload["limits"] = narrowing
         if item["id"] in in_sets:   # the set it was judged in: a send-back counts in that set
@@ -1952,20 +1933,13 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
 
             payload.update(premise="quote-only", premise_reason=premise_problem(
                 _Prompts(core), index, record) or "")
-        if raw.get("by") in BY:  # SR-182: who answered; a verdict with none is no the judge's
-            payload.update(by=raw["by"], judge=str(raw.get("judge") or ""))
-        decider = raw.get("decider") if isinstance(raw.get("decider"), Mapping) else None
-        if decider is not None:             # the judge's score, logged even when it does not clear
-            payload.update(decider_score=decider.get("score"),
-                           decider_clears=bool(decider.get("clears")),
-                           decider_verdict=decider.get("verdict"),
-                           decider_version=decider.get("model_version"))
-            if record is not None and not partial:
-                from iaso.understand.claim import _Prompts, premise_problem
+        elif record is not None and verdict == "supported" and not given.get("answers"):
+            from iaso.understand.claim import _Prompts, premise_problem
 
-                reason = premise_problem(_Prompts(core), index, record)
-                if reason:              # SR-248 EX-6: not the owner's verified words
-                    payload.update(premise="quote-only", premise_reason=reason)
+            if reason := premise_problem(_Prompts(core), index, record):
+                payload.update(premise="quote-only", premise_reason=reason)   # SR-248 EX-6
+        if raw.get("by") in BY:  # SR-182: who answered; a verdict with none names nobody
+            payload.update(by=raw["by"], judge=str(raw.get("judge") or ""))
         current = record is not None and record.hash == item["hash"]
         cited = [str(a["digest"]) for a in given.get("answers") or ()
                  if isinstance(a, Mapping) and a.get("digest")]   # the answers it was shown
@@ -1989,9 +1963,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
             # owner, 2026-12-12: no answer on file, the request text approves its set at the bar
             if request_clear(payload, bar):
                 quiet.add(record.id)
-                rounds[record.id] = ("auto-model", {
-                    "model": payload["model"], "confidence": confidence, "clear": True,
-                    "model_version": str(raw.get("judge") or payload["model"])}, [])
+                rounds[record.id] = ("auto-model", _clear(raw, payload), [])
             elif _below_before(core, record, payload["set"], bar):  # reworded, still short:
                 weak.append(record.id)                                # the owner is asked
             else:                                   # first time: the agent investigates
@@ -1999,13 +1971,13 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
         elif not cited and verdict == "supported":  # SR-372: only a contradiction or new
             quiet.add(record.id)                    # intent asks the owner
         if cited and payload.get("answer_corrects"):   # SR-252 EX-4: a real 'no' label
-            corrections.append(_correction(job, item, record, index, decider, cited))
+            corrections.append(_correction(job, item, record, index, cited))
         if verdict == "waiting":            # SR-267 EX-9: the agent's own doubt asks nothing
             waits[record.id] = payload["reason"] or "the judge could not settle it"
         elif cited and verdict == "contradicts":    # SR-209 EX-2: the agent rewords it
             sent[record.id] = "; ".join(contradicts) or "the owner's answer says otherwise"
         elif cited:                         # SR-248 EX-4, EX-5: approved after the round
-            done = _after_round(core, record, raw, payload, decider, record.id in in_sets)
+            done = _after_round(raw, payload)
             if done is not None and record.id in in_sets:
                 rounds[record.id] = (*done, cited)  # approved with its set's clear ones
             elif done is not None:
@@ -2025,9 +1997,9 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                 sent[record.id] = "the owner's answer shows it misread them"
         elif verdict == "contradicts" and record.id not in named:
             asks.append(_clash_question(record.id, contradicts))
-        elif not narrowing and (auto := _fast_tracked(core, record, raw, decider)) is not None:
-            confirmed += _approve(core, job, [record.id], item, "auto-judge", auto,
-                                  prompts_known)    # SR-248: on the judge's score, no question
+        elif fast_track(core, record, payload):     # SR-248: it repeats the owner's words
+            confirmed += _approve(core, job, [record.id], item, "auto-model",
+                                  _clear(raw, payload, prompt_via="hook"), prompts_known)
     for item_id in asked:
         if not any(e["payload"]["id"] == item_id for e in entries):
             notes.append(f"the judge gave no verdict for {item_id}")

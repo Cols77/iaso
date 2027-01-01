@@ -81,24 +81,3 @@ def test_ex3_a_calibration_of_another_question_form_does_not_serve_approval(
     text = "\n".join(status_lines(decider_status(open_core(repo))))
     assert "calibration for the contradiction form is needed" in text
     stub.close()
-
-
-def test_the_verdict_cascade_does_not_use_a_calibration_of_the_other_form(
-        repo: Path, write_record, monkeypatch) -> None:
-    """JEV is still asked and its score kept; the other form's threshold is not used, the
-    floor is 0.9 (DEC-143)."""
-    from iaso.judgment import get_backend
-    from iaso.understand import verdict
-
-    stub = calibrated(repo, write_record, monkeypatch)
-    stub.noul = lambda state: 0.9                   # JEV now answers benign at 0.9
-    old_form_calibration(repo)
-    core = open_core(repo)
-    entry = {"id": "INT-100", "kind": "intent", "premise": {"messages": [
-        {"digest": "sha256:" + "1" * 64, "text": "please build feature alphaa"}]}}
-    backend = get_backend(core, hook=False)
-    scored, why = verdict._ask_decider(core, [entry], backend)
-    assert why == "" and scored["INT-100"]["score"] == 0.9
-    assert not scored["INT-100"]["clears"]          # 0.9 is not strictly above the floor
-    assert scored["INT-100"]["threshold"] == 0.9 and scored["INT-100"]["calibration"] is None
-    stub.close()

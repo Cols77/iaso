@@ -20,7 +20,7 @@ import pytest
 from iaso.api import open_core
 from iaso.understand import cmd_clarify, files, gate, judge, queue, summary, verdict
 from understand.fakes import FakeDispatcher, owner_level
-from understand.test_judge_cascade import StubJev, configure, fast_track_on  # noqa: F401
+from understand.test_judge_cascade import configure, fast_track_on  # noqa: F401
 from understand.test_judge_job import (
     SESSION,
     build_job,
@@ -79,17 +79,16 @@ def shown_text(question: dict[str, Any]) -> str:
 
 
 @pytest.mark.sr("SR-248")
-def test_ex3_below_the_calibrated_threshold_the_judge_models_questions_are_written(
+def test_ex3_the_judge_models_questions_are_written(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    """SR-248 EX-3: threshold 0.93, JEV 0.92: not fast-tracked; the judge model's question is
+    """SR-248 EX-3: a record beyond the owner's words is not approved; the judge's question is
     written for the question tool, the recommended option first."""
     core = configure(world)
     fast_track_on(core, monkeypatch, 0.93)
     model = FakeDispatcher({"judge": answer(("SR-001", "beyond"),
                                             questions=[asking("SR-001")])})
     job = build_job(core, ["SR-001"])
-    done = verdict.cascade(core, job, system="judge", schema={}, decider=StubJev(0.92),
-                           dispatcher=model)
+    done = verdict.cascade(core, job, system="judge", schema={}, dispatcher=model)
     applied = judge.apply(core, job, done.answer)
     assert not [e for e in applied.entries if e["kind"] == "approval"]
     (question,) = written(world)
@@ -256,7 +255,7 @@ def test_ex8_records_too_large_for_the_judge_model_wait_and_the_size_is_named(
     model = FakeDispatcher({"judge": answer(("INT-001", "supported"))})
     with pytest.raises(verdict.Waiting) as waited:
         verdict.cascade(core, build_job(core, ["INT-001"]), system="judge", schema={},
-                        decider=None, dispatcher=model)
+                        dispatcher=model)
     assert "judge" not in {j.kind for j in model.jobs}     # only asked for a short version (SR-614)
     assert re.search(r"INT-001 \(\d{2,3},\d{3} characters\)", waited.value.line)
     assert "limit 60,000 characters" in waited.value.line
@@ -419,8 +418,7 @@ def test_ex3_a_question_with_one_option_is_asked_again_once(
     bad = asking("SR-001", options=[{"label": "Only", "consequence": "Nothing else."}])
     model = FakeDispatcher({"judge": answer(("SR-001", "beyond"), questions=[bad])})
     job = build_job(core, ["SR-001"])
-    done = verdict.cascade(core, job, system="judge", schema={}, decider=StubJev(0.1),
-                           dispatcher=model)
+    done = verdict.cascade(core, job, system="judge", schema={}, dispatcher=model)
     assert len(model.ran("judge")) == 2                 # asked again once, no more
     applied = judge.apply(core, job, done.answer)
     assert written(world) == [] and any(e["kind"] == "verdict" for e in applied.entries)
@@ -429,7 +427,7 @@ def test_ex3_a_question_with_one_option_is_asked_again_once(
     assert case["kind"] == "judge-question" and "SR-001" in case["target"]
     good = FakeDispatcher({"judge": answer(("SR-001", "beyond"),
                                            questions=[asking("SR-001")])})
-    verdict.cascade(core, job, system="judge", schema={}, decider=StubJev(0.1), dispatcher=good)
+    verdict.cascade(core, job, system="judge", schema={}, dispatcher=good)
     assert len(good.ran("judge")) == 1                   # a usable question is not retried
 
 
@@ -444,8 +442,7 @@ def test_ex3_retry_keeps_unrelated_verdicts(world: Path) -> None:  # noqa: F811
     model = FakeDispatcher({"judge": lambda _: next(replies)})
     job = build_job(core, ["INT-001", "SR-001"])
 
-    done = verdict.cascade(core, job, system="judge", schema={}, decider=StubJev(0.1),
-                           dispatcher=model)
+    done = verdict.cascade(core, job, system="judge", schema={}, dispatcher=model)
     applied = judge.apply(core, job, done.answer)
 
     assert any(e["kind"] == "verdict" and e["payload"]["id"] == "INT-001"
@@ -464,15 +461,14 @@ def test_ex2_a_job_over_the_limit_is_split_not_failed(world: Path) -> None:  # n
     big = dataclasses.replace(job, inputs={**job.inputs, "records": entries})
     model = FakeDispatcher({"judge": lambda j: answer(*[(r["id"], "supported")
                                                         for r in j.inputs["records"]])})
-    done = verdict.cascade(core, big, system="judge", schema={}, decider=StubJev(0.1),
-                           dispatcher=model)
+    done = verdict.cascade(core, big, system="judge", schema={}, dispatcher=model)
     assert len(model.ran("judge")) >= 2 and not done.left
     assert all(len(c["user"]) <= verdict.INPUT_MAX for c in model.calls)
     assert {v["id"] for v in done.answer["verdicts"]} == {e["id"] for e in entries}
 
 
 @pytest.mark.sr("SR-614")
-def test_a_record_too_big_to_send_whole_waits_before_either_model(world: Path) -> None:
+def test_a_record_too_big_to_send_whole_waits_before_the_model(world: Path) -> None:
     core = configure(world)
     job = build_job(core, ["SR-001", "INT-001"])
     oversized, sibling = job.inputs["records"]
@@ -480,10 +476,7 @@ def test_a_record_too_big_to_send_whole_waits_before_either_model(world: Path) -
     job = dataclasses.replace(job, inputs={"records": [oversized, sibling]})
     model = FakeDispatcher({"judge": lambda _: answer(("SR-001", "supported"),
                                                        ("INT-001", "supported"))})
-    decision = StubJev(0.1)
-    done = verdict.cascade(core, job, system="judge", schema={}, decider=decision,
-                           dispatcher=model)
-    assert [subject for subject, _ in decision.calls] == ["INT-001"]
+    done = verdict.cascade(core, job, system="judge", schema={}, dispatcher=model)
     assert [e["id"] for e in done.left] == ["SR-001"]
     assert [v["id"] for v in done.answer["verdicts"]] == ["INT-001"]
     assert "SR-001" in done.line and "60,000 characters" in done.line
