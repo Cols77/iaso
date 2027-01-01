@@ -197,6 +197,9 @@ def test_every_host_tells_the_agent_to_decide_by_itself_where_nothing_asks(
                   fmt="text", root=str(on_codex))
         said = capsys.readouterr().out
     assert ("decide yourself" in said) == (asked == "warn")
-    # SR-706 EX-14: only a clash with an earlier decision is asked about
+    # SR-706 EX-14 to EX-16: only a clash with an earlier decision, on which the request doesn't
+    # say what counts, is asked about; everything else the agent decides
     assert ("the owner decided earlier can't both hold" in said) == (asked == "warn")
     assert ("ask the owner one question before you build" in said) == (asked == "warn")
+    assert ("the request doesn't say which counts" in said) == (asked == "warn")
+    assert ("Otherwise ask nothing" in said) == (asked == "warn")
