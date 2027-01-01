@@ -118,6 +118,11 @@ def test_an_intent_with_another_rule_stays(shop, write_record):
 ])
 def test_words_that_do_not_undo_the_rule_reach_the_judge_whole_and_approve_nothing(
         shop, message, quote):
+    from iaso.capture.autoapprove import auto_approve_state
+
+    open_core(shop).log_append("events", "config", {"by": "owner", "auto_approve": {
+        "enabled": True}})      # the owner lets iaso approve: this rule still waits
+    assert auto_approve_state(open_core(shop)).effective
     said(shop, message)
     new, lines = replace(open_core(shop), "SR-001", {**NEW, "quote": quote})
     got = open_core(shop)
@@ -127,9 +132,10 @@ def test_words_that_do_not_undo_the_rule_reach_the_judge_whole_and_approve_nothi
                for e in entries.values())
     job = judge.build(got, SESSION, records=["INT-002", new])
     applied = judge.apply(got, job, {"verdicts": [
-        {"id": i, "verdict": "unsupported", "beyond": ["the earlier rule goes"], "reason": "r",
+        {"id": i, "verdict": "beyond", "beyond": ["the earlier rule goes"], "reason": "r",
          "contradicts": [], "confidence": .95, "clear": True} for i in entries], "questions": []})
-    assert "approval" not in [e["kind"] for e in applied.entries]
+    kinds = [e["kind"] for e in applied.entries]
+    assert "verdict" in kinds and "approval" not in kinds
     assert states(shop)[new] == "proposed" and "not approved" in lines[-1]
 
 
