@@ -246,3 +246,21 @@ def test_the_bands_press_opens_the_page_on_this_sessions_loop(
     assert seen == []
     assert run_mod(monkeypatch, capsys, intent, *press, stdin={"key": KEY})[0] == 0
     assert seen == [f"http://127.0.0.1:50123/?page=loop&loop={LOOP}#token={launch.room_token(KEY)}"]
+
+
+@pytest.mark.sr("SR-716")
+def test_sr716_in_mains_folder_the_page_shows_the_guard_level_that_holds(
+        repo: Path, tmp_path: Path) -> None:
+    machine("guard.main: block")
+    cmd_intent.open_loop(repo, SESSION, DIGEST)
+    levels.set_loop(repo, ["trial"])
+    got = looppage.loop(repo, LOOP)
+    assert got["levels"]["guard.main"] == levels.level("guard.main", repo) == "block"
+    assert got["later"]["guard.main"] == "warn" and "gate.sketch" not in got["later"]
+    assert got["levels"]["gate.sketch"] == levels.level("gate.sketch", repo) == "warn"
+    copy = tmp_path / "copy"
+    git(repo, "worktree", "add", "-q", "-b", "copy", str(copy))
+    assert _run(copy, "adopt") == 0
+    got = looppage.loop(copy, LOOP)
+    assert got["levels"]["guard.main"] == levels.level("guard.main", copy) == "warn"
+    assert got["later"] == {}

@@ -81,9 +81,10 @@ def test_an_approval_on_the_owners_answers_with_no_correction_is_a_yes(
     assert [e for e in applied.entries if e["kind"] == "rejection"] == []
     write(world, applied)
     core = open_core(world)
-    [item] = [i for i in labelled_set(core) if i.record == "SR-001"
+    [item] = [i for i in labelled_set(core, to_ask=True) if i.record == "SR-001"
               and not i.source.startswith("gen")]
     assert (item.label, item.source) == ("yes", "answer")
+    assert ASK in item.premise and "Answer: " in item.premise   # as the judge read it
     _, results = calibrate(core, backend=StubJev(0.1))
     result = results["example-restatement"]
     assert (result.positives, result.answers, result.recall) == (1, 1, 0.0)

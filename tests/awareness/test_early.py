@@ -384,6 +384,8 @@ def test_check_live_contradicts_benign_and_unavailable(tmp_path: Path) -> None:
                and f"{new} not checked against SR-005" in line for line in unsure)
     assert not any("may change what" in line for line in unsure)
     assert check_live(core, [new], backend=Judge("benign")) == []
+    # one that only adds beside a live requirement changes nothing it says
+    assert check_live(core, [new], backend=Judge("extends")) == []
 
 
 @pytest.mark.sr("SR-237")

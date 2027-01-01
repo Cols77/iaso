@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from iaso import usage
 from iaso.evaluate import run
 from iaso.evaluate.tasks import Task
 
@@ -614,3 +615,20 @@ def test_the_agent_keeps_the_key_variable_the_repositorys_judge_names(monkeypatc
     go(tmp_path, claude)
     got = _env_given(monkeypatch, tmp_path, given[0])
     assert got.get("TEAM_API_KEY") == "j" and "OTHER_KEY" not in got
+
+
+@pytest.mark.sr("SR-717")
+def test_a_continued_session_costs_its_last_total_not_the_sum_of_them(tmp_path):
+    """Claude Code prices a resumed session as a whole: each turn is logged at its own share."""
+    totals = iter((0.10, 0.25))
+
+    class Priced(Claude):
+        def __call__(self, *a, **kw):
+            return {**super().__call__(*a, **kw),
+                    "raw": json.dumps({"total_cost_usd": next(totals)})}
+
+    subprocess.run(["git", "init", "-q", str(tmp_path / "root")], check=True)
+    result = go(tmp_path, Priced())
+    assert json.loads((result.run_dir / "score.json").read_text())["usd"] == 0.25
+    rows = (tmp_path / "root" / ".git" / usage.FILE).read_text().splitlines()
+    assert [round(json.loads(r)["cost_usd"], 2) for r in rows] == [0.10, 0.15]

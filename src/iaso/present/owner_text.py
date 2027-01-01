@@ -144,6 +144,8 @@ CHOSEN_RECONFIRMED = " (your earlier ok of that version holds again)"
 CHOSEN_PROPOSED = " (it waits for your ok, like any new wording)"
 PROPOSED = ("iaso: a combined version of {record} \"{title}\" is put in the conflict's question; "
             "nothing changes until you choose")
+COMBINED_LACKS = ("iaso: not applied: the combined {field} no longer says \"{passage}\", which one "
+                  "of the two versions kept; put it back, or leave the choice open")
 
 SUGGESTED = ("iaso: your suggestion on {record} \"{title}\" is put in the conflict's question; "
              "nothing changes until the owner chooses")

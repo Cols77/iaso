@@ -47,6 +47,7 @@ _PURE = {"json": {"load", "loads", "dumps"}, "sys": {"argv", "exit", "stdin", "s
 _REACHES = frozenset({"breakpoint", "compile", "delattr", "eval", "exec", "getattr", "globals",
                       "help", "locals", "setattr", "type", "vars"})
 _INNER = re.compile(r"_|(?:ag|cr|f|gi|tb)_|write")
+_HEREDOC_BODY = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n(.*?)^\s*\1\s*$", re.S | re.M)
 _REDIRECT = re.compile(r"^(?:[0-9]*|&)(>>?)(.*)$")
 
 
@@ -182,6 +183,15 @@ def _only_reads(code: str) -> bool:
         for n in nodes)
 
 
+def _inline_code(command: str) -> str:
+    """The inline Python of ``command``: what ``-c`` and the here-documents hold."""
+    from iaso.guard import _PY, _base, commands
+
+    code = [w[n + 1] for w in commands(command) if any(_PY.match(_base(x)) for x in w)
+            for n, x in enumerate(w[:-1]) if x == "-c"]
+    return "\n".join([*code, *(m.group(2) for m in _HEREDOC_BODY.finditer(command))])
+
+
 def _bash_refuses(top: Path, base: Path, words: list[str], inline: bool = True) -> bool:
     """``inline``: inline Python counts as a write."""
     from iaso.guard import _ASSIGN, _PREFIX_WORDS, _PY, _base, iaso_args
@@ -259,7 +269,9 @@ def _bash(root: Path, command: str, cwd: Path) -> bool:
     from iaso import levels
     from iaso.guard import commands
 
-    inline = bool(_WRITES.search(command)) or levels.level("guard.main", root) == levels.BLOCK
+    code = _inline_code(command)     # where it only warns, the code is read, not what is beside it
+    inline = levels.level("guard.main", root) == levels.BLOCK or (
+        bool(_WRITES.search(code or command)) and not _only_reads(code))
     top: Path | None = None
     known: dict[Path, Path | None] = {}
     base = cwd

@@ -94,7 +94,7 @@ def _items(raw: Any) -> list[str]:
     return _items(raw)
 
 
-def record_text(record: Any) -> str:
+def record_text(record: Any, *, examples: bool = True) -> str:
     """What a record asserts as the owner's (assumptions are not part of it)."""
     fields = record.fields
     if record.kind == "intent":
@@ -106,7 +106,7 @@ def record_text(record: Any) -> str:
     if record.kind == "requirement":
         lines = [_flat(fields.get("statement") or record.title)]
         lines += [f"{e.id}: given {e.given}, when {e.when}, then {e.then}"
-                  for e in record.examples]
+                  for e in record.examples if examples]
         # SR-500: a path's guard table is part of what the requirement says
         lines += [f"guard {g}: {t}" for g, t in (fields.get("guards") or {}).items()
                   if isinstance(fields.get("guards"), Mapping)]
@@ -446,6 +446,7 @@ def _correction(job: Job, item: Mapping[str, Any], record: Any, index: Mapping[s
         "hypotheses": list(_hypotheses(index, record)[1])}
     if decider is not None and decider.get("score") is not None:
         pinned["decider_score"] = decider["score"]
+        pinned["decider_version"] = decider.get("model_version")
     return {"kind": "rejection", "payload": {
         "by": "owner-answer", "session": job.session, "job": job.id, "records": [pinned],
         "reason": "capture-error", "answers": list(cited)}}
