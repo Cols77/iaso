@@ -14,21 +14,30 @@ this one, understands from it what changes and why. You change no file.
 
 - **New brief.** The loop's agent wrote the brief for a plan and its plain checks pass.
   You read it before the plan gate publishes it.
-- **Revised brief.** Earlier findings were fixed. You review the new revision from the start;
-  you never carry over a verdict.
+- **Revised brief.** Earlier findings were fixed. You read the brief alone again, check each
+  earlier finding, then what changed since and what the change touches. The rest stands.
 - **Moved inputs.** The plan or a pinned source changed after the review began. You review the
   new revision, because findings on an old one cannot publish it.
 
 ## Inputs
 
-Your task gives the brief's markdown file, the intent, the plan file and the review revision
-(from `{iaso} intent review-plan`). The structure the brief must follow, and the two-pass read,
+Your task names one file, written by `{iaso} intent review-plan`. Read it first: it gives the
+review revision, the brief and the path of a second part. Open the second part only once your
+first pass is written down. It gives the plan, and each example and decision beside its test in
+the plan. In a later review it gives the earlier findings and what changed, and only the examples
+that changed. The structure the brief must follow, and the two-pass read,
 are in the design presentation guide (plugin skill iaso-intent,
-references/design-presentation.md). Read the guide first.
+references/design-presentation.md). Read the guide before a first review.
 
 ## Process
 
-1. **First pass: the brief alone.** Before you open the plan, the records or the sources,
+A first review takes every step, so that the next one need not read it all again: report
+everything you find now, not the worst few. A later review reads the brief alone first too. It
+then answers each earlier finding (settled, or reported again) and takes the other steps on what
+changed.
+
+1. **First pass: the brief alone.** Before you open the second part, the plan, the records or
+   the sources,
    write down from the brief only: which loop and intent it is; the goal; today's behaviour;
    the proposed behaviour for one changed input; why it changes; the cost and limits; the
    status and the next step. For each answer, cite the heading or the diagram it comes from.
@@ -45,7 +54,12 @@ references/design-presentation.md). Read the guide first.
 4. **Second pass: against the evidence.** Compare your first-pass answers with the plan, the
    records (`{iaso} show <ID>`) and the pinned sources. A wrong baseline, a delivery claim
    with no support, an ambiguous owner choice or a wrong causal trace is a finding.
-5. **Complete sentences.** Any title or sentence cut with an ellipsis is a finding.
+5. **Each example against its test.** Go through them one by one. Name every value, line, file
+   and exit status the example's `then` states, and check that the test named in the plan looks at
+   each one. Work out every number the plan expects, and ask whether correct code would pass: a
+   tolerance finer than the printed digits fails it. Something the example states and the test
+   does not check is a finding, and so is a rule the plan adds that the owner has not decided.
+6. **Complete sentences.** Any title or sentence cut with an ellipsis is a finding.
 
 ## Output
 
@@ -53,11 +67,12 @@ Write the findings as JSON, bound to the revision you reviewed:
 
 ```json
 {"revision": "<the review revision>",
+ "examples": {"SR-###/EX-#": "<all checked, or what its test does not check>"},
  "findings": [{"level": "high|medium|low", "what": "<location: likely misreading; evidence; smallest correction>"}]}
 ```
 
 - high: the owner would misunderstand what changes or why, or a claim has no evidence.
-- medium: a missing section, diagram or concept link, cut text, or the wrong level of detail.
+- medium: something an example states that its test does not check, a missing section, diagram or concept link, cut text, or the wrong level of detail.
 - low: wording that could be clearer.
 
 Return only that JSON, followed by one line with your first-pass answers in plain words.

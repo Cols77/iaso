@@ -34,6 +34,8 @@ TOOL: dict[str, Any] = {
     "inputSchema": {"type": "object", "required": ["questions"], "additionalProperties": False,
                     "properties": {"questions": {"type": "array", "items": _QUESTION,
                                                  "minItems": 1, "maxItems": 4}}}}
+TOO_FEW = ("Not asked: each question needs at least two options to choose from, and the owner can "
+           "always type an answer of their own. Ask again with options: {}")
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 INVALID_PARAMS, METHOD_NOT_FOUND = -32602, -32601
 
@@ -121,6 +123,12 @@ class AskServer:
             if params.get("name") != STAND_IN_NAME or not isinstance(questions, list):
                 return _error(message["id"], INVALID_PARAMS,
                               f"{STAND_IN_NAME} takes a questions array")
+            if bare := [str(q.get("question")) for q in questions
+                        if isinstance(q, Mapping) and len(_labels(q)) < 2]:
+                # as the real question tool: Claude Code checks the schema itself, Codex does not
+                return {"jsonrpc": "2.0", "id": message["id"], "result": {
+                    "isError": True, "content": [{"type": "text", "text": TOO_FEW.format(
+                        "; ".join(bare))}]}}
             result = self._call(questions)
         else:
             return _error(message["id"], METHOD_NOT_FOUND, f"method not found: {method}")
