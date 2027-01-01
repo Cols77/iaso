@@ -227,6 +227,8 @@ def test_a_decision_is_replaced_by_a_decision(shop):
 
 @pytest.mark.parametrize("old, doc, why", [
     ("INT-001", NEW, "no rule"), ("SR-009", NEW, "no rule"),
+    # no title: the rule is the title, and one too long stops before the first record
+    ("SR-001", {"rule": "Shut on Tuesdays. " * 6, "examples": [TUESDAY]}, "over the 70 limit"),
     ("SR-001", {**NEW, "chosen": "x"}, "unknown: chosen"), ("SR-001", {"examples": []}, "rule"),
     ("SR-001", {**NEW, "examples": [{**TUESDAY, "test": "tests/test_shop.py::test_gone"}]},
      "there is no test")])
