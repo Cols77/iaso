@@ -49,7 +49,11 @@ Name, as findings:
   not iaso's, and `options` holds the usual answer alone;
 - settle: what the owner's answers or messages already decide and the records, the design or
   `vocabulary` do not hold yet. The agent writes it down and the owner is not asked: `question`
-  tells the agent what to write, `options` is empty. It is this and none of the other kinds when
+  tells the agent what to write, `options` is empty. What the intent, one of its assumptions, a
+  requirement, an example or a decision says is held: never name it for standing in one of them
+  and not in another. Only the thing that gets built is meant: when the work counts as done,
+  where it lands, who proves it and what the design page says of its own state are no finding
+  of any kind. It is this and none of the other kinds when
   - the owner settled what a word of this project means and `vocabulary` has no entry for it (an
     everyday word given a meaning of its own here is such a word: a "stamp" that is a reason in
     capitals). It is written down as the word's note;
@@ -68,8 +72,14 @@ With a `design`, also:
   likeliest readings as options.
   The page's `##` headings and the word loop are iaso's own, never this project's.
 
-`raised_before`, when given, holds what you named in this loop's earlier rounds. This round then
-names only: an earlier point the owner's answer or the records still leave open; what the records
+The first round names everything there is: whatever you leave for a later one costs the owner
+another wait. Go through the owner's words sentence by sentence, then through each requirement,
+and ask of each: what goes in and which of it is refused, what comes out and in which order its
+parts stand, and how close two results must be to count as the same.
+
+`raised_before`, when given, holds what you named in this loop's earlier rounds. Judge the records
+as they stand now: an earlier point may be corrected since, so read the record again before you
+repeat one. This round then names only: an earlier point the owner's answer or the records still leave open; what the records
 changed since bring in; and a gap that would have the wrong thing built. A point the owner
 answered, or one you could have named before and that changes nothing built, is not a finding.
 A `detail` already among them, in these words or others, is settled and listed: never name it again.
@@ -81,4 +91,6 @@ deleted album) and whether it can be undone. Where no record and no answer says 
 `under-specified`, even when everything else is clear.
 
 Name only what is really missing or extra,
-and the details; no findings at all is a good answer when there are none. Answer only with the JSON the schema asks for.
+and the details; no findings at all is a good answer when there are none. Keep each `what` under
+fifteen words and each `question` to one sentence. Do not weigh at length what you end up leaving
+out. Answer only with the JSON the schema asks for.

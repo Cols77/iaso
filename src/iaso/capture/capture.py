@@ -11,6 +11,7 @@ queues the judge job; judge and the fast track run there (SR-242, SR-248).
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
@@ -36,10 +37,15 @@ from iaso.links import kind_allowed, live_examples
 if TYPE_CHECKING:
     from iaso.api import Core
 
-UPDATABLE = {"intent": ("readback", "will", "wont", "assumptions", "title", "problem"),
+UPDATABLE = {"intent": ("readback", "will", "wont", "assumptions", "add_assumptions", "title",
+                        "problem"),
              "requirement": ("statement", "title", "examples", "add_examples", "proof",
                              "guards"),
              "decision": ("chosen", "alternatives", "rationale", "title", "recommended")}
+
+
+DROPPED = ("iaso: {id} lost {n} assumption(s): `assumptions` in an update replaces the whole list. "
+           "Put back those that still hold, under `add_assumptions`: {items}")
 
 
 def check_quote(core: Core, prompt: str, quote: str) -> Mapping[str, Any]:
@@ -313,7 +319,7 @@ class _Plan:
     @staticmethod
     def _changes(record: Any, changes: Mapping[str, Any]) -> dict[str, Any]:
         out: dict[str, Any] = {}
-        for key, value in changes.items():
+        for key, value in sorted(changes.items(), key=lambda c: c[0].startswith("add_")):
             if key == "examples":
                 out["examples"] = _examples(value, f"{record.id}.examples")
             elif key == "add_examples":
@@ -323,6 +329,11 @@ class _Plan:
 
                 start = int(next_example_id(raw)[3:])
                 out["examples"] = raw + _examples(value, f"{record.id}.add_examples", start)
+            elif key == "add_assumptions":
+                held = out.get("assumptions", record.fields.get("assumptions") or [])
+                out["assumptions"] = [*held, *(
+                    v for v in (" ".join(str(v).split()) for v in _as_list(value, key))
+                    if v not in held)]
             elif key in ("will", "wont", "assumptions", "alternatives"):
                 out[key] = [" ".join(str(v).split()) for v in _as_list(value, key)]
             elif key == "problem":     # one answer corrected leaves the others as they are
@@ -577,6 +588,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             repin_own_target(core, member, intent_id)
     updated: list[str] = []
     again: list[str] = []
+    gone_lines: list[str] = []
     for record_id, changes in plan.updates:
         record = core.index()[record_id]
         merged = {**record_fields(record), **changes}
@@ -584,6 +596,11 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             continue
         rewritten = rewrite(core, record, changes)
         updated.append(record_id)
+        left_out = [str(a) for a in record.fields.get("assumptions") or ()
+                    if a not in (merged.get("assumptions") or ())]
+        if left_out:    # numer-r, 2027-01-01: one new entry sent alone took about 30 with it
+            gone_lines.append(DROPPED.format(id=record_id, n=len(left_out),
+                                             items=json.dumps(left_out, ensure_ascii=False)))
         before = statuses_before.get(record_id)
         # a proof alone leaves the hash, so the confirmation, as it was (SR-127)
         if before is not None and before.confirmation == "confirmed" and \
@@ -595,7 +612,8 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
 
     answered = bind_links(core, evidence, intent_id, sr_ids, decision_ids)
     statuses = core.status(written + updated)
-    lines = [f"{rid} {statuses[rid].confirmation}" for rid in written + updated]
+    lines = [*gone_lines,
+             *(f"{rid} {statuses[rid].confirmation}" for rid in written + updated)]
     lines += [f"iaso: {m}" for m in plan.merged]
     if any(premise.unclear(entry) for entry, *_ in evidence):
         lines.append(READ_AS_UNCLEAR)
