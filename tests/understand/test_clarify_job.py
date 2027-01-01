@@ -53,7 +53,7 @@ def _gate_entries(core: Any) -> list[dict[str, Any]]:
     return [dict(e.payload) for e in core.events() if e.kind == "gate"]
 
 
-def test_sr131_ex2_one_blocking_choice_the_rest_assumptions(
+def test_sr223_ex12_both_open_choices_are_asked_recommended_first(
         repo: Path, engine_standins: Any) -> None:
     answer = {"intent": "yes", "topic": "exporting user data",
               "readback": {"proposal": "Let a user download their data as one file.",
@@ -62,11 +62,11 @@ def test_sr131_ex2_one_blocking_choice_the_rest_assumptions(
                            "assumptions": ["the file is named after the user"],
                            "examples": ["a user asks for an export and gets one file"]},
               "gaps": [_gap("format", "Which file format should the export use?", 1,
-                            blocking=True, diagram=False),
+                            diagram=False),
                        _gap("scope", "Which of their data goes in the export?")]}
     core, digest = _asked("let users export their data", answer, repo, engine_standins)
-    (asked,) = clarify.gap_questions(core, SESSION)
-    assert asked["question"].startswith("Which file")
+    asked, scope = clarify.gap_questions(core, SESSION)
+    assert asked["question"].startswith("Which file") and "Which of their data" in scope["question"]
     # recommended first, and marked
     assert [o["label"] for o in asked["options"]][0] == "the second way (Recommended)"
     assert [o["description"] for o in asked["options"]][0] == "costs an hour"
@@ -79,7 +79,7 @@ def test_sr223_ex15_every_blocking_gap_is_asked_at_once_never_a_card_or_spec_ses
         repo: Path, engine_standins: Any, n: int) -> None:
     """SR-223 EX-15: two or more gaps whose answers change what gets built are all asked in the
     same turn with the question tool; no card, no spec session, no limit per turn."""
-    gaps = [_gap(f"g{i}", f"Question number {i}?", blocking=True) for i in range(1, n + 1)]
+    gaps = [_gap(f"g{i}", f"Question number {i}?") for i in range(1, n + 1)]
     core, _ = _asked("rebuild the billing system",
                      {"intent": "yes", "topic": "billing", "gaps": gaps}, repo, engine_standins)
     assert _cards(repo) == []
@@ -92,14 +92,14 @@ def test_sr223_ex10_ex11_ex25_what_changes_the_result_is_asked_the_rest_assumed(
     from iaso.understand import agents
 
     told = " ".join(agents.load("clarify").split())
-    assert "Every gap is asked: set its `blocking` to true" in told
+    assert "Every gap is asked: put the suggestion you would pick first" in told
     assert "`assumptions` holds only details whose answer changes nothing" in told
     assert "A gap you can recommend on is an assumption" not in told
 
 
 def test_sr223_ex15_a_gap_the_owner_answered_is_not_asked_again(
         repo: Path, engine_standins: Any) -> None:
-    gaps = [_gap("a", "First?", blocking=True), _gap("b", "Second?", blocking=True)]
+    gaps = [_gap("a", "First?"), _gap("b", "Second?")]
     core, _ = _asked("do two things", {"intent": "yes", "topic": "x", "gaps": gaps},
                      repo, engine_standins)
     core.log_append("events", "question-answer", {
@@ -111,7 +111,7 @@ def test_sr223_ex15_a_gap_the_owner_answered_is_not_asked_again(
 
 def test_sr468_a_reply_flagged_non_answer_does_not_close_a_gap_question(
         repo: Path, engine_standins: Any) -> None:
-    gaps = [_gap("a", "First?", blocking=True), _gap("b", "Second?", blocking=True)]
+    gaps = [_gap("a", "First?"), _gap("b", "Second?")]
     core, _ = _asked("do two things", {"intent": "yes", "topic": "x", "gaps": gaps},
                      repo, engine_standins)
     core.log_append("events", "question-answer", {
@@ -350,7 +350,7 @@ def test_sr223_ex22_a_loop_asking_questions_holds_no_unrelated_edit(
     record covers goes ahead (owner, 2026-11-06: only related edits wait)."""
     from iaso.hosts.claude_code import pretool
 
-    gaps = [_gap("a", "First?", blocking=True), _gap("b", "Second?", blocking=True)]
+    gaps = [_gap("a", "First?"), _gap("b", "Second?")]
     core, _ = _asked("/iaso intent rebuild the billing system",
                      {"intent": "yes", "topic": "billing", "gaps": gaps}, repo, engine_standins)
     assert len(clarify.gap_questions(core, SESSION)) == 2

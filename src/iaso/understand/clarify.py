@@ -480,11 +480,10 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     gaps = [(g, _gap_question(g, n)) for n, g in enumerate(answer.get("gaps") or (), 1)
             if isinstance(g, Mapping)]
     gaps = [(g, q) for g, q in gaps if q.text and not _already_answered(q, answered)]
-    # SR-223 EX-15: every gap whose answer changes what gets built is asked, all at once, with the
-    # question tool; a count alone offers no spec session; a gap that is not blocking is
-    # assumed. The questions are stored for ``clarify --wait`` to hand to the agent
-    open_gaps = [(g, q) for g, q in gaps if g.get("blocking")]
-    store_gap_questions(root, session, digest, [q for _, q in open_gaps])
+    # SR-223 EX-15: every gap is asked, all at once, with the question tool (one whose answer
+    # changes nothing is an assumption, never a gap); a count alone offers no spec session.
+    # The questions are stored for ``clarify --wait`` to hand to the agent
+    store_gap_questions(root, session, digest, [q for _, q in gaps])
     gate.open(core, session, digest, "clarify",
               "the questions are answered" if answered else "nothing is unclear")
     return early if early is not None else Applied(job=job.id)
@@ -492,7 +491,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
 
 def store_gap_questions(root: Path, session: str, digest: str,
                         questions: Sequence[ClarifyQuestion]) -> None:
-    """SR-223 EX-15: the message's blocking gaps, all of them, as the question tool takes
+    """SR-223 EX-15: the message's gaps, all of them, as the question tool takes
     them (``key``, ``question``, ``header``, ``options``); the newest message replaces the
     older ones. Nothing is drawn on a card."""
     rows = [{"key": " ".join(q.text.lower().split()), "reword": False, "question": q.text,

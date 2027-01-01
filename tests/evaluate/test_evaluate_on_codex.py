@@ -244,9 +244,19 @@ def test_ex2_the_scratch_repository_is_set_up_for_codex(built, codex_session, tm
                  runs_dir=tmp_path / "runs", limits={"exchanges": 3})
     (start,) = codex_starts(codex_session)
     assert ".codex" in start["files"] and "AGENTS.md" in start["files"]
+    assert ".agents" in start["files"]
     # Codex runs no hook of a folder it does not trust
     trusted = next(a for a in start["argv"] if a.startswith("projects="))
     assert trusted.endswith('={trust_level="trusted"}}') and "scratch" in trusted
+
+
+@pytest.mark.sr("SR-466")
+def test_a_codex_case_has_the_loops_instructions(tmp_path) -> None:
+    """With the hooks alone a live loop ran without them, and its agent made the steps up."""
+    root = run.scratch_repo(tmp_path, agent="codex")
+    skill = (root / ".agents/skills/iaso-intent/SKILL.md").read_text(encoding="utf-8")
+    assert "iaso intent gate plan" in skill and "{iaso}" not in skill
+    assert (root / ".agents/skills/iaso-records/references/exploring.md").is_file()
 
 
 @pytest.mark.sr("SR-463")

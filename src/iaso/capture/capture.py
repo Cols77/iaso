@@ -554,6 +554,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             links.append(core.add_link(record.id, "implemented_by", Target(path=path)).id)
         for old in item["supersedes"]:
             links.append(core.add_link(record.id, "supersedes", Target(record=old)).id)
+            superseded_lines.append(f"{record.id} replaces {old} ({index[old].title})")
             for ex, test in live_examples(core, old, record.id):  # SR-164
                 superseded_lines.append(
                     f"iaso: {old}/{ex} is still verified by {test}: retire the test too "
@@ -584,6 +585,8 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             continue
         rewritten = rewrite(core, record, changes)
         updated.append(record_id)
+        if record.kind == "requirement" and rewritten.hash != record.hash:   # SR-237 EX-1
+            superseded_lines.append(f"{record_id} reworded ({record.title})")
         before = statuses_before.get(record_id)
         # a proof alone leaves the hash, so the confirmation, as it was (SR-127)
         if before is not None and before.confirmation == "confirmed" and \
@@ -678,9 +681,10 @@ def _understand_after(core: Core, doc: Mapping[str, Any], result: CaptureResult,
     copied into the tracked log, DEC-116); a failing understanding layer never fails a
     capture."""
     try:
-        from iaso.understand import judge
+        from iaso.understand import clash, judge
 
         judge.queue_for_capture(core, result, prompt_digest=prompt_digest)
+        clash.queue_for_capture(core, [*result.written, *result.updated])
     except Exception:  # noqa: BLE001
         pass
 
