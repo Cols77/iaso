@@ -558,10 +558,13 @@ def _kind_dirs(paths: IasoPaths, stream: LogStream) -> list[tuple[str, str]]:
 
 
 def _entry_files(directory: str) -> Iterator[os.DirEntry[str]]:
+    from iaso.signing import SUFFIX
+
     try:
         with os.scandir(directory) as it:
             for item in it:
-                if item.is_file(follow_symlinks=False):     # git shows a link, not its entry
+                # a signature beside its entry is none; git shows a link, not its entry
+                if not item.name.endswith(SUFFIX) and item.is_file(follow_symlinks=False):
                     yield item
     except OSError:
         return

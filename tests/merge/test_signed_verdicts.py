@@ -84,6 +84,7 @@ def _holds(repo: Path) -> list[str]:
 
 def test_it_counts_from_a_registered_computer_and_not_before_or_after(owed: Path, other) -> None:
     path = _signed(owed, other)
+    assert log.verify_chain(open_core(owed).paths, "events") == []       # the log takes the file
     [line] = _holds(owed)
     mark = signing.fingerprint(base64.b64decode(other.key().split()[1]))
     assert _owes(owed) == ["SR-001"] and path in line and mark in line
