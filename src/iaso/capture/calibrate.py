@@ -58,6 +58,7 @@ class Item:
     hash: str = ""                # the version of the record judged (the logged score's key)
     quote_only: str = ""          # why its premise is the quote alone (SR-190), else ""
     score: float | None = None    # the judge's score pinned at judgment time (SR-252 EX-4)
+    version: str = ""             # the decision model that gave it, when the pin says so
 
 
 @dataclass
@@ -179,7 +180,8 @@ def labelled_set(core: Core) -> list[Item]:
                 continue  # the owner went on to confirm this very version
             seen_rejected.add((record_id, pin))
             items.append(Item(record_id, str(kind), "no", "answer" if answered else "rejected",
-                              premise, parts, pin, score=_number(pinned.get("decider_score"))))
+                              premise, parts, pin, score=_number(pinned.get("decider_score")),
+                              version=str(pinned.get("decider_version") or "")))
     for record_id in sorted(index):
         record = index[record_id]
         kind = KINDS.get(record.kind)
@@ -270,10 +272,11 @@ def measure(core: Core, items: Sequence[Item], scores: Sequence[float]) -> dict[
 
 
 def logged_scores(core: Core) -> tuple[dict[tuple[str, str], float], str]:
-    """``{(record, hash): score}`` of the judge's logged verdicts (the latest of each) and the judge
-    version that gave the most recent one. The score is the judge's probability of ``benign`` on the
-    approval question (SR-372; an older verdict logged its probability of entailment), logged
-    at judgment time (SR-106), so calibration needs no call.
+    """``{(record, hash): score}`` of the judge's logged verdicts (the latest of each) by one
+    decision model, and its version: the one in use, else the one that gave the latest verdict. Two
+    models' scores are never mixed, and another model's do not stop this one's. The score is the
+    judge's probability of ``benign`` on the approval question (SR-372; an older verdict logged its
+    probability of entailment), logged at judgment time (SR-106), so calibration needs no call.
     Only the judge's own score counts (SR-182): a verdict marked as the judge's, or the
     ``decider_score`` a judge model's verdict logged beside its own (SR-252); a judge model's
     confidence never sets the judge's threshold, and an old verdict with no marker is not taken as
@@ -282,7 +285,8 @@ def logged_scores(core: Core) -> tuple[dict[tuple[str, str], float], str]:
     from iaso.judgment.verdict import DECIDER
 
     scores_by_model: dict[str, dict[tuple[str, str], float]] = {}
-    resolved = ""
+    resolved: dict[str, str] = {}
+    latest = ""
     for entry in words.events_of(core, ("verdict",)):
         payload = entry.payload
         if entry.kind != "verdict":
@@ -298,10 +302,12 @@ def logged_scores(core: Core) -> tuple[dict[tuple[str, str], float], str]:
         if version:
             scores_by_model.setdefault(version, {})[
                 (str(payload.get("id")), str(payload.get("hash")))] = logged
-            resolved = model
-    if len(scores_by_model) != 1:
-        return {}, ""  # mixed providers cannot establish a calibration
-    return next(iter(scores_by_model.values())), resolved
+            resolved[version], latest = model, version
+    from iaso.judgment.decider import model_in_use
+
+    own = normalize_version(model_in_use(core.root, core.config)) or ""
+    chosen = own if own in scores_by_model else latest
+    return scores_by_model.get(chosen, {}), resolved.get(chosen, "")
 
 
 def calibrate(core: Core, *, backend: Any = None,
@@ -311,21 +317,26 @@ def calibrate(core: Core, *, backend: Any = None,
     examples, which no verdict covers, are left out and the event says ``source: logged``).
     Otherwise the labelled set is scored through judge; raises ``CalibrationUnavailable``
     (nothing written) without it."""
+    from iaso.judgment.tiers import same_version
     from iaso.normalize import canonical_json, sha256_bytes
 
     logged, model = logged_scores(core) if not fallback else ({}, "")
     items = labelled_set(core)
 
-    def known(i: Item) -> bool:   # a pinned score or a logged verdict scores it, no call
-        return i.score is not None or (i.record, i.hash) in logged
+    def given(i: Item) -> float | None:   # by this model's pin or logged verdict, no call
+        if i.score is not None and (not model or same_version(i.version, model)):
+            return i.score
+        return logged.get((i.record, i.hash))
+
+    def known(i: Item) -> bool:
+        return given(i) is not None
 
     source_logged = not fallback and any(known(i) for i in items if not i.source.startswith("gen"))
     if source_logged:
         # generated 'no' examples share their source record's id and hash, so a logged verdict
         # would score them as the record they were made from; no verdict covers them
         items = [i for i in items if not i.source.startswith("gen") and known(i)]
-        scores = [i.score if i.score is not None else logged[(i.record, i.hash)]
-                  for i in items]
+        scores = [s for i in items if (s := given(i)) is not None]
         name, version = "judge", model
     else:
         if backend is None:
