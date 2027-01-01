@@ -625,15 +625,20 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
                 and not levels.off("gate.fix-scope", core.root):
             added = [ln for ln in _git(wt, "diff", "--cached", "-U0", base, "--", path)
                      .splitlines() if ln.startswith("+") and not ln.startswith("+++")]
-            if any(NEW_CODE.search(ln) for ln in added):   # new behaviour
+            # new functions must be in a requirement; plain lines in old code may also just
+            # repair the fault, or the judge refuses most good fixes (13 of 16 tried)
+            fault = "" if any(NEW_CODE.search(ln) for ln in added) else \
+                str(case.get("detail") or case["id"])
+            if any(CODE.match(ln) for ln in added) and not (fault and path.endswith(".md")):
                 meaning = asker(requirement="\n\n".join(
                                     f"{i}:\n{_requirement_text(r)}" for i, r in records.items()),
                                 path=path,
-                                added="\n".join(added))
+                                added="\n".join(added), **({"fault": fault} if fault else {}))
                 if not meaning.unchanged:
                     ids = ", ".join(records) if len(records) < 4 else \
                         f"any of its {len(records)} requirements"
-                    said = f"{path}: the added code is not within {ids}: {meaning.reason}"
+                    said = f"{path}: the added code is not within {ids}: {meaning.reason}" \
+                        if meaning.unchanged is False else f"{UNJUDGED}: {path}"   # waits
                     if levels.stop("gate.fix-scope", said, core.root):
                         return said
                     beyond.append(said)     # named when the fix lands
@@ -642,10 +647,9 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
     return ""
 
 
-# shortcut: new behaviour written as plain lines inside an old function is left to the repin's
-# judge; ask about those too once within.md no longer answers "changed" on any doubt
+CODE = re.compile(r"^\+\s*[^\s#]")       # not blank, not a comment
 NEW_CODE = re.compile(r"^\+\s*(async\s+def|def|class)\s|\blambda\b|\bfunction\b|=>")
-UNJUDGED = "no judge could read the record the fix adds; nothing is committed"
+UNJUDGED = "no judge could read what the fix adds; nothing is committed"
 WORDS = ("title", "statement", "examples", "will", "wont", "assumptions")
 
 

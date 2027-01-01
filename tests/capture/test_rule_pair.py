@@ -102,3 +102,12 @@ def test_the_worst_sentence_decides_and_none_is_left_out() -> None:
         "\n\nThis link is for example EX-2: read a change at this link against that example.")
     assert repin.decider_probability(Backend(), "p", text) == pytest.approx(0.3)
     assert len(seen) == 32 and "First rule." in seen[0] and "Second rule." in seen[1]
+
+
+@pytest.mark.sr("SR-722")
+def test_a_sentence_is_asked_on_its_own_whatever_it_starts_with() -> None:
+    text = ("SR-001: Title\niaso keeps the total. iaso never rounds it, e.g. in a report. "
+            "label() names it; `total` stays. \"Gross\" is refused.\nEX-1: given a, when b, then c")
+    assert repin.sentences(text) == [
+        "iaso keeps the total.", "iaso never rounds it, e.g. in a report.",
+        "label() names it; `total` stays.", '"Gross" is refused.', "EX-1: given a, when b, then c"]

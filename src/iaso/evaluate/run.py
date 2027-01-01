@@ -154,6 +154,7 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
 
         codex_install.install(root)
         codex_install.hear_stand_in(root)
+        _skills_as_the_plugin(root)
         return root
     if agent == "hermes":   # SR-477: iaso installed for Hermes; the judge answers through it too
         from iaso.hosts.hermes import install as hermes_install
@@ -195,6 +196,19 @@ def _guard_as_the_plugin(root: Path) -> None:
                    "hooks": [{"type": "command", "command": f"{prefix} hook pre-tool",
                               "timeout": install.PLUGIN_PRE_TOOL_TIMEOUT_S}]})
     (root / ".claude" / "settings.json").write_text(install._dump(settings), encoding="utf-8")
+
+
+def _skills_as_the_plugin(root: Path) -> None:
+    """Codex's project install writes no skills (a Codex user has them from the plugin), so a loop
+    run here had the hooks and not the loop's instructions; they go where Codex looks for them."""
+    from iaso.hosts.claude_code import install
+
+    launcher = install.choose_launcher(root, "path")
+    for rel in install.skill_files():
+        target = root / ".agents" / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        text = install.template(rel, launcher).replace(install.LOCAL_SKILLS, ".agents/skills/")
+        target.write_text(text, encoding="utf-8")
 
 
 def _hear_stand_in(root: Path) -> None:

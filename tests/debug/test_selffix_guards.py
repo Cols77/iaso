@@ -145,6 +145,21 @@ def test_ex4_a_new_function_is_read_however_it_is_written(iaso_repo: Path, code:
     assert out.state == "waiting" and _fix_commits(iaso_repo) == "0"
 
 
+def test_ex4_a_line_slipped_into_an_old_function_is_read_with_the_fault(iaso_repo: Path) -> None:
+    """INT-153's evaluator: a print added inside an existing function was committed unread."""
+    def slips(wt: Path) -> None:
+        fixes_add(wt)
+        (wt / "src" / "iaso" / "calc.py").write_text(
+            "def add(a, b):\n    print('added')\n    return a + b\n", "utf-8")
+
+    judge = GuardJudge(within=False)
+    out, _, _ = _gfix(iaso_repo, Fixer(slips), judge, rounds=1)
+    asked = judge.within_asked[0]
+    detail = next(c for c in debug.open_cases(iaso_repo) if c["id"] == CASE)["detail"]
+    assert "print('added')" in asked["added"] and asked["fault"] == detail
+    assert out.state == "waiting" and _fix_commits(iaso_repo) == "0"
+
+
 def test_ex4_added_code_within_the_requirement_passes(iaso_repo: Path) -> None:
     judge = GuardJudge(within=True)
     out, _, _ = _gfix(iaso_repo, Fixer(adds_inside_linked_file), judge)
