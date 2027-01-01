@@ -209,7 +209,9 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
     from iaso.understand.recheck_model import (
         cited_answers_problem,
         from_request,
+        from_words,
         resolved_answers,
+        words_problem,
     )
 
     entries = list(entries)
@@ -296,8 +298,10 @@ def checked_entries(entries: Iterable[LogEntry], affirmations: Sequence[str],
                                   cited, confirmed=confirmed, history=history, landed=shared)
             if problem is None and by == "auto-model" and entry.kind == "approval" \
                     and not from_request(entry, core):
-                problem = cited_answers_problem(entry.payload, cited, "auto-model",
-                                                confirmed, history=history, landed=shared)
+                problem = (words_problem(entry.payload, config, prompts, approved, escalated)
+                           if from_words(entry, core) else
+                           cited_answers_problem(entry.payload, cited, "auto-model",
+                                                 confirmed, history=history, landed=shared))
             if problem is None and entry.kind == "approval":
                 history.confirm(entry.payload)
                 confirmed.update((str(r.get("id")), str(r.get("hash")))

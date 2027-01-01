@@ -35,48 +35,44 @@ def corrected_by(record_id: str) -> FakeDispatcher:
 
 
 @pytest.mark.sr("SR-461")
-def test_ex4_a_correction_in_the_question_tool_is_a_real_no_with_the_logged_score(
+def test_ex4_a_correction_in_the_question_tool_is_a_real_no(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """SR-252 EX-4: given the owner corrects the judge model's interpretation in the question
-    tool, when calibration next runs, then the correction counts as a real 'no' paired with
-    JEV's score logged at judgment time, with no new model call."""
+    tool, when calibration next runs, then the correction counts as a real 'no'."""
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     configure(world)
     asked_hash = open_core(world).index()["SR-001"].hash
     answer = owner_answers(world, ["SR-001"], answer="Every page")
-    _, _, applied = judged(open_core(world), ["SR-001"], StubJev(0.4), corrected_by("SR-001"))
+    _, _, applied = judged(open_core(world), ["SR-001"], corrected_by("SR-001"))
     [rejection] = [e["payload"] for e in applied.entries if e["kind"] == "rejection"]
     assert (rejection["by"], rejection["reason"]) == ("owner-answer", "capture-error")
     assert rejection["answers"] == [answer]
     [pinned] = rejection["records"]
     assert (pinned["id"], pinned["hash"], pinned["kind"]) == (
         "SR-001", asked_hash, "example-restatement")
-    assert pinned["decider_score"] == 0.4
     assert ASK in pinned["premise"] and "Answer: Every page" in pinned["premise"]
     assert pinned["hypotheses"]
     write(world, applied)
 
     core = open_core(world)
     [item] = [i for i in labelled_set(core) if i.record == "SR-001"]
-    assert (item.label, item.source, item.hash, item.score) == ("no", "answer", asked_hash, 0.4)
+    assert (item.label, item.source, item.hash) == ("no", "answer", asked_hash)
     jev = StubJev(0.99)
-    entry, results = calibrate(core, backend=jev)
-    assert jev.calls == []                                     # no new model call
-    assert entry.payload["source"] == "logged"
+    _, results = calibrate(core, backend=jev)
+    assert ("SR-001", "example-restatement") in jev.calls
     result = results["example-restatement"]
     assert (result.real_negatives, result.answers) == (1, 1)
-    assert result.threshold == pytest.approx(0.401)            # above the pinned 0.4
 
 
 @pytest.mark.sr("SR-461")
 def test_an_approval_on_the_owners_answers_with_no_correction_is_a_yes(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An approval citing the owner's answers, with no correction, counts as 'yes' (source
-    ``answer``), scored by JEV's score logged at that judgment."""
+    ``answer``)."""
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     configure(world)
     owner_answers(world, ["SR-001"])
-    _, _, applied = judged(open_core(world), ["SR-001"], StubJev(0.85),
+    _, _, applied = judged(open_core(world), ["SR-001"],
                            model_says(("SR-001", 0.8, True)))
     assert [e for e in applied.entries if e["kind"] == "rejection"] == []
     write(world, applied)
@@ -122,7 +118,7 @@ def test_a_clear_supported_verdict_whose_answer_corrects_is_not_approved_and_is_
     model = FakeDispatcher({"judge": {"verdicts": [
         {"id": "SR-001", "verdict": "supported", "confidence": 0.95, "beyond": [],
          "contradicts": [], "clear": True, "answer_corrects": True}]}})
-    _, _, applied = judged(open_core(world), ["SR-001"], StubJev(0.85), model)
+    _, _, applied = judged(open_core(world), ["SR-001"], model)
     assert [e for e in applied.entries if e["kind"] == "approval"] == []
     assert len([e for e in applied.entries if e["kind"] == "rejection"]) == 1
     write(world, applied)

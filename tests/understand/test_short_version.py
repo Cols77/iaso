@@ -12,7 +12,7 @@ from iaso.hosts.claude_code.pretool import incomplete_question
 from iaso.present import owner_text
 from iaso.understand import judge, lineage, premise, queue, short, verdict
 from understand.fakes import FakeDispatcher
-from understand.test_judge_cascade import StubJev, configure, fast_track_on
+from understand.test_judge_cascade import configure, fast_track_on
 from understand.test_judge_cascade import world as world
 from understand.test_judge_job import SESSION, intent_text, log_prompt
 
@@ -38,10 +38,10 @@ def model(said=SHORT):
             for r in job.inputs["records"]]}})
 
 
-def judged(root, dispatcher, decider=None, ids=("SR-001",)):
+def judged(root, dispatcher, ids=("SR-001",)):
     core = open_core(root)
     job = judge.build(core, SESSION, records=list(ids))
-    return core, job, verdict.cascade(core, job, system="judge", schema={}, decider=decider,
+    return core, job, verdict.cascade(core, job, system="judge", schema={},
                                       dispatcher=dispatcher)
 
 
@@ -73,8 +73,8 @@ def long(world):  # noqa: F811
 
 
 def test_too_long_asks_the_owner_once_and_holds_the_record_until_they_answer(long):
-    ai, decision = model(), StubJev(.99)
-    wait = held(long, ai, decider=decision)
+    ai = model()
+    wait = held(long, ai)
     assert "SR-001" in wait.line and "60,000" in wait.line
     assert "until the owner answers" in wait.line
     q, = asked(long)
@@ -82,9 +82,9 @@ def test_too_long_asks_the_owner_once_and_holds_the_record_until_they_answer(lon
     assert [o["label"] for o in q["options"]] == [owner_text.SHORT_YES, owner_text.SHORT_NO]
     assert [r["id"] for r in q["records"]] == ["SR-001"]
     calls = len(ai.calls)
-    held(long, ai, decider=decision)                    # still held, not written or asked again
+    held(long, ai)                    # still held, not written or asked again
     assert len(ai.calls) == calls and len(asked(long)) == 1
-    assert not decision.calls and not seen(ai)          # neither model reviewed the record
+    assert not seen(ai)                                 # the judge never read the record
 
 
 def test_the_confirmed_short_version_is_judged_in_place_of_the_long_words(
