@@ -148,13 +148,13 @@ def _stop(path: Path, data: dict[str, Any], what: str) -> None:
 
 
 def _holds(core: Any, path: Path, data: dict[str, Any], check: str, stopped: str,
-           lines: Sequence[str], hint: str) -> bool:
+           lines: Sequence[str], hint: str, points: Sequence[str] = ()) -> bool:
     """Whether ``check`` holds the loop: then ``stopped`` and ``lines`` say why. Where it only
-    warns (``levels``) the loop goes on, the agent gets ``hint``, and the stage keeps the check's
-    name, so nothing reads as passed that was let through."""
+    warns (``levels``) the loop goes on, the agent gets ``hint`` with its ``points``, and the stage
+    keeps the check's name, so nothing reads as passed that was let through."""
     from iaso import levels
 
-    if levels.stop(check, "\n".join(lines), core.root, hint=hint):
+    if levels.stop(check, "\n".join(lines), core.root, hint=hint, points=points):
         _stop(path, data, stopped)
         print("\n".join(lines), file=sys.stderr)
         return True
@@ -1074,8 +1074,9 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
                    "your reply and judge again:",
                    *(f"  {f.get('what')}: {f.get('question')}" for f in settled)]
                   if settled else [])],
+                # numer-r, 2027-01-01: joined in one line, the agent was shown one of seven
                 f"the records may leave out or add {len(found)} part(s) of the owner's words; "
-                "decide each and note it: " + "; ".join(str(f.get("what")) for f in found)):
+                "decide each and note it in one line:", [_as_point(f) for f in found]):
             return True
         go = True       # nobody is asked: what is left is an assumption, and says so
     data["stages"]["clarify"] = {
@@ -1096,6 +1097,12 @@ def _unanswered(core: Any, intent: str) -> list[dict[str, Any]]:
     return [{"kind": "unwritten", "topic": topic, "what": f"the problem: {topic.replace('_', ' ')}",
              "question": question}
             for topic, question in TOPICS.items() if not said.get(topic)]
+
+
+def _as_point(f: Mapping[str, Any]) -> str:
+    """A finding the agent decides itself: its question, with what iaso recommends."""
+    best = next(iter(f.get("options") or ()), "")
+    return str(f.get("question") or f.get("what")) + (f" (iaso recommends: {best})" if best else "")
 
 
 def _as_question(f: Mapping[str, Any]) -> str:

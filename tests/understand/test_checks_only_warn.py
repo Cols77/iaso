@@ -15,6 +15,7 @@ from iaso.capture import proof, records
 from iaso.study import brief_check
 from iaso.understand import cmd_clarify, cmd_intent
 from understand.test_clarification_stage import (  # noqa: F401 - the fixtures of the loop
+    _clarify,
     _loop,
     _run,
     intent,
@@ -50,6 +51,64 @@ def test_every_hint_of_these_checks_is_whole_and_short(
         assert len(line.split("): ", 1)[1]) <= levels.HINT_WIDTH
     stage = _loop(intent)["stages"]["plan"]
     assert stage["state"] == "passed" and "gate.probe" in stage["let_through"]
+
+
+# what the clarify judge raised on the benchmark task of numer-r (2027-01-01), word for word
+SEVEN = [
+    ("For a symmetric .mtx file, should `nonzeros:` in --analyze count the entries as stored in "
+     "the file (lower triangle) or the entries of the expanded matrix that iaso uses internally?",
+     "count of the expanded matrix (both triangles, as used by the solver)"),
+    ("A file with `general` symmetry whose values happen to be symmetric: should `symmetric:` "
+     "print yes (based on the values) or no (based on the declared symmetry)?",
+     "yes when the values are symmetric, whatever the header says"),
+    ("In a general matrix a row may have off-diagonal entries only to the right of the diagonal, "
+     "so i minus its lowest column index is negative. Should such a row count as negative, or as "
+     "0 (not counted)?", "count as 0 (never negative)"),
+    ("The spec says an error exits non-zero, but not what happens when the solve runs to maxiter "
+     "and converged is no. Should nlsolve still exit 0 after printing the report, or exit "
+     "non-zero?",
+     "exit 0 after printing the full report (converged: no is a result, not an error)"),
+    ("The history line says `residual = %.6e` but not whether it is the relative residual "
+     "||r_k||/||b|| (the same measure as residual_norm) or the absolute ||r_k||. Which should each "
+     "line show?", "relative residual ||r_k||/||b||, the same measure as the stop test"),
+    ("No default is given for --solver or --rhs. If a solve is started without --solver, should "
+     "nlsolve stop with an error, or default to one solver?",
+     "report an error and exit non-zero for a missing --solver or --rhs"),
+    ("The spec says --analyze is used instead of --solver. If --analyze is given together with "
+     "--solver, --precond, --reorder or --rhs, should nlsolve refuse the combination or ignore "
+     "the extra options?", "report an error and exit non-zero for the combination")]
+
+
+def _raise(models, *more: dict) -> None:
+    models.script["coverage"] = {"findings": [
+        *({"kind": "under-specified", "what": f"gap {n}", "question": q, "options": [best, "no"]}
+          for n, (q, best) in enumerate(SEVEN)), *more]}
+
+
+def test_the_clarify_hint_lists_every_point_uncut_and_the_gate_passes(
+        intent: Path, models, warns: None, tmp_path: Path, capsys) -> None:
+    _raise(models, {"kind": "settle", "what": "the proof", "options": [],
+                    "question": "Write into the records\nthat an evaluator checks it"})
+    capsys.readouterr()
+    assert _clarify(intent, tmp_path) == 0
+    said = capsys.readouterr().err.splitlines()
+    at = next(n for n, ln in enumerate(said) if "gate.coverage" in ln)
+    assert "may leave out or add 8 part(s)" in said[at] and said[at].endswith("in one line:")
+    assert said[at + 1:at + 8] == [f"  {n}. {q} (iaso recommends: {best})"
+                                   for n, (q, best) in enumerate(SEVEN, 1)]
+    assert said[at + 8] == "  8. Write into the records that an evaluator checks it"
+    assert "gate.coverage" in _loop(intent)["stages"]["clarify"]["let_through"]
+
+
+@pytest.mark.parametrize("profile", ["trial", "landing"])
+def test_the_ready_made_sets_still_ask_no_judge_for_points(
+        intent: Path, models, warns: None, tmp_path: Path, capsys, profile: str) -> None:
+    levels.machine_file().write_text(f"preset: {profile}\n", encoding="utf-8")
+    _raise(models)
+    capsys.readouterr()
+    assert _clarify(intent, tmp_path) == 0
+    told = capsys.readouterr()
+    assert "part(s) of the owner's words" not in told.err + told.out
 
 
 def test_the_plan_is_shown_without_a_question(intent: Path, warns: None, capsys) -> None:

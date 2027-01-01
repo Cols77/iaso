@@ -383,10 +383,11 @@ def held(name: str, reason: str, root: Path | str, about: str = "") -> bool:
 
 
 def stop(name: str, reason: str | None, root: Path | str, about: str = "",
-         hint: str = "") -> str:
+         hint: str = "", points: Iterable[str] = ()) -> str:
     """``reason`` when it refuses the step, else ``""``: what every refusal passes through.
     ``about``: what makes the hint new to the session (the reason's own words when not named);
-    ``hint``: what the hint says when the reason tells the agent to wait."""
+    ``hint``: what the hint says when the reason tells the agent to wait; ``points``: what it
+    leaves to decide, each on a line of its own and never cut."""
     if not reason:
         return ""
     at = level(name, root)
@@ -394,7 +395,9 @@ def stop(name: str, reason: str | None, root: Path | str, about: str = "",
         _note(name, at, reason, root, about)
     if at == WARN:
         _HINTS.append((f"{name}:{about or _same(reason)}", "iaso: only a hint, nothing was "
-                       f"stopped ({name}): {_short(hint or reason)}"))
+                       f"stopped ({name}): {_short(hint or reason)}"
+                       + "".join(f"\n  {n}. {' '.join(p.split())}"
+                                 for n, p in enumerate(points, 1))))
     return reason if at == BLOCK else ""
 
 
