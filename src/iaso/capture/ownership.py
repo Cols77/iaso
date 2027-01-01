@@ -8,8 +8,11 @@ none blocks a commit, and the claims result is the same with and without judgmen
 from __future__ import annotations
 
 import ast
+import hashlib
+import json
+import subprocess
 from collections.abc import Sequence
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from iaso.contracts import Proposal
@@ -18,7 +21,7 @@ if TYPE_CHECKING:
     from iaso.api import Core
 
 MAX_CANDIDATES = 5
-WARN_CONFIDENCE = 0.8
+SERVES_SCHEMA = Path(__file__).resolve().parents[1] / "understand" / "schemas" / "serves.json"
 
 
 def _ends(record: Any) -> list[str]:
@@ -124,32 +127,60 @@ def ownership_proposals(core: Core, paths: Sequence[str], *,
     return out
 
 
-def diff_serves(core: Core, sr_ids: Sequence[str], paths: Sequence[str], *,
-                backend: Any = None) -> list[str]:
-    """One warning line per claimed SR the backend judges, with high confidence, not served
-    by the diff's paths. Never blocks; with no judge it says nothing."""
+CHANGE_MAX = 6000       # characters of the change shown: what it was measured with
+RULE_MAX = 4000
+SERVES_S = 30.0         # the commit waits for it
+
+
+def diff_serves(core: Core, sr_ids: Sequence[str], paths: Sequence[str], *, message: str = "",
+                dispatcher: Any = None) -> list[str]:
+    """One warning line per claimed SR the commit being written has nothing to do with, as the
+    Haiku level reads its message, files and change (owner, 1 January 2027: it gave 1 false alarm
+    in 49 where the decision model gave 11). Never blocks; with no model it says so."""
+    from iaso.contracts import DispatchError, Job, NoModel
+    from iaso.understand import agents, dispatch
+    from iaso.understand import schema as schema_check
+    from iaso.understand.judge import record_text
+    from iaso.understand.repin import _cut_timeout
+
     index = core.index()
     wanted = [i for i in sr_ids if i in index and index[i].kind == "requirement"]
     if not wanted or not paths:
         return []
-    if backend is None:
-        from iaso.judgment import JudgmentUnavailable, get_backend
-
-        try:
-            backend = get_backend(core, hook=True)
-        except JudgmentUnavailable as exc:
-            return [f"iaso: judging unavailable: {exc}"]
+    inputs = {"commit": {"message": message[:CHANGE_MAX], "files": _staged(core, paths, "--stat"),
+                         "change": _staged(core, paths)},
+              "rules": [{"id": i, "text": record_text(index[i])[:RULE_MAX]} for i in wanted]}
+    schema = json.loads(SERVES_SCHEMA.read_text(encoding="utf-8"))
+    digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode("utf-8")).hexdigest()
+    try:
+        dispatcher = dispatcher or dispatch.configured(core, model="haiku")
+        if (gap := dispatcher.available()) is not None:
+            return [f"iaso: judging unavailable: {gap}"]
+        _cut_timeout(dispatcher, SERVES_S)
+        answer = dict(dispatcher.run(
+            Job(id=f"serves-{digest[:16]}", kind="serves", schema=schema["id"], inputs=inputs),
+            system=agents.load("serves"), user=json.dumps(inputs, ensure_ascii=False, indent=1),
+            schema=schema, on_step=lambda step: None))
+    except (DispatchError, NoModel) as exc:
+        return [f"iaso: judging unavailable: {exc}"]
+    if schema_check.problems(answer, schema):
+        return ["iaso: judging unavailable: an answer outside the schema"]
+    off = {str(r["id"]) for r in answer["rules"] if r["label"] == "unrelated"}
     shown = ", ".join(list(paths)[:6])
-    out: list[str] = []
-    for record_id in wanted:
-        record = index[record_id]
-        context = (f"{record_id}: {record.title}\n{record.fields.get('statement') or ''}\n"
-                   f"changed paths: {shown}")
-        judgment = backend.ask(f"Does this diff serve {record_id}?", context,
-                               subject=record_id, action="ownership")
-        if judgment.verdict == "no" and judgment.confidence >= WARN_CONFIDENCE:
-            out.append(f"iaso: warning: {record_id} may not be served by {shown}")
-    return out
+    return [f"iaso: warning: {i} may not be served by {shown}" for i in wanted if i in off]
+
+
+def _staged(core: Core, paths: Sequence[str], *how: str) -> str:
+    """The commit being written: its change, or with ``--stat`` its files; no file that may hold
+    a secret."""
+    from iaso.judgment.state import is_secret_path
+
+    shown = [f":(literal){p}" for p in paths if not is_secret_path(p)][:500]
+    if not shown:
+        return ""
+    done = subprocess.run(["git", "diff", "--cached", "--no-color", "--no-ext-diff", *how, "--",
+                           *shown], cwd=core.root, capture_output=True)
+    return done.stdout.decode("utf-8", "replace")[:CHANGE_MAX]
 
 
 # --------------------------------------------------------------------------- test nodes

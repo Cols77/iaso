@@ -3,6 +3,7 @@ test nodes: proposals only, never a written link (R12.3; sp2 10.1, SR-044)."""
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -78,14 +79,38 @@ def test_no_clear_lead_reports_no_judgments(calc: Path, write_record) -> None:
     assert "no judgments available" in proposal.line
 
 
-def test_diff_not_serving_a_claimed_sr_warns(calc: Path) -> None:
-    backend = FakeBackend({("ownership", "SR-004"): ("no", 0.95)})
-    lines = diff_serves(open_core(calc), ["SR-004"], ["src/app/report.py"], backend=backend)
-    assert lines == ["iaso: warning: SR-004 may not be served by src/app/report.py"]
-    [unavailable] = diff_serves(open_core(calc), ["SR-004"], ["src/app/report.py"])
-    assert unavailable.startswith("iaso: judging unavailable:")  # no judge, no rule
-    sure = FakeBackend({("ownership", "SR-004"): ("yes", 0.95)})
-    assert diff_serves(open_core(calc), ["SR-004"], ["src/app/report.py"], backend=sure) == []
+class Reader:
+    """A model that gives every rule ``label``; keeps what it was shown."""
+
+    name, model, timeout_s = "claude-code", "haiku", 120.0
+
+    def __init__(self, label: str) -> None:
+        self.label = label
+
+    def available(self) -> None:
+        return None
+
+    def run(self, job, *, system, user, schema, on_step):
+        self.shown = job.inputs
+        return {"rules": [{"id": r["id"], "label": self.label} for r in job.inputs["rules"]]}
+
+
+def test_diff_not_serving_a_claimed_sr_warns(calc: Path, monkeypatch) -> None:
+    (calc / "src" / "app" / "report.py").write_text("PAGE = 1\n", encoding="utf-8")
+    (calc / ".env").write_text("KEY=hidden\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-f", "src/app/report.py", ".env"], cwd=calc, check=True)
+    asked = (open_core(calc), ["SR-004"], ["src/app/report.py", ".env"])
+    reader = Reader("unrelated")
+    lines = diff_serves(*asked, message="Add a page", dispatcher=reader)
+    assert lines == ["iaso: warning: SR-004 may not be served by src/app/report.py, .env"]
+    commit = reader.shown["commit"]
+    assert commit["message"] == "Add a page" and "+PAGE = 1" in commit["change"]
+    assert "hidden" not in commit["change"] and "report.py" in commit["files"]
+    for label in ("works for it", "cannot tell"):       # no doubt is turned into a warning
+        assert diff_serves(*asked, dispatcher=Reader(label)) == []
+    monkeypatch.setattr(Reader, "available", lambda self: "claude is not installed")
+    [unavailable] = diff_serves(*asked, dispatcher=Reader("unrelated"))
+    assert unavailable == "iaso: judging unavailable: claude is not installed"
 
 
 def test_bare_test_file_gets_a_proposed_node(calc: Path, capsys) -> None:
