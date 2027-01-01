@@ -96,6 +96,7 @@ def test_the_owners_sentence_replaces_the_rule_with_its_code_and_tests(shop):
     assert f"test_closed_sign now checks {new} EX-2 (before: SR-001 EX-2)" in text
     assert "test_monday_list still checks SR-001 EX-1" in text
     assert "test_monday, which checked SR-001 EX-1, is no longer there" in text
+    assert "test_monday still checks" not in text       # gone is gone: one line, one advice
     assert "closed_sign: retire" not in text
     intent = got.index()["INT-002"]
     assert ("supersedes", "INT-001") in {(k.kind, k.target.record) for k in intent.links}
@@ -149,6 +150,17 @@ def test_the_owners_answer_is_found_and_reaches_the_judge(shop, hook_input):
         assert [a["answer"] for a in entry["premise"]["answers"]] == ["The new one"]
         assert [m["text"] for m in entry["premise"]["messages"]] == [message]
     assert any('"Mondays too?": "The new one"' in line for line in lines)
+
+
+def test_the_owners_answer_given_as_the_quote_counts_as_that_answer(shop, hook_input):
+    said(shop, "Take bookings every day of the week from now on.")
+    ask(shop, hook_input, "Mondays too?", "The new one")
+    with pytest.raises(Refused):
+        replace(open_core(shop), "SR-001", {**NEW, "quote": "Keep both"})   # not what they said
+    assert set(open_core(shop).index()) == {"INT-001", "SR-001"}
+    new, _ = replace(open_core(shop), "SR-001", {**NEW, "quote": "The new one"})
+    (entry,) = judge.entries_for(open_core(shop), [new])
+    assert [a["answer"] for a in entry["premise"]["answers"]] == ["The new one"]
 
 
 def test_of_several_answers_the_agent_names_one(shop, hook_input):

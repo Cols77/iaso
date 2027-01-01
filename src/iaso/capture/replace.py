@@ -141,6 +141,13 @@ def replace(core: Any, old_id: str, doc: Mapping[str, Any], *,
         raise Refused(NO_WORDS.format(id=old_id, old=_said(old)))
     request = str((answer.payload.get("request") if answer else None) or latest)
     message = without_pastes(str(owner_prompt(core, request)["text"])).strip()
+    if quote and not answer and not quote_in_prompt(quote, normalize_text(message)):
+        # words of their answer on file, given as the quote: it rests on that answer
+        reply = _answer(core, requests, None)
+        if reply and quote_in_prompt(quote, normalize_text(reply_text(core, reply.payload))):
+            answer, quote = reply, ""
+            request = str(reply.payload.get("request") or latest)
+            message = without_pastes(str(owner_prompt(core, request)["text"])).strip()
     if quote and not quote_in_prompt(quote, normalize_text(message)):
         raise Refused("the quote is not a word-for-word part of what the owner typed in that "
                       "message; pasted text is not their own words")
@@ -183,12 +190,13 @@ def replace(core: Any, old_id: str, doc: Mapping[str, Any], *,
     lines += [f"iaso: {test.test or test.path} now checks {new} {example}"
               + (f" (before: {old_id} {before[test]})" if test in before else "")
               for example, test in tests]
+    gone = {str(test.test or test.path) for test in before if core.hash_target(test) is None}
     lines += [f"iaso: {test} still checks {old_id} {example}: change or delete it, or name it "
               f"with iaso link {new} verified_by" for example, test in live_examples(
-                  core, old_id, new)]
+                  core, old_id, new) if str(test) not in gone]
     lines += [f"iaso: {test.test or test.path}, which checked {old_id} {example}, is no longer "
               "there under that name" for test, example in before.items()
-              if core.hash_target(test) is None]
+              if str(test.test or test.path) in gone]
     if answer and unclear(answer):
         lines.append(UNCLEAR.format(new=new))
     lines.append(WAITS.format(new=new, old=old_id, title=old.title))
