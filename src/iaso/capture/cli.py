@@ -93,7 +93,7 @@ def cmd_capture(command: str, argv: list[str]) -> int:
 
 
 def cmd_new(command: str, argv: list[str]) -> int:
-    from iaso.capture.records import KINDS, intent_fields, new_record
+    from iaso.capture.records import KINDS, intent_fields, new_record, short_title
 
     parser = _parser(command, "Write one record with the next ID, proposed.")
     parser.add_argument("kind", choices=KINDS)
@@ -111,7 +111,7 @@ def cmd_new(command: str, argv: list[str]) -> int:
     core = _core(args)
 
     def act() -> int:
-        fields: dict[str, Any] = {"title": args.title}
+        fields: dict[str, Any] = {"title": short_title(args.title)}
         if args.kind == "intent":
             fields = intent_fields(args.quote or "", args.readback or "", title=args.title)
         for key in ("statement", "feature", "description", "question", "chosen"):

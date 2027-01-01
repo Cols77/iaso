@@ -30,7 +30,7 @@ from iaso.capture.records import (
     supersede_decision,
     title_or,
 )
-from iaso.contracts import CaptureResult, Target
+from iaso.contracts import KIND_PREFIX, CaptureResult, Target
 from iaso.links import kind_allowed, live_examples
 
 if TYPE_CHECKING:
@@ -110,6 +110,21 @@ def _inflight_preview(core: Core, plan: _Plan, backend: Any) -> list[str]:
         return preview(core, plan.requirements, plan.updates, backend=backend)
     except Exception as exc:  # noqa: BLE001 - advisory
         return [f"iaso: intent in flight not checked ({exc})"]
+
+
+def _readable(kind: str, record_id: str, fields: Mapping[str, Any], name: str) -> None:
+    """Refuse a record iaso could not read back, with the reader itself, before the first one of
+    the document is written: numer-u, 2027-01-02, a capture that stopped half-way left the records
+    it had written, unread by the judge, and the next try wrote them again."""
+    from iaso.model import RecordError, record_from_parts
+    from iaso.store import ordered_frontmatter
+
+    try:
+        record_from_parts(ordered_frontmatter(kind, record_id, fields), "", "")
+    except RecordError as exc:
+        why = str(exc).removeprefix(f"{record_id}: ")
+        raise CaptureError(f"{name} ({fields.get('title') or 'no title'}): {why}; nothing was "
+                           "written") from exc
 
 
 class _Plan:
@@ -256,6 +271,13 @@ class _Plan:
                 raise CaptureError(f"updates[{n}]: {record.id} ({record.kind}) takes "
                                    + ", ".join(allowed))
             self.updates.append((record.id, self._changes(record, changes)))
+        for kind, items in (("intent", [self.intent] if self.intent else []),
+                            ("requirement", [r["fields"] for r in self.requirements]),
+                            ("decision", [d["fields"] for d in self.decisions])):
+            for fields in items:
+                _readable(kind, f"{KIND_PREFIX[kind]}-001", fields, f"the new {kind}")
+        for rid, changes in self.updates:
+            _readable(index[rid].kind, rid, {**record_fields(index[rid]), **changes}, rid)
 
     def _cover(self, index: Mapping[str, Any]) -> None:
         """SR-383: a requirement or decision an existing live record already covers supersedes
@@ -457,13 +479,14 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
 
     got = stages.active(core.root)   # SR-593/DEC-876: capture writes records at clarify and plan
     allowed = next(r for r in access.ROWS if r.name == "records").stages
-    if got and got[1] not in allowed and not dry_run:
+    if got and got[1] not in allowed:
         frozen = levels.stop("guard.stage", (
             f"{got[0] or 'the loop'} is at {got[1]}, which freezes the intent records; run iaso "
             "intent reopen --to plan --reason <why> first."), core.root, about=got[1])
         if frozen:
             raise CaptureError(frozen)
-        stages.let_through(core.root)
+        if not dry_run:
+            stages.let_through(core.root)
     from iaso.approvals import Refused
     from iaso.awareness.answer import unbacked_choice
 
