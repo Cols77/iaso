@@ -165,7 +165,7 @@ def _check_msg(root: Path, message: str) -> tuple[int, list[str]]:
     if unknown:
         return 1, [f"iaso: the {TRAILER_KEY}: trailer names unknown record(s): "
                    + ", ".join(unknown) + " (see .iaso/requirements/)"]
-    return 0, _serves_warnings(core, ids, staged_paths(root))
+    return 0, _serves_warnings(core, ids, staged_paths(root), message)
 
 
 # git writes these messages itself (revert, merge, fixup/squash/amend for autosquash)
@@ -192,18 +192,20 @@ def _generated_over_exempt(root: Path, policy: ClaimsPolicy, message: str) -> bo
     return bool(paths) and all(exempting_glob(policy, p) is not None for p in paths)
 
 
-def _serves_warnings(core: Any, ids: list[str], paths: list[str]) -> list[str]:
+def _serves_warnings(core: Any, ids: list[str], paths: list[str],
+                     message: str) -> list[str]:
     """Non-blocking "does this diff serve its claimed SRs?" warnings (R12.3, sp2 10.1) from
     the capture lane's ``diff_serves``; nothing when it is absent or fails. The exit code
-    and the claims result never depend on it."""
-    if not paths:
+    and the claims result never depend on it. A message git wrote itself (a merge, a revert) is
+    not read: its change is other commits'."""
+    if not paths or _GENERATED.match(message.lstrip()):
         return []
     try:
         from iaso.capture.api import diff_serves
     except ImportError:
         return []
     try:
-        return [str(line) for line in diff_serves(core, ids, paths) or ()]
+        return [str(line) for line in diff_serves(core, ids, paths, message) or ()]
     except Exception:
         return []
 

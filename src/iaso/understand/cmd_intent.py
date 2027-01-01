@@ -28,6 +28,7 @@ import argparse
 import dataclasses
 import json
 import os
+import re
 import sys
 import time
 from collections.abc import Mapping, Sequence
@@ -37,7 +38,7 @@ from typing import Any, NoReturn
 from iaso import ownerstore, study
 from iaso.cliutil import EXIT_FINDINGS, EXIT_USAGE, add_common, emit, resolve_root
 from iaso.paths import state_dir
-from iaso.study import living
+from iaso.study import living, plan_review
 from iaso.study import preview as design
 from iaso.understand import files, gate, sketch
 
@@ -255,7 +256,9 @@ def _find(root: Path, session: str | None, intent: str) -> tuple[Path, dict[str,
     # 2026-12-30, live: an intent captured anew left the loop on the one it replaces, for good
     held = [(p, d) for p, d in reversed(found if session else []) if not _passed(d, "build")]
     for path, data in held:
-        if data["intent"] in _replaced_by(root, intent):
+        # 2027-01-01, live: a loop taken over under a guessed id that no record has was stuck
+        if data["intent"] in _replaced_by(root, intent) or (
+                _recorded([root], intent) and not _recorded(_checkouts(root), data["intent"])):
             _follow(root, data, intent)
             return path, data
     elsewhere = [r for r in _checkouts(root)[1:] for _p, d in loops(r)
@@ -271,6 +274,12 @@ def _find(root: Path, session: str | None, intent: str) -> tuple[Path, dict[str,
             if elsewhere else "")
     raise LookupError(f"no open loop for {intent}: iaso intent open comes first{hint}"
                       + ("" if session else " (or name the session with --session)"))
+
+
+def _recorded(roots: list[Path], intent: str) -> bool:
+    from iaso.api import open_core
+
+    return any(open_core(r).index().get(intent) is not None for r in roots)
 
 
 def _replaced_by(root: Path, intent: str) -> set[str]:
@@ -290,13 +299,14 @@ def _replaced_by(root: Path, intent: str) -> set[str]:
 
 
 def _follow(root: Path, data: dict[str, Any], intent: str) -> None:
-    """The loop goes on with the intent that replaces its own; its work copy's stage keeps."""
+    """The loop goes on with the intent that replaces its own, or with the captured one when no
+    record has the loop's; its work copy's stage keeps."""
     from iaso import stages
 
     old, data["intent"] = data["intent"], intent
     if stages.is_work_copy(root):
         stages.rename(root, old, intent)
-    print(f"iaso: the loop goes on with {intent}, which replaces {old}", file=sys.stderr)
+    print(f"iaso: the loop goes on with {intent}, in place of {old}", file=sys.stderr)
 
 
 def _passed(data: Mapping[str, Any], stage: str) -> bool:
@@ -437,6 +447,17 @@ def on_evidence(core: Any, sr_id: str) -> None:
             save(path, data)
 
 
+def _untested(review: Mapping[str, Any]) -> list[dict[str, str]]:
+    """What the reviewer wrote beside an example and in no finding: seen in a replay, a gap in a
+    test named there alone would have passed the gate and been lost to the next review."""
+    said = " ".join(str(f.get("what")) for f in review["findings"] if isinstance(f, Mapping))
+    examples = review.get("examples")
+    return [{"level": "medium", "what": f"{name}: {gap}"}
+            for name, gap in (examples.items() if isinstance(examples, Mapping) else ())
+            if not str(gap).lower().startswith("all checked")
+            and not re.search(rf"{re.escape(str(name))}(?!\d)", said)]
+
+
 def findings_from(path: str, revision: str = "") -> list[dict[str, str]]:
     """The findings file: a JSON list of ``{level: high|medium|low, what}``."""
     try:
@@ -446,7 +467,7 @@ def findings_from(path: str, revision: str = "") -> list[dict[str, str]]:
     if revision:
         if not isinstance(raw, dict) or raw.get("revision") != revision:
             raise ValueError("the review does not match this plan, brief and evidence revision")
-        raw = raw.get("findings")
+        raw = [*raw["findings"], *_untested(raw)] if isinstance(raw.get("findings"), list) else None
     if not isinstance(raw, list) or not all(isinstance(f, Mapping) for f in raw):
         raise ValueError(f"--findings {path}: a JSON list of {{level, what}}")
     out = []
@@ -607,7 +628,11 @@ def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
     path, data = _find(root, _session(args, root), args.intent)
     if not _passed(data, "clarify"):
         raise ValueError("the clarify gate has not passed")
-    emit(design.candidate(core, path, data, args), True)
+    found = design.candidate(core, path, data, args)
+    if args.findings:
+        last = str(plan_review.given(path).get("revision") or "no review was given yet")
+        plan_review.found(path, last, findings_from(args.findings, last))
+    emit({**found, **plan_review.prepare(core, path, found, args)}, True)
     _say_hints(core)
     return 0
 
@@ -729,6 +754,8 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         _say_skipped_proof(data)
         return 0
     findings = findings_from(args.findings, candidate["revision"] if candidate else "")
+    if candidate:
+        plan_review.found(path, candidate["revision"], findings)
     data["files"] = sorted({*data.get("files", ()), str(Path(args.findings).resolve())})
     data.pop("let_through", None)       # an earlier try's
     if args.stage == "plan" and not _passed(data, "clarify"):
@@ -1572,6 +1599,7 @@ def _clean_up(root: Path, path: Path, data: Mapping[str, Any]) -> None:
     session = path.parent.parent.name
     for name in data.get("files", ()):
         Path(name).unlink(missing_ok=True)
+    plan_review.forget(path)
     path.unlink(missing_ok=True)
     if any(not _passed(d, "build") and not d.get("handed_to") for _, d in loops(root, session)):
         return      # another loop of this session still needs them
@@ -1673,6 +1701,10 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
         return EXIT_FINDINGS
     old_root, path, data = found[0]
     old_session = path.parent.parent.name
+    if args.intent and not data.get("intent") and not _recorded([root, old_root], args.intent):
+        print(f"iaso: there is no record {args.intent}; nothing taken over. This loop has no "
+              "intent yet: leave --intent out, it takes the one you capture", file=sys.stderr)
+        return EXIT_FINDINGS
     if elsewhere and old_session != session and (held_by := _holder(root, old_session)):
         print(f"iaso: {held_by} (its loop is in {old_root}); nothing taken over",
               file=sys.stderr)
@@ -1799,6 +1831,7 @@ def cmd_drop(core: Any, args: argparse.Namespace) -> int:
     for r in _checkouts(root):
         for p, d in loops(r):
             if d.get("digest") == data["digest"]:
+                plan_review.forget(p)
                 p.unlink(missing_ok=True)
                 holders.append((r, p.parent.parent.name))
         touch(r)
@@ -1894,6 +1927,9 @@ def run(command: str, argv: list[str]) -> int:
     review = verbs.add_parser("review-plan", help="read the inputs bound to a plan review")
     review.add_argument("--intent", required=True)
     review.add_argument("--preview-file", type=Path, required=True)
+    review.add_argument("--findings", metavar="FILE",
+                        help="the last review's answer: the next one checks it and reads only "
+                             "what changed since")
     for sub in (gater, review):
         sub.add_argument("--plan-file", type=Path, required=sub is review)
         sub.add_argument("--baseline", help="full Git commit ID of a recovered historical baseline")

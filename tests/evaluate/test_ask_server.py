@@ -155,3 +155,13 @@ def test_the_run_reads_back_each_question_and_its_answer(tmp_path):
     (first, second) = run._asked(tmp_path)
     assert first == second == {"question": "Cache the pages or not?\n- yes: faster\n- no",
                                "answer": "yes"}
+
+
+@pytest.mark.sr("SR-345")
+@pytest.mark.parametrize("options", [[], [{"label": "yes"}], None])
+def test_a_question_without_two_options_is_sent_back_and_not_asked(options):
+    """Seven questions of a Codex run had none: it does not check the tool's schema itself."""
+    owner, bare = Owner(), {"question": "Who is it for?", "options": options}
+    (got,) = rpc(owner, call([*QUESTIONS, bare]))
+    assert got["result"]["isError"] and "structuredContent" not in got["result"]
+    assert "Who is it for?" in got["result"]["content"][0]["text"] and owner.seen == []

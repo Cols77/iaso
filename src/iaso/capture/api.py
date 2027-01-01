@@ -88,11 +88,12 @@ def ownership_proposals(core: Core, paths: Sequence[str]) -> Mapping[str, Propos
     return _safe({}, lambda: _proposals(core, paths))
 
 
-def diff_serves(core: Core, sr_ids: Sequence[str], paths: Sequence[str]) -> Sequence[str]:
+def diff_serves(core: Core, sr_ids: Sequence[str], paths: Sequence[str],
+                message: str = "") -> Sequence[str]:
     """Warning lines for claimed SRs the diff may not serve (non-blocking, sp2 10.1)."""
     from iaso.capture.ownership import diff_serves as _serves
 
-    return _safe([], lambda: _serves(core, sr_ids, paths))
+    return _safe([], lambda: _serves(core, sr_ids, paths, message))
 
 
 def drift_hints(core: Core, changed: Sequence[str]) -> Sequence[str]:

@@ -11,8 +11,6 @@ import json
 import re
 from pathlib import Path
 
-import yaml
-
 _LINK = re.compile(r"\]\(concept:([a-z0-9][a-z0-9-]{0,79})\)")
 _SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 RELATIONS = ("is part of", "uses", "replaces")
@@ -106,6 +104,8 @@ def _head(text: str) -> dict:
     """The frontmatter. An agent writes it by hand: in a head that is no YAML (a colon in a
     sentence) each key is read alone: the title and the meaning are the text they hold, and any
     other key that is still no YAML counts as left out."""
+    import yaml  # here: a session's first hook loads this module and may not load yaml
+
     try:
         head = yaml.safe_load(text)
     except yaml.YAMLError:

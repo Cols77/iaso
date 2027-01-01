@@ -1,0 +1,203 @@
+"""What the independent reader of a plan is given, so that one review finds what is there and the
+next one reads only what changed since (report-7325ef5f: 13 full reviews of one small plan)."""
+
+from __future__ import annotations
+
+import difflib
+import re
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from iaso import concepts
+from iaso.study import brief_check
+from iaso.study.preview import digest
+from iaso.understand import files
+
+_ANY_LINK = re.compile(r"\[([^\]\n]*)\]\(([^)\s]*)\)")
+_LABEL = re.compile(r"[\[({|]+\"?([^\[\](){}|\"\n]*(?:\(\d+\))?[^\[\](){}|\"\n]*)\"?[\])}|]")
+_EDGE = re.compile(r"-+>|-\.+->|={2,}>|-{3,}|~{3,}|->>|-->>")
+_RECORD = re.compile(r"\b[A-Z]+-\d+\b")
+# A name of its own: two capitals or more in one word, or a capital inside a sentence.
+_ACRONYM = re.compile(r"(?<![\w-])[A-Za-z][A-Za-z0-9]*(?:\(\d+\))?")
+_NAMED = re.compile(r"\b[a-z]+,? \(?([A-Z][a-z]{2,}(?: [A-Z][a-z]+)*)")
+_KNOWN = frozenset("AI API CI CLI CPU CSS CSV HTML HTTP HTTPS ID IASO JSON OK OS PDF PR RAM README "
+                   "SQL UI URL UTF XML YAML Makefile Markdown Python Linux Windows".split())
+
+
+def _prose(body: str) -> str:
+    return re.sub(r"`[^`\n]*`", " ", brief_check._FENCE.sub(" ", body))
+
+
+def to_fix(root: Path, body: str) -> list[str]:
+    """What is surely wrong with the links and notes of a presentation, all of it at once: a term
+    with a note used before its link, and a note that explains its concept with no real diagram."""
+    prose = _prose(body)
+    bare = _ANY_LINK.sub(lambda m: " " * len(m.group(0)), prose)
+    found = []
+    for slug in concepts.slugs(root):
+        note = concepts.read(root, slug)
+        linked = prose.find(f"](concept:{slug})")
+        for name in sorted({str(n) for n in (note["title"], *note["names"]) if len(str(n)) > 1}):
+            said = re.search(rf"(?<!\w){re.escape(name)}(?!\w)", bare,
+                             0 if name != name.lower() else re.I)
+            if said and (linked < 0 or said.start() < linked):
+                found.append(f"'{name}' is used before its link: write "
+                             f"[{name}](concept:{slug}) where it first appears")
+                break
+        if linked >= 0:
+            drawn = [code for lang, code in brief_check._FENCE.findall(note["body"])
+                     if lang == "mermaid"]
+            if not any(len(_EDGE.findall(code)) > 1 for code in drawn):
+                found.append(f"the note '{slug}' has no diagram that explains it: draw the "
+                             "concept's parts and how they meet")
+    return found
+
+
+def unexplained(root: Path, body: str) -> list[str]:
+    """Words that look like the project's own and have neither a note nor a link.
+    shortcut: told by their capitals, so a lower-case term is left to the reader."""
+    labels = [label for lang, code in brief_check._FENCE.findall(body) if lang == "mermaid"
+              for line in code.splitlines() if not re.match(r"\s*(classDef|class|%%)", line)
+              for label in _LABEL.findall(line)]
+    text = "\n".join([re.sub(r"(?m)^#.*$", "", _ANY_LINK.sub(" ", _prose(body))), *labels])
+    have = {name for slug in concepts.slugs(root)
+            for name in concepts.called(concepts.read(root, slug))}
+    have |= {concepts._key(words) for words, _ in _ANY_LINK.findall(body)}
+    text = _RECORD.sub(" ", text)
+    words = [w for w in _ACRONYM.findall(text) if sum(c.isupper() for c in w) > 1]
+    words += _NAMED.findall(text)
+    return [w for w in dict.fromkeys(words) if w not in _KNOWN and concepts._key(w) not in have]
+
+
+def _example(record: Any, example: Any, plan: str) -> list[str]:
+    name = f"{record.id}/{example.id}"
+    tests = [line.strip() for line in plan.splitlines() if re.search(rf"{name}(?!\d)", line)]
+    return [f"### {name}", f"- given: {example.given}", f"- when: {example.when}",
+            f"- then: {example.then}", *(f"- plan: {t}" for t in tests or ["NO TEST NAMES IT"])]
+
+
+def _decision(record: Any, plan: str) -> list[str]:
+    tests = [line.strip() for line in plan.splitlines() if re.search(rf"{record.id}(?!\d)", line)]
+    return [f"### {record.id}", f"- {record.fields.get('question') or record.title}",
+            f"- chosen: {record.fields.get('chosen') or 'nothing yet'}",
+            *(f"- plan: {t}" for t in tests or ["it is not named"])]
+
+
+def _changes(title: str, before: str, after: str) -> list[str]:
+    lines = list(difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=1))
+    return [f"## What changed in the {title}", "",
+            *(["~~~~diff", *lines[2:], "~~~~"] if lines else ["Nothing."]), ""]
+
+
+def _tests_changed(before: str, after: str, name: str) -> bool:
+    def naming(plan: str) -> list[str]:
+        return [line for line in plan.splitlines() if re.search(rf"{name}(?!\d)", line)]
+
+    return naming(before) != naming(after)
+
+
+def opening(data: Mapping[str, Any], args: Any, second: Path) -> str:
+    """The reviewer's first file. It shows nothing of the plan: the brief is read alone first, as
+    the owner will read it (SR-602)."""
+    return "\n".join([
+        f"# Review of a design brief ({data['intent']})", "", f"- revision: {data['revision']}",
+        f"- brief: {Path(args.preview_file).resolve()}", f"- second part: {second}", "",
+        "Read the brief alone and write down your first-pass answers. Only then open the second "
+        "part: it shows the plan.", ""])
+
+
+def task(core: Any, data: Mapping[str, Any], args: Any, last: Mapping[str, Any]) -> str:
+    """The second file, for after the brief was read alone. ``last`` is the review this one
+    follows: what it was given and what it found; empty for a first review."""
+    index = core.index()
+    records = [index[r["id"]] for r in data["records"] if r["id"] in index]
+    was = {r["id"]: r["hash"] for r in last.get("records", ())}
+    lines = [f"# The plan for {data['intent']}: {index[data['intent']].title}", "",
+             f"- plan: {Path(args.plan_file).resolve()}", ""]
+    if last:
+        lines += ["This is a later review. Check each earlier finding, then what changed and what "
+                  "the change touches. The rest was reviewed before: report nothing on it.", "",
+                  "## Earlier findings", "",
+                  *([f"- {f['level']}: {f['what']}" for f in last["findings"]] or ["None."]), "",
+                  *_changes("brief", last["body"], data["body"]),
+                  *_changes("plan", last["plan"], data["plan"])]
+    else:
+        lines += ["This is the first review: read everything.", ""]
+    notes = [s for s, was_ in data["notes"].items() if last.get("notes", {}).get(s) != was_]
+    if notes:
+        lines += ["## Concept notes that are new or changed" if last else "## Concept notes", "",
+                  *(f"- {concepts.folder(Path(core.root)) / s}.md" for s in notes), ""]
+    examples: list[str] = []
+    decisions: list[str] = []
+    for record in records:
+        moved = not last or was.get(record.id) != record.hash
+        if record.kind == "requirement":
+            for example in record.examples:
+                if moved or _tests_changed(last["plan"], data["plan"], f"{record.id}/{example.id}"):
+                    examples += _example(record, example, data["plan"])
+        elif record.kind == "decision" and (
+                moved or _tests_changed(last["plan"], data["plan"], record.id)):
+            decisions += _decision(record, data["plan"])
+    scope = " that changed, or whose test did" if last else ""
+    if examples:
+        lines += [f"## Each example{scope}, beside its test in the plan", "", *examples, ""]
+    if decisions:
+        lines += [f"## Each decision{scope}, and where the plan names it", "", *decisions, ""]
+    return "\n".join(lines)
+
+
+def _notes(root: Path, body: str) -> dict[str, str]:
+    return {slug: digest(path.read_text(encoding="utf-8"))
+            for slug in dict.fromkeys(concepts._LINK.findall(body))
+            if (path := concepts.folder(root) / f"{slug}.md").is_file()}
+
+
+def _kept(loop_path: Path) -> Path:
+    """What the last reviewer was given and found, beside the loop's state and not in it."""
+    return loop_path.parent.parent / "plan-review" / loop_path.name
+
+
+def given(loop_path: Path) -> dict[str, Any]:
+    held = files.read_json(_kept(loop_path))
+    return dict(held) if isinstance(held, Mapping) else {}
+
+
+def found(loop_path: Path, revision: str, findings: list[dict[str, str]]) -> None:
+    """Keep the answer to the review of ``revision``: the next review starts from it."""
+    held = given(loop_path)
+    if held.get("revision") == revision:
+        files.write_json_atomic(_kept(loop_path), {**held, "findings": findings})
+
+
+def forget(loop_path: Path) -> None:
+    """SR-308: the ended loop leaves no working file."""
+    for end in (".json", ".md", ".plan.md"):
+        _kept(loop_path).with_suffix(end).unlink(missing_ok=True)
+
+
+def prepare(core: Any, loop_path: Path, data: Mapping[str, Any], args: Any) -> dict[str, Any]:
+    """What ``review-plan`` adds to the bound inputs: ``first`` (to settle before any review),
+    ``terms`` and ``review``, the file the reviewer starts from."""
+    from iaso import levels
+
+    root = Path(core.root)
+    first = to_fix(root, data["body"])
+    out: dict[str, Any] = {"first": first, "terms": unexplained(root, data["body"]),
+                           "review": None}
+    if first and levels.stop("gate.form", "no review yet: settle what `first` lists", root,
+                             hint="settle what `first` lists before you start the reviewer"):
+        return out
+    last = given(loop_path)
+    task_file = _kept(loop_path).with_suffix(".md")
+    if last.get("revision") != data["revision"] or "findings" in last or not task_file.is_file():
+        notes = _notes(root, data["body"])
+        if "findings" not in last:      # nobody read that one, or its answer never came back
+            last = {}
+        text = task(core, {**data, "notes": notes}, args, last)
+        files.write_json_atomic(_kept(loop_path), {
+            **{k: data[k] for k in ("revision", "body", "plan", "records")}, "notes": notes})
+        second = task_file.with_suffix(".plan.md")
+        second.write_text(text, encoding="utf-8")
+        task_file.write_text(opening(data, args, second), encoding="utf-8")
+    return {**out, "review": str(task_file)}

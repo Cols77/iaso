@@ -18,7 +18,6 @@ if TYPE_CHECKING:
     from iaso.api import Core
 
 MAX_CANDIDATES = 5
-WARN_CONFIDENCE = 0.8
 
 
 def _ends(record: Any) -> list[str]:
@@ -124,32 +123,27 @@ def ownership_proposals(core: Core, paths: Sequence[str], *,
     return out
 
 
-def diff_serves(core: Core, sr_ids: Sequence[str], paths: Sequence[str], *,
-                backend: Any = None) -> list[str]:
-    """One warning line per claimed SR the backend judges, with high confidence, not served
-    by the diff's paths. Never blocks; with no judge it says nothing."""
-    index = core.index()
-    wanted = [i for i in sr_ids if i in index and index[i].kind == "requirement"]
-    if not wanted or not paths:
-        return []
-    if backend is None:
-        from iaso.judgment import JudgmentUnavailable, get_backend
+def diff_serves(core: Core, sr_ids: Sequence[str], paths: Sequence[str],
+                message: str = "") -> list[str]:
+    """Queue the reading of the commit being written against the SRs it claims
+    (``understand.serves``): the commit never waits for a model, the warning comes with the
+    session's next message. With no model it says so here."""
+    from iaso.contracts import NoModel
+    from iaso.stale import current_session
+    from iaso.understand import dispatch, queue, serves
 
-        try:
-            backend = get_backend(core, hook=True)
-        except JudgmentUnavailable as exc:
-            return [f"iaso: judging unavailable: {exc}"]
-    shown = ", ".join(list(paths)[:6])
-    out: list[str] = []
-    for record_id in wanted:
-        record = index[record_id]
-        context = (f"{record_id}: {record.title}\n{record.fields.get('statement') or ''}\n"
-                   f"changed paths: {shown}")
-        judgment = backend.ask(f"Does this diff serve {record_id}?", context,
-                               subject=record_id, action="ownership")
-        if judgment.verdict == "no" and judgment.confidence >= WARN_CONFIDENCE:
-            out.append(f"iaso: warning: {record_id} may not be served by {shown}")
-    return out
+    job = serves.build(core, current_session(core.root), ids=sr_ids, paths=paths,
+                       message=message)
+    if job is None:
+        return []
+    try:
+        gap = dispatch.configured(core, role="reader").available()
+    except NoModel as exc:
+        gap = str(exc)
+    if gap is not None:
+        return [f"iaso: judging unavailable: {gap}"]
+    queue.enqueue(core, job)
+    return []
 
 
 # --------------------------------------------------------------------------- test nodes
