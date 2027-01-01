@@ -117,13 +117,11 @@ def request_picks_evaluator(text: str) -> bool:
     return text.rstrip().split("\n")[-1] == REQUEST_PICK
 
 
-def _picked_in_request(core: Core, session: str, digest: str) -> bool:
-    """report-fe984f8c: the loop's opening request, as the host's prompt hook recorded the
-    owner typing it, picks the evaluator, and no later message of theirs names it without
-    picking it. A turn the agent recorded never counts (SR-210)."""
+def _owner_said(core: Core, session: str) -> list[Mapping[str, Any]]:
+    """What the host's prompt hook recorded the owner typing in ``session``. A turn the agent
+    recorded never counts (SR-210)."""
     from iaso import ideas
     from iaso.approvals import is_owner_entry
-    from iaso.understand import clarify
 
     said: list[Mapping[str, Any]] = []
     for line in core.paths.prompt_lines():
@@ -135,6 +133,28 @@ def _picked_in_request(core: Core, session: str, digest: str) -> bool:
                 and entry.get("via") == "hook" and is_owner_entry(entry) \
                 and not ideas.in_passing(entry):   # SR-646: an idea chooses nothing
             said.append(entry)
+    return said
+
+
+def _typed_since(core: Core, session: str, since: str) -> bool:
+    """Whether the owner's last message after ``since`` that names the evaluator picks it with
+    the exact line. A message that opens a loop picks for that loop alone (``_bound_pick``)."""
+    from iaso.understand import clarify
+
+    named = [str(e.get("text")) for e in sorted(_owner_said(core, session),
+                                                key=lambda e: str(e.get("at") or ""))
+             if str(e.get("at") or "") >= since
+             and clarify.commanded_words(str(e.get("text"))) is None
+             and "evaluat" in str(e.get("text")).lower()]
+    return bool(named) and request_picks_evaluator(named[-1])
+
+
+def _picked_in_request(core: Core, session: str, digest: str) -> bool:
+    """report-fe984f8c: the loop's opening request picks the evaluator, and no later message of
+    the owner's names it without picking it."""
+    from iaso.understand import clarify
+
+    said = _owner_said(core, session)
     opening = [e for e in said if e.get("digest") == digest
                and "sha256:" + hashlib.sha256(str(e.get("text")).encode("utf-8")).hexdigest()
                == digest and clarify.commanded_words(str(e.get("text"))) is not None
@@ -233,9 +253,10 @@ def require_owner_to_clear(core: Core, record: Record) -> None:
 
 def require_pick(core: Core, targets: Sequence[tuple[str | None, str]] = ()) -> None:
     """SR-396 EX-3: a new evaluator pick is refused unless the owner, in this session and since
-    its open loop opened, answered a question offering the evaluator, or, for every one of
-    ``targets`` (``intents_of``), the request that opened that intent's loop picked it. A loop
-    opened in main keeps its answers in main's log, so that log is read too."""
+    its open loop opened, answered a question offering the evaluator or typed the exact line,
+    or, for every one of ``targets`` (``intents_of``), the request that opened that intent's
+    loop picked it. A loop opened in main keeps its answers in main's log, so that log is read
+    too."""
     from iaso.capture import evaluatorpref
     from iaso.stale import current_session
     from iaso.understand import cmd_intent
@@ -254,12 +275,16 @@ def require_pick(core: Core, targets: Sequence[tuple[str | None, str]] = ()) -> 
             declined.append(at)
         elif at >= since:
             return
+    if since and _typed_since(core, session, max([since, *declined])):
+        return
     if targets and all(_bound_pick(core, session, held, intent, prompt, declined)
                        for intent, prompt in targets):
         return
     raise CaptureError("the owner did not pick the evaluator in this loop: offer it at the "
                        f'proof question (first option "{EVALUATOR_OPTION}") and set it only '
-                       "on their answer; a pick of an earlier loop does not carry over")
+                       "on their answer, or on a message of theirs whose last line is exactly "
+                       f'"{REQUEST_PICK}" (the way without a question picker); a pick of an '
+                       "earlier loop does not carry over")
 
 
 def post_merge(record: Record) -> bool:
