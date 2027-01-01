@@ -2,11 +2,33 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from pathlib import Path
 from textwrap import shorten
 from typing import Any
 
 from iaso.capture.records import CaptureError
+
+
+def _in_loop_of(core: Any, request: str) -> Callable[[Any], bool]:
+    """Whether an answer was given in the intent loop ``request`` opened, whichever of the
+    owner's messages in that loop it followed: in the loop's own session, while it was open and
+    the newest one. Without it a typed "go on" cut the later answers off from the loop."""
+    from iaso.understand import cmd_intent
+
+    held = [(path.parent.parent.name, data) for root in cmd_intent._checkouts(Path(core.root))
+            for path, data in cmd_intent.loops(root)]
+
+    def inside(entry: Any) -> bool:
+        session = entry.payload.get("session")
+        open_then = [data for name, data in held if name == session
+                     and str(data.get("opened_at") or "~") <= entry.at
+                     and not (cmd_intent._passed(data, "build")
+                              and str(data["stages"]["build"].get("at") or "") < entry.at)]
+        newest = max(open_then, key=lambda d: str(d["opened_at"]), default=None)
+        return newest is not None and newest.get("digest") == request
+
+    return inside
 
 
 def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[tuple]:
@@ -19,6 +41,7 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
     from iaso.understand.premise import answer_source, reply_text
 
     session = find_prompt(core, request).get("session")
+    in_loop = _in_loop_of(core, request)
     replies = {
         entry.digest: entry
         for entry in core.events()
@@ -48,7 +71,7 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
             )
         payload = entry.payload
         known_request = payload.get("request")
-        if (known_request and known_request != request
+        if (known_request and known_request != request and not in_loop(entry)
                 or not known_request and payload.get("session") != session):
             raise CaptureError("answer link must belong to this request")
         if (
@@ -201,9 +224,10 @@ def request_evidence(core: Any, request: str) -> list[dict[str, Any]]:
 
     _, bound, answers = _answer_index(core.events())
     rows = []
+    in_loop = _in_loop_of(core, request)
     for entry in answers:
         payload = entry.payload
-        if payload.get("request") != request:
+        if payload.get("request") != request and not in_loop(entry):
             continue
         asked = merge_asked(payload.get("asked"), bound.get(entry.digest) or {})
         if asked["records"]:
