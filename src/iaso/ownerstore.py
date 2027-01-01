@@ -42,12 +42,17 @@ def _file(root: Path | str, entry: Any) -> Path | None:
     return store / str(digest).replace(":", "-")
 
 
-def record(root: Path | str, entry: Any) -> None:
-    """The hooks' write: a LogEntry, a log entry's dict, or any dict (keyed by its digest)."""
+def record(root: Path | str, entry: Any, name: str = "") -> None:
+    """The hooks' write: a LogEntry, a log entry's dict, or any dict (keyed by its digest). One of
+    iaso's own verdicts is signed too, for the owner's other computers; ``name``: its file."""
     target = _file(root, entry)
     if target is not None:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.touch()
+    if name := name or getattr(entry, "name", ""):
+        from iaso import signing
+
+        signing.sign(root, name, entry)
 
 
 KEPT = "kept"    # the answers an owner hook has not logged yet, in the store the guard protects
@@ -188,7 +193,7 @@ def proves(entry: Any) -> bool:
     return (entry.get("kind") if isinstance(entry, Mapping) else entry.kind) in PROVES
 
 
-def _names_its_own(entry: Any) -> bool:
+def names_its_own(entry: Any) -> bool:
     """False for an entry naming another one's digest: that one's proof is not its own. A bare
     ``{"digest": ...}`` says nothing to compare."""
     if isinstance(entry, Mapping):
@@ -198,7 +203,7 @@ def _names_its_own(entry: Any) -> bool:
 
 def recorded(root: Path | str, entry: Any) -> bool:
     """This machine's store itself holds the entry."""
-    if not _names_its_own(entry):
+    if not names_its_own(entry):
         return False
     target = _file(root, entry)
     return target is not None and target.is_file()
@@ -311,12 +316,9 @@ def bring_back(core: Any) -> list[str]:
 
 def holds(root: Path | str, entry: Any) -> bool:
     """The entry is the owner's: the store holds it, or the remote's default branch does, with
-    the same words."""
-    if recorded(root, entry):
-        return True
-    if not _names_its_own(entry):
-        return False
-    return on_remote(root, getattr(entry, "name", ""), entry)
+    the same words. One of iaso's own verdicts counts too when a computer the owner registered
+    signed it (``signing``)."""
+    return any(True for _ in counted(root, [entry]))
 
 
 def counted(root: Path | str, entries: Iterable[Any]) -> Iterator[Any]:
@@ -325,9 +327,12 @@ def counted(root: Path | str, entries: Iterable[Any]) -> Iterator[Any]:
     for entry in entries:
         if recorded(root, entry):
             yield entry
-        elif _names_its_own(entry):
+        elif names_its_own(entry):
+            from iaso import signing
+
+            name = getattr(entry, "name", "")
             tip = remote_tip(root) if tip is None else tip
-            if on_remote(root, getattr(entry, "name", ""), entry, tip):
+            if on_remote(root, name, entry, tip) or signing.vouched(root, name, entry):
                 yield entry
 
 

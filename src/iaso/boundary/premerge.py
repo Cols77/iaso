@@ -839,6 +839,10 @@ PROOF_NEXT = ("  the {what} on {record} (entry {path}) " + NO_ORIGIN + ": this m
               "another machine, or from before iaso kept receipts. Take it out with `git restore "
               "--source={base} --staged --worktree --ignore-skip-worktree-bits -- {path}` on that "
               "branch and commit; then {again}")
+SIGNED_BY = (". A computer with the key {signer} signed it, and that key is not on this "
+             "machine's list or does not fit the entry. Only where `iaso computers`, run on the "
+             "owner's other computer, shows that same key: they can register it here in their "
+             "own terminal")
 _ASK = "the owner is asked once more: iaso proof {record} --ask"
 PROOF_WHAT = {
     "proof-verified": ("evaluator's yes",
@@ -926,14 +930,15 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
     at the landing, or at the first push, so it holds none (EX-4). An approval of the judge's
     needs its receipt too (SR-710): a script can log the answer it cites as well. So does what
     settles a proof (``ownerstore.proves``, SR-721): the evaluator's yes and the owner's."""
-    from iaso import ownerstore
+    from iaso import ownerstore, signing
 
     root = Path(root)
     out: dict[str, str] = {}
 
     def proven(entry: dict[str, Any], path: str) -> bool:
+        name = path.removeprefix(".iaso/log/")
         return ownerstore.recorded(root, entry) or copy and ownerstore.on_remote(
-            root, path.removeprefix(".iaso/log/"), entry)
+            root, name, entry) or signing.vouched(root, name, entry, tip)
 
     for path, status, _, entry in _changed_entries(root, base, tip, "AMT"):
         if not path:
@@ -959,6 +964,8 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
             record = str((entry.get("payload") or {}).get("record"))
             out[path] = PROOF_NEXT.format(what=what, record=record, path=path, base=base[:12],
                                           again=again.format(record=record))
+            if signer := signing.signer(signing.beside(root, path.removeprefix(".iaso/log/"), tip)):
+                out[path] += SIGNED_BY.format(signer=signer)
     for start in (base,) if starts is None else starts:
         for path, _, before, entry in _changed_entries(root, start, tip, "MTD"):
             if not path:

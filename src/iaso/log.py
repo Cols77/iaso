@@ -1517,6 +1517,16 @@ def _head(paths: IasoPaths, stream: LogStream, data: dict[str, Any]) -> str | No
 _WRITTEN: dict[str, list[str]] = {}   # checkout -> the entries (``kind/file``) this process wrote
 
 
+def write_beside(paths: IasoPaths, name: str, data: bytes) -> None:
+    """Put a file beside the entry this process wrote (``kind/file``; an entry's signature,
+    ``signing``): it is committed with it."""
+    kind, _, file_name = name.partition("/")
+    (paths.log_kind_dir(kind) / file_name).write_bytes(data)
+    written = _WRITTEN.setdefault(os.path.realpath(paths.root), [])
+    if name not in written:
+        written.append(name)
+
+
 def written_here(root: Path | str) -> list[str]:
     """The repo-relative paths of the log entries this process wrote in ``root``, local kinds
     left out (SR-321). A step that stages the log for a commit in progress stages these and
@@ -1999,7 +2009,7 @@ def append_many(paths: IasoPaths, stream: LogStream,
                 if OWNER_HOOK or ownresults.by_worker(paths.root, kind, payload):
                     from iaso import ownerstore
 
-                    ownerstore.record(paths.root, entry)
+                    ownerstore.record(paths.root, entry, name)
                 if position in asked:
                     result.append(_to_entry(stream, entry, -1, name))
             _write_json_atomic(paths.log_head, data)
@@ -2202,7 +2212,8 @@ def archive(paths: IasoPaths, names: Iterable[str]) -> list[str]:
                 written = _WRITTEN.setdefault(os.path.realpath(paths.root), [])
                 if f"{kind}/{part.name}" not in written:
                     written.append(f"{kind}/{part.name}")
-            for file_name in moved:  # removed only once the segment holds it
+            # removed only once the segment holds it; its signature (``signing``) goes with it
+            for file_name in (n for m in moved for n in (m, m + ".sig")):
                 try:
                     os.remove(directory / file_name)
                     changed.append((directory / file_name).relative_to(paths.root).as_posix())

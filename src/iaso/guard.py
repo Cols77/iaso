@@ -73,6 +73,7 @@ TABLE: tuple[Row, ...] = (
     Row(("config", "evaluator"), _OWNER, legacy=True),   # SR-434
     Row(("config", "runner"), _OWNER, legacy=True),
     Row(("config", "show"), _OWNER, legacy=True),
+    Row(("computers",), _OWNER, first_of=("add", "remove")),   # SR-721
     Row(("turn", "start"), _LOG, legacy=True),
     Row(("hook", "prompt"), _LOG, legacy=True),
     # SR-210: an answer feeds the judge's approval; a forged one must not reach the log
@@ -427,6 +428,11 @@ STORE_REASON = ("iaso: refused: a shell command naming iaso's log (.iaso/log) or
                 "script in a here-document.")
 
 
+# SR-721: this computer's key and the list of those whose verdicts count; the same shortcut as
+# ``_LEVELS_FILE``
+_COMPUTERS_FILE = re.compile(r"\.config\b.*\biaso/+computers?(?![\w-])", re.S)
+COMPUTERS_REASON = ("iaso: refused: this computer's signing key and the owner's list of "
+                    "computers are theirs and iaso's alone; to read the list, use iaso computers.")
 IDEAS_REASON = ("iaso: refused: the idea ledger is written by iaso alone, so nobody passes an idea "
                 "off as the owner's; read and change it with iaso ideas.")
 
@@ -453,6 +459,8 @@ def denied_command(text: str) -> str | None:
     run = _with_scripts(text or "")
     if _LEVELS_FILE.search(run.replace("\\", "/")) and not _LEVELS_READ.fullmatch(text):
         return LEVELS_REASON
+    if _COMPUTERS_FILE.search(run.replace("\\", "/")):
+        return COMPUTERS_REASON
     if _OWNER_PATHS.search(run.replace("\\", "/")):   # SR-538
         return STORE_REASON
     if "iaso-ideas.json" in run:   # SR-646
@@ -505,6 +513,8 @@ def denied(tool: str, tool_input: Mapping[str, Any] | None) -> str | None:
     if tool in EDIT_TOOLS:
         if any(_LEVELS_FILE.search(p.replace("\\", "/")) for p in _paths(tool_input)):
             return LEVELS_REASON
+        if any(_COMPUTERS_FILE.search(p.replace("\\", "/")) for p in _paths(tool_input)):
+            return COMPUTERS_REASON
         if any(_inside(p, ".iaso/log") for p in _paths(tool_input)):
             return LOG_REASON
         if any(_inside(p, "iaso-owner") for p in _paths(tool_input)):   # SR-537
