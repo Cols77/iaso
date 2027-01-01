@@ -339,6 +339,12 @@ class _Plan:
                 out[key] = _guards(value, f"{record.id}.guards")
             else:
                 out[key] = " ".join(str(value).split())
+        if "chosen" in out and "alternatives" not in out:
+            from iaso.awareness.answer import early_of
+
+            if early_of(record):   # the versions not chosen stay the alternatives
+                was = [record.fields.get("chosen"), *(record.fields.get("alternatives") or [])]
+                out["alternatives"] = [o for o in dict.fromkeys(was) if o and o != out["chosen"]]
         now = {**record.fields, **out}
         if "recommended" in out and out["recommended"] not in [now.get("chosen"),
                                                                *(now.get("alternatives") or [])]:

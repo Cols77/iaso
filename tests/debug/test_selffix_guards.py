@@ -135,6 +135,22 @@ def test_ex4_added_code_within_the_requirement_passes(iaso_repo: Path) -> None:
     assert out.state == "fixed" and judge.within_asked
 
 
+def test_ex4_added_code_is_read_against_every_requirement_of_the_file(iaso_repo: Path) -> None:
+    """report-dd8ffe9b: only the last record linked to the file was read, so a fix the other
+    one asked for was refused."""
+    record = iaso_repo / ".iaso/requirements/SR-001.md"
+    for n, word in (("0", "ROUNDS"), ("2", "PRINTS")):      # one read before it, one after
+        (record.parent / f"SR-00{n}.md").write_text(record.read_text("utf-8").replace(
+            "SR-001", f"SR-00{n}").replace("statement:", f"statement: {word} and", 1), "utf-8")
+    _git(iaso_repo, "add", "-A")
+    _git(iaso_repo, "commit", "-q", "--no-verify", "-m", "three requirements of one file")
+    judge = GuardJudge(within=True)
+    out, _, _ = _gfix(iaso_repo, Fixer(adds_inside_linked_file), judge)
+    assert out.state == "fixed", out.detail
+    [asked] = judge.within_asked
+    assert "ROUNDS" in asked["requirement"] and "PRINTS" in asked["requirement"]
+
+
 def test_the_merge_into_main_still_waits_for_the_owner(iaso_repo: Path) -> None:
     head = _git(iaso_repo, "rev-parse", "main")
     out, _, _ = _gfix(iaso_repo, Fixer(adds_helper), GuardJudge())

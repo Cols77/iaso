@@ -762,7 +762,8 @@ def unbacked_choice(core: Any, decides: Sequence[str], chosen: str,
     """SR-259: an agent's write that would pick a side of an OPEN early conflict, on decision
     ``dec`` itself (any choice but the one on file) or on a record in ``decides`` (a choice
     naming a side, "theirs" or "both"): the refusal, else None. Only the owner's answer
-    settles it (``apply_asked``, ``choose_owner``)."""
+    settles it (``apply_asked``, ``choose_owner``). Where the owner is not asked
+    (``levels``, ask.version) the agent decides and nothing is refused: None."""
     index = core.index()
     own = [e for e in ([early_of(index.get(dec))] if dec else []) if e is not None]
     found = own + [e for r in decides for e in early_decisions(index, r)]
@@ -775,15 +776,24 @@ def unbacked_choice(core: Any, decides: Sequence[str], chosen: str,
             continue
         if early in own:   # the decision itself: no other choice, nor a superseding one
             if dec and (supersede or chosen != early.chosen):
-                return EARLY_UNBACKED.format(dec=early.dec, id=early.record)
+                return _unbacked(core, early)
             continue
         # another decision on the record: refused only when it picks a side of this one
         key = early.key_of(chosen)
         if key == BOTH and chosen.lower() not in _BOTH:
             key = None   # "both the name and the id": not this conflict's "both"
         if key is not None or (relative_words(chosen) and len(chosen.split()) <= 3):
-            return EARLY_UNBACKED.format(dec=early.dec, id=early.record)
+            return _unbacked(core, early)
     return None
+
+
+def _unbacked(core: Any, early: Early) -> str | None:
+    from iaso import levels
+
+    return levels.stop("ask.version", EARLY_UNBACKED.format(dec=early.dec, id=early.record),
+                       core.root, about=early.dec,
+                       hint=f"{early.dec}: your choice is written as a proposal, not as the "
+                            "owner's answer; say it in your reply and go on") or None
 
 
 def choose_owner(core: Any, ref: str, take: str) -> tuple[Early, dict[str, Any]]:
