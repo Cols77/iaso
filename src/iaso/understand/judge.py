@@ -442,6 +442,7 @@ def _correction(job: Job, item: Mapping[str, Any], record: Any, index: Mapping[s
         "hypotheses": list(_hypotheses(index, record)[1])}
     if decider is not None and decider.get("score") is not None:
         pinned["decider_score"] = decider["score"]
+        pinned["decider_version"] = decider.get("model_version")
     return {"kind": "rejection", "payload": {
         "by": "owner-answer", "session": job.session, "job": job.id, "records": [pinned],
         "reason": "capture-error", "answers": list(cited)}}
