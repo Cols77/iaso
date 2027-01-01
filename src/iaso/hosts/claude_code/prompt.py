@@ -202,6 +202,22 @@ def decision_lines(index: Mapping[str, Any], strong: Sequence[str], text: str) -
     return out
 
 
+REPLACE = ("iaso: only when the owner's own words undo one of these, write code and tests, then: "
+           "iaso replace {id} --file new.json with {{\"rule\", \"title\", \"quote\": their "
+           "sentence, or none when they answered a question, \"examples\": [{{\"given\", "
+           "\"when\", \"then\", \"test\": \"path::name\"}}]}}")
+
+
+def replace_lines(decided: Sequence[Any]) -> list[Any]:
+    """How to put a new rule in the place of one shown, once a session."""
+    from iaso.present.delta import Line
+
+    rule = next((line.subject.partition(":")[2] for line in decided
+                 if not line.subject.startswith("decision:INT")), None)
+    return [] if rule is None else [Line(REPLACE.format(id=rule), subject="replace",
+                                         state="shown", group="replace")]
+
+
 def _relevant_ids(core: Any, text: str) -> tuple[list[str], list[str]]:
     """``(relevant ids, strongly matched ids)``: named records count as strong."""
     from iaso.query import _ID_IN_TEXT
@@ -600,7 +616,8 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
     records = emitter.add([record_line(i, index, statuses) for i in ids], headers={
         "records": RECORDS_HEADER_NO_STATE if stateless else RECORDS_HEADER})
     injected = [i for i in ids if f"record:{i}" in emitter.emitted]
-    records += emitter.add(decision_lines(index, strong, text), headers={
+    decided = decision_lines(index, strong, text)
+    records += emitter.add([*decided, *replace_lines(decided)], headers={
         "decisions": "iaso: decided earlier, closest to this request:"})
     ctx.keep([*records, *understood, *emitter.add([*queued, *tail], commit=False)])
     ctx.mark("relevant records")

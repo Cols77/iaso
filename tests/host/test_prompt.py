@@ -573,8 +573,10 @@ def test_a_strong_match_comes_with_its_rule_the_owners_words_and_the_closest_exa
     assert 'The owner: "tell me when the code moved away from what I asked"' in line
     assert line.endswith("Example: given a stale link, when repin runs, then the link is current "
                          "again")
+    assert "iaso replace SR-003 --file new.json" in _run(records, hook_input, "SR-003", "s2")
     # once a session; the intent named later shows the same requirement, so nothing comes again
-    assert not _decided(_run(records, hook_input, "SR-003 and INT-001 once more"))
+    again = _run(records, hook_input, "SR-003 and INT-001 once more")
+    assert not _decided(again) and "iaso replace" not in again
 
 
 @pytest.mark.sr("SR-277")
