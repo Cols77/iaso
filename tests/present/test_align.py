@@ -10,7 +10,7 @@ import pytest
 from present_helpers import FEAT1, INT1, SR1, SR2, FakeBackend, write_all
 
 from iaso import cli
-from iaso.align import align, align_lines, collect
+from iaso.align import align, align_lines, collect, node_text
 from iaso.api import open_core
 from iaso.contracts import Target
 
@@ -92,3 +92,15 @@ def test_no_judge_reports_only_gaps_and_says_why(records: Path, capsys) -> None:
     out = capsys.readouterr().out
     assert "judging unavailable: judgment.backend is disabled" in out
     assert "gap: SR-002/EX-2 has no test" in out
+
+
+def test_the_judge_is_given_the_linked_test_not_the_start_of_its_file(records: Path) -> None:
+    (records / "tests").mkdir(exist_ok=True)
+    (records / "tests" / "test_long.py").write_text(
+        "import os\n" * 600 + "\n\n@pytest.mark.parametrize('n', [7])\ndef test_adds(n):\n"
+        "    assert n + 1 == 8\n\n\ndef test_other():\n    assert False\n", encoding="utf-8")
+    text = node_text(open_core(records), "tests/test_long.py::test_adds[7]", "test")
+    assert "parametrize('n', [7])" in text and "assert n + 1 == 8" in text
+    assert "import os" not in text and "test_other" not in text
+    (records / "tests" / "page.test.ts").write_text("it('adds', () => {})\n", encoding="utf-8")
+    assert "it('adds'" in node_text(open_core(records), "tests/page.test.ts::adds", "test")

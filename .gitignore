@@ -42,6 +42,7 @@ plugin/.claude-plugin/types/
 .iaso/log/study-choice/
 .iaso/log/loop-setup/
 .iaso/log/room-comment/
+.iaso/log/reply-context/
 .iaso/log/triage/
 .iaso/log/trial/
 .iaso/log/unlink/

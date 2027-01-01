@@ -139,3 +139,33 @@ def test_a_judge_that_cannot_run_is_said_and_holds_the_gate(
     err = capsys.readouterr().err
     assert f"{new_int} not checked against" in err and "INT-001" in err
     assert "retry" in err and "/iaso go" in err
+
+
+@pytest.mark.parametrize("named", ["old", "new"])
+def test_the_gate_follows_the_intent_that_replaced_the_loops_own(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture, named: str) -> None:
+    """Benchmark numer-j: the loop's own intent was captured a second time, the second replaced
+    the first, and the gate went on judging the first against the second."""
+    first, _, second, _ = _two_intents(repo, monkeypatch, {
+        **RECUR, "intent": {**RECUR["intent"], "title": "Tasks that recur"}})
+    gate = ("gate", "clarify", "--findings", _clean_findings(tmp_path), "--intent")
+    assert _run(repo, *gate, first) == 1        # the loop is on the first
+    assert f"iaso link {second} supersedes {first}" in capsys.readouterr().err
+    open_core(repo).add_link(second, "supersedes", Target(record=first))
+    assert _run(repo, *gate, first if named == "old" else second) == 0
+    assert _loop(repo)["intent"] == second
+    assert f"goes on with {second}" in capsys.readouterr().err
+
+
+def test_keep_both_said_by_the_other_intents_decision_settles_it(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.capture.capture import capture
+
+    first, sr, second, _ = _two_intents(repo, monkeypatch, NO_RECUR)
+    gate = ("gate", "clarify", "--findings", _clean_findings(tmp_path), "--intent", first)
+    assert _run(repo, *gate) == 1
+    capture(open_core(repo), {"intent": second, "decisions": [
+        {"question": "Keep both?", "chosen": "both", "alternatives": ["one"],
+         "decides": [first, sr]}]})
+    assert _run(repo, *gate) == 0

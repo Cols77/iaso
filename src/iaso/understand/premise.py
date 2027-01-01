@@ -78,6 +78,9 @@ def input_digest(premise: Mapping[str, Any]) -> str:
     base = digests[0] if len(digests) == 1 else files.digest_of(digests) if digests else ""
     answers = [{k: v for k, v in a.items() if k not in ("date", "picked")}
                for a in premise.get("answers") or ()]
+    unclear = [a.get("digest") for a in premise.get("unclear") or ()]
+    if unclear:
+        return files.digest_of([base, answers, unclear])
     return files.digest_of([base, answers]) if answers else base
 
 
@@ -166,6 +169,40 @@ def answer_source(kind: str, payload: Mapping[str, Any]) -> bool:
     return (kind in ANSWER_VIA and via == ANSWER_VIA[kind]) or (
         kind == "question-answer" and via == "read" and bool(payload.get("message_digest"))
     )
+
+
+CONTEXT = "reply-context"
+
+
+def unclear(entry: Any) -> bool:
+    """A reply the owner typed to a question with options that iaso's reader could not take for
+    an answer: nobody's answer (SR-468), yet their words on the point."""
+    payload = entry.payload
+    return entry.kind == "question-answer" and bool(payload.get("non_answer")) and not any(
+        payload.get(k) is not None for k in ("confirms", "proof", "study", "left"))
+
+
+def unclear_on(core: Any, record: Any, answers: Sequence[Mapping[str, Any]]
+               ) -> list[dict[str, Any]]:
+    """The unclear replies a capture tied to ``record``, as the judge is shown them: context that
+    approves nothing. One the owner answered on since is left out: that answer stands."""
+    from iaso.words import events_of
+
+    ties = [e for e in events_of(core, (CONTEXT,)) if any(
+        r.get("id") == record.id for r in e.payload.get("records") or ())]
+    if not ties:
+        return []
+    _, _, _, history = _answer_data(core.events())
+    tied = {str(e.payload.get("reply")) for e in ties for r in e.payload["records"]
+            if r.get("id") == record.id and (      # a renumbered record left its id to another
+                r.get("hash") == record.hash
+                or (record.id, r.get("hash")) not in history.renumbers)}
+    since = max((str(a.get("date") or "") for a in answers), default="")
+    return [{"digest": e.digest, "question": str(e.payload.get("question") or ""),
+             "options": list(e.payload.get("options") or ()),
+             "typed": str(e.payload.get("answer") or ""), "date": str(e.at)}
+            for e in events_of(core, ("question-answer",))
+            if e.digest in tied and unclear(e) and str(e.at) > since]
 
 
 def reply_text(core: Any, payload: Mapping[str, Any]) -> str:

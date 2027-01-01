@@ -18,6 +18,7 @@ weakest first and as badges.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import subprocess
@@ -199,6 +200,21 @@ def _content_digest(core: Any, node: str) -> str:
 # --------------------------------------------------------------------------- judging
 
 
+def _named_source(text: str, name: str) -> str:
+    """The source of the test ``name`` in ``text``, its decorators included; the whole text when
+    it is not found there. The file's first lines are its imports, seldom the test."""
+    name = name.partition("[")[0].rpartition("::")[2]
+    try:
+        found = next((n for n in ast.walk(ast.parse(text)) if name and isinstance(
+            n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == name), None)
+    except (SyntaxError, ValueError):       # not Python
+        found = None
+    if found is None:
+        return text
+    first = min([found.lineno, *(d.lineno for d in found.decorator_list)])
+    return "\n".join(text.splitlines()[first - 1:found.end_lineno])
+
+
 def node_text(core: Any, node: str, kind: str) -> str:
     index = core.index()
     if node in index:
@@ -218,7 +234,8 @@ def node_text(core: Any, node: str, kind: str) -> str:
         return ""
     path = Path(core.root) / node.split("::", 1)[0]
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")[:CONTENT_LIMIT]
+        text = _named_source(path.read_text(encoding="utf-8", errors="replace"),
+                             node.partition("::")[2])[:CONTENT_LIMIT]
     except OSError:
         text = ""
     return node.replace("/", " ").replace("_", " ") + " " + text
