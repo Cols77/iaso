@@ -424,8 +424,9 @@ def reviewed(root: Any, session: str, findings: Path, brief: Path,
     plan.write_text("Both outcomes, through the normal entry point (SR-040/EX-1).", "utf-8")
     flags = ("--intent", intent, "--plan-file", str(plan), "--preview-file", str(brief))
     with contextlib.redirect_stdout(io.StringIO()) as said:
-        assert cmd_intent.run("intent", ["review-plan", *flags, "--root", str(root),
-                                         "--session", session]) == 0
+        if cmd_intent.run("intent", ["review-plan", *flags, "--root", str(root),
+                                     "--session", session]):
+            return ("review-plan", *flags)      # refused before any reviewer starts
     answer = findings.with_suffix(".answer.json")
     answer.write_text(json.dumps({"revision": json.loads(said.getvalue())["revision"],
                                   "findings": json.loads(findings.read_text("utf-8"))}), "utf-8")

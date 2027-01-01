@@ -477,8 +477,9 @@ def _answers_a_review(path: str) -> bool:
     return isinstance(raw, dict) and bool(raw.get("revision"))
 
 
-def findings_from(path: str, revision: str = "") -> list[dict[str, str]]:
-    """The findings file: a JSON list of ``{level: high|medium|low, what}``."""
+def findings_from(path: str, revision: str = "", todo: str = "") -> list[dict[str, str]]:
+    """The findings file: a JSON list of ``{level: high|medium|low, what}``. ``todo``: the next
+    step where it answers no review of ``revision``."""
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -488,9 +489,7 @@ def findings_from(path: str, revision: str = "") -> list[dict[str, str]]:
         if named != revision:
             raise ValueError(
                 "the review does not match this plan, brief and evidence revision "
-                f"({revision[:12]}): {path} names {str(named)[:60] if named else 'none'}. Start "
-                "design-brief-reviewer again with the intent alone (iaso gives it the revision), "
-                "then pass its answer as it is")
+                f"({revision[:12]}): {path} names {str(named)[:60] if named else 'none'}. {todo}")
         raw = [*raw["findings"], *_untested(raw)] if isinstance(raw.get("findings"), list) else None
     if not isinstance(raw, list) or not all(isinstance(f, Mapping) for f in raw):
         raise ValueError(f"--findings {path}: a JSON list of {{level, what}}")
@@ -515,8 +514,24 @@ def _owner_said(core: Any, path: Path, data: dict[str, Any]) -> list[dict[str, s
               for a in coverage._answers(core, session, since))]
 
 
-def _to_a_review(args: argparse.Namespace, path: Path) -> str:
+def _still_against(core: Any, path: Path, data: dict[str, Any]) -> bool:
+    """Whether the last review found the plan going against the owner's own words."""
+    found = plan_review.given(path).get("findings") or []
+    return bool(_against_their_words(
+        core, path, data, [f for f in found if f["level"] in BLOCKING])[0])
+
+
+def _to_a_review(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> str:
     """The next step from a plan nobody reviewed to one the gate can take."""
+    gate = f"iaso intent gate plan --intent {args.intent} --findings {plan_review.answer(path)}"
+    if plan_review.spent(path, design.records(core, args.intent)) \
+            and not _still_against(core, path, data):
+        if plan_review.changed(path):
+            return ("The plan had its two reviews and was changed since. Run iaso intent "
+                    f"review-plan --intent {args.intent} --put-back: it puts the reviewed plan "
+                    "back and keeps your changed version for the builder, who gets it with the "
+                    f"open findings. Then run {gate}")
+        return f"The plan had its two reviews. Change nothing and run {gate}"
     again = f"iaso intent review-plan --intent {args.intent} --plan-file <plan> --preview-file " \
             "<brief>"
     held = plan_review.given(path)
@@ -530,6 +545,25 @@ def _to_a_review(args: argparse.Namespace, path: Path) -> str:
             f"and pass its answer: --findings {plan_review.answer(path)}")
 
 
+def _in_their_words(quote: str, entry: str) -> bool:
+    """Whether ``quote`` is made of pieces of ``entry``, one message or answer with its question.
+    Reviewers join the question, the answer and what the option meant (numer-r, 2027-01-01), so
+    a word or two between the pieces ("Answer:") pass; three that stand nowhere in it do not."""
+    words, held = (re.findall(r"\w+", t.casefold()) for t in (quote, entry))
+    text, at, loose, found = f" {' '.join(held)} ", 0, 0, False
+    while at < len(words):
+        end = at
+        while end < len(words) and f" {' '.join(words[at:end + 1])} " in text:
+            end += 1
+        if end - at >= 3:
+            at, loose, found = end, 0, True
+        else:
+            at, loose = at + 1, loose + 1
+            if loose > 2:
+                return False
+    return found
+
+
 def _against_their_words(
         core: Any, path: Path, data: dict[str, Any], blocking: list[dict[str, str]]
 ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
@@ -539,9 +573,10 @@ def _against_their_words(
     from iaso.approvals import quote_in_prompt
     from iaso.normalize import normalize_text
 
-    said = [normalize_text(s["words"]) for s in _owner_said(core, path, data)]
-    against = [f for f in blocking if f.get("owner")
-               and any(quote_in_prompt(normalize_text(f["owner"]), s) for s in said)]
+    said = _owner_said(core, path, data)
+    against = [f for f in blocking if f.get("owner") and any(
+        quote_in_prompt(normalize_text(f["owner"]), normalize_text(s["words"]))
+        or _in_their_words(f["owner"], f"{s.get('asked', '')} {s['words']}") for s in said)]
     return against, [f for f in blocking if f not in against]
 
 
@@ -722,10 +757,24 @@ def _reviewer_asks(core: Any, args: argparse.Namespace) -> Any:
     return core if root == here else open_core(root)
 
 
+def _read_answer(path: Path, given: str | None = None) -> None:
+    """Keep what the last reviewer found, from ``given`` or from where iaso has it saved."""
+    plan_review.claim(path)
+    answer = given or plan_review.answer(path)
+    if Path(answer).is_file() or given:
+        last = str(plan_review.given(path).get("revision") or "no review was given yet")
+        try:
+            plan_review.found(path, last, findings_from(str(answer), last))
+        except ValueError:
+            if given:       # a saved one that is broken or older only narrows nothing
+                raise
+
+
 def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
-    asked = not (args.plan_file or args.preview_file)
+    asked = not (args.plan_file or args.preview_file or args.put_back)
     if not asked and not (args.plan_file and args.preview_file):
-        raise ValueError("review-plan takes --plan-file and --preview-file together")
+        if not args.put_back:
+            raise ValueError("review-plan takes --plan-file and --preview-file together")
     if asked:
         core = _reviewer_asks(core, args)
     root = Path(core.root)
@@ -733,18 +782,26 @@ def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
     path, data = _find(root, None if asked else _session(args, root), args.intent)
     if not _passed(data, "clarify"):
         raise ValueError("the clarify gate has not passed")
+    _read_answer(path, args.findings)
+    if args.put_back:
+        if not plan_review.spent(path, design.records(core, args.intent)):
+            raise ValueError("the plan is still to be reviewed: only after its last review is the "
+                             "reviewed plan put back")
+        plan_review.put_back(path)
+        _take_prepared(args, path)
     found = design.candidate(core, path, data, args)
-    answer = args.findings or plan_review.answer(path)
-    if Path(answer).is_file() or args.findings:
-        last = str(plan_review.given(path).get("revision") or "no review was given yet")
-        try:
-            plan_review.found(path, last, findings_from(str(answer), last))
-        except ValueError:
-            if args.findings:       # a saved one that is broken or older only narrows nothing
-                raise
-    ready = plan_review.prepare(core, path, found, args, _owner_said(core, path, data))
+    if plan_review.spent(path, found["records"]) and not _still_against(core, path, data):
+        ready = {"first": [], "terms": [], "review": None, "answer": str(plan_review.answer(path)),
+                 "next": "No third review. " + _to_a_review(core, args, path, data)}
+    else:
+        ready = plan_review.prepare(core, path, found, args, _owner_said(core, path, data))
+        ready["next"] = ("Settle `first` and run this again." if not ready["review"] else
+                         "Start design-brief-reviewer. Then give its answer to the gate before you "
+                         f"change the plan: iaso intent gate plan --intent {args.intent} "
+                         f"--findings {ready['answer']}")
     # the reviewer reads the brief alone first: its own call shows nothing of the plan
-    emit({k: ready[k] for k in ("first", "review")} if asked else {**found, **ready}, True)
+    emit({k: ready[k] for k in ("first", "review", *(["next"] if not ready["review"] else []))}
+         if asked else {**found, **ready}, True)
     _say_hints(core)
     return 0
 
@@ -851,6 +908,8 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         raise ValueError("a reviewed plan needs a --preview-file")
     # SR-607: a benchmark run (the evaluator's sandbox) publishes no presentation and writes no note
     bench = sketch.off(core)
+    if args.stage == "plan":
+        _read_answer(path)
     if args.stage == "plan" and not args.plan_file and not bench \
             and _answers_a_review(args.findings):
         _take_prepared(args, path)
@@ -868,7 +927,8 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         print(f"iaso: {args.intent}: {PLAN_SKIPPED}")
         _say_skipped_proof(data)
         return 0
-    findings = findings_from(args.findings, candidate["revision"] if candidate else "")
+    findings = findings_from(args.findings, candidate["revision"] if candidate else "",
+                             _to_a_review(core, args, path, data) if candidate else "")
     if candidate:
         plan_review.found(path, candidate["revision"], findings)
     data["files"] = sorted({*data.get("files", ()), str(Path(args.findings).resolve())})
@@ -883,6 +943,7 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     enough = bool(candidate) and plan_review.rounds(path) >= plan_review.ROUNDS
     if enough:
         blocking, still_open = _against_their_words(core, path, data, blocking)
+        still_open += plan_review.left_out(path)
     if blocking and _holds(
             core, path, data, "gate.findings",
             f"the {args.stage} gate: {len(blocking)} finding(s) to fix",
@@ -922,6 +983,7 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     if args.stage == "clarify" and _coverage(core, args, path, data):
         return EXIT_FINDINGS
     if args.stage == "plan" and _plan_checks(core, args, path, data):
+        plan_review.once_more(path)     # what it asks for may need another plan
         return EXIT_FINDINGS
     # benchmark numer-r, 2027-01-01: [] with no plan named passed the gate, and nobody had read it
     unread = args.stage == "plan" and (
@@ -929,8 +991,9 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     if unread and not bench and _holds(
             core, path, data, "gate.findings", "the plan gate: no review of this plan",
             [f"iaso: the plan gate does not pass: {args.findings} is no reviewer's answer on this "
-             "plan.", "  " + _to_a_review(args, path)],
-            "no reviewer's answer on this plan was given. " + _to_a_review(args, path)):
+             "plan.", "  " + _to_a_review(core, args, path, data)],
+            "no reviewer's answer on this plan was given. "
+            + _to_a_review(core, args, path, data)):
         return EXIT_FINDINGS
     data.pop("judge_down", None)   # an owner's /iaso go lets one stage change pass
     _critic(core, args, path, data)
@@ -2003,10 +2066,12 @@ def cmd_reopen(core: Any, args: argparse.Namespace) -> int:
         held = [(loop_path(root, session or files.CLI_SESSION, kept["digest"]), kept)]
     if held:
         path, data = next((h for h in held if h[0].parent.parent.name == session), held[-1])
+        if got.to != "build":
+            plan_review.anew(path, design.records(core, args.intent),
+                             _owner_said(core, path, data),
+                             _passed(data, "plan") and bool(data.get("presentation")))
         for stage in STAGES[STAGES.index(got.to):]:
             data["stages"][stage] = {"state": "open"}
-        if got.to != "build":
-            plan_review.anew(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         save(path, data)
     else:
@@ -2063,6 +2128,9 @@ def run(command: str, argv: list[str]) -> int:
     review.add_argument("--intent", required=True)
     review.add_argument("--preview-file", type=Path,
                         help="with --plan-file; the reviewer names neither: the last ones count")
+    review.add_argument("--put-back", action="store_true",
+                        help="after the last review: the plan and brief it read, in their files "
+                             "again; what you changed since is kept for the builder")
     review.add_argument("--findings", metavar="FILE",
                         help="the last review's answer, when the reviewer did not save it: the "
                              "next one checks it and reads only what changed since")

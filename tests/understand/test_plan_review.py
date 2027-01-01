@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from iaso import concepts, stages
+from iaso.api import open_core
+from iaso.capture import records
 from iaso.study import brief_check, plan_review
 from iaso.understand import cmd_intent
 from tests.conftest import git
@@ -70,7 +72,9 @@ def test_the_brief_is_read_alone_before_anything_of_the_plan_is_shown(plan, caps
 
 
 @pytest.mark.sr("SR-602")
-def test_a_later_review_gets_the_earlier_findings_and_only_what_changed(plan, capsys):
+def test_a_later_review_gets_the_earlier_findings_and_only_what_changed(
+        plan, capsys, monkeypatch):
+    monkeypatch.setattr(plan_review, "ROUNDS", 9)       # what each one is given, not how many
     out, _ = _inputs(plan, BRIEF, capsys)
     found = {"revision": out["revision"], "examples": {},
              "findings": [{"level": "medium", "what": "the button's old name is missing"}]}
@@ -190,7 +194,9 @@ def test_after_its_second_review_the_plan_goes_on_with_what_is_open(plan, capsys
     assert _run(root, "status") == 0                # the builder, in a later turn or session
     assert "medium: one more" in capsys.readouterr().out
     body.write_text(BRIEF + " Changed after its review.", encoding="utf-8")
-    saved = _asked(root, capsys)["review"].replace(".md", ".answer.json")
+    out = _asked(root, capsys)
+    assert out["review"] is None and "--put-back" in out["next"]
+    saved = str(plan_review.answer(cmd_intent._find(root, SESSION, "INT-001")[0]))
     assert _run(root, "gate", "plan", "--intent", "INT-001", "--plan-file",
                 str(body.with_name("plan.md")), "--preview-file", str(body), "--findings", saved)
     assert "does not match" in capsys.readouterr().err
@@ -212,16 +218,36 @@ def test_a_finding_that_quotes_the_owner_still_holds_after_two_reviews(plan, cap
     assert code == 0 and "medium: a detail" in said.out
 
 
-@pytest.mark.sr("SR-725")
-def test_a_plan_the_loop_went_back_to_gets_two_reviews_again(plan, capsys):
-    root, *_ = plan
-    _inputs(plan, BRIEF, capsys)
-    _reviewed(plan, capsys, BRIEF, ("a", ""))
-    assert _reviewed(plan, capsys, BRIEF + " Free.", ("b", ""))[0] == 0
+def _go_back(root):
     for stage in ("clarify", "plan", "build"):      # main's checkout has no stage of its own
         stages.set_stage(root, "INT-001", stage)
     assert _run(root, "reopen", "--intent", "INT-001", "--to", "plan", "--reason", "new") == 0
-    assert _reviewed(plan, capsys, BRIEF + " Another way.", ("c", ""))[0] != 0
+
+
+def _reword(root):
+    core = open_core(root)
+    records.rewrite(core, core.index()["SR-040"], {"statement": "The button says Keep."})
+
+
+@pytest.mark.sr("SR-725")
+def test_going_back_starts_the_count_again_only_when_what_it_rests_on_changed(
+        plan, capsys, monkeypatch):
+    monkeypatch.setattr(cmd_intent, "_questions_open", lambda *a: [])   # "is that what you want?"
+    root, *_ = plan
+    _inputs(plan, BRIEF, capsys)
+    path = cmd_intent._find(root, SESSION, "INT-001")[0]
+    _reviewed(plan, capsys, BRIEF, ("a", ""))
+    _go_back(root)                                  # numer-r: nothing had changed
+    assert plan_review.rounds(path) == 1
+    code, said = _reviewed(plan, capsys, BRIEF + " Free.", ("b", ""))
+    assert code == 0, said.err
+    _go_back(root)                                  # it had passed, so the new one is read once
+    assert plan_review.rounds(path) == 2
+    code, said = _reviewed(plan, capsys, BRIEF + " Another way.", ("c", ""))
+    assert code == 0 and "medium: c" in said.out
+    _reword(root)
+    _go_back(root)
+    assert plan_review.rounds(path) == 0
 
 
 @pytest.mark.sr("SR-725")
@@ -241,7 +267,7 @@ def test_a_broken_saved_answer_narrows_nothing_and_a_bare_list_is_named(plan, ca
     answer.write_text("[]", encoding="utf-8")
     assert _run(root, *gate) != 0
     said = capsys.readouterr().err
-    assert "names none" in said and "design-brief-reviewer again" in said
+    assert "names none" in said and "Start design-brief-reviewer with the one line" in said
 
 
 @pytest.mark.sr("SR-603")
@@ -372,3 +398,117 @@ def test_where_no_design_page_is_made_the_gate_passes_and_says_nobody_read_the_p
     _inputs(plan, BRIEF, capsys)
     no_design(root)
     assert _bare(plan) == 0 and "no reviewer read this plan" in capsys.readouterr().out
+
+
+# ---- the limit where the agent never goes to the gate (numer-r: ten reviews) --------------------
+
+
+def _next_review(plan, capsys, brief):
+    """The agent's own call after each edit."""
+    root, _, body, _, _ = plan
+    body.write_text(brief, encoding="utf-8")
+    capsys.readouterr()
+    assert _run(root, "review-plan", "--intent", "INT-001", "--plan-file",
+                str(body.with_name("plan.md")), "--preview-file", str(body)) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def _answers(out, *findings):
+    """A reviewer who followed the agent's form: a bare list, with no revision and no `owner`."""
+    Path(out["answer"]).write_text(json.dumps(
+        [{"level": "medium", "what": what} for what in findings]), encoding="utf-8")
+
+
+@pytest.mark.sr("SR-725")
+def test_an_agent_that_only_prepares_reviews_gets_two_and_loses_nothing(plan, capsys):
+    """The commands of numer-r in their order: the gate once with its own [], then review, edit,
+    review-plan, and so on."""
+    root, own, body, _, _ = plan
+    _inputs(plan, BRIEF, capsys)
+    out = _next_review(plan, capsys, BRIEF)
+    assert _bare(plan) == 1
+    _answers(out, "no reason is given")
+    out = _next_review(plan, capsys, BRIEF + " Two.")
+    assert out["review"] and "before you change the plan" in out["next"]
+    _answers(out, "a tolerance is missing")
+    for n in range(3, 11):
+        out = _next_review(plan, capsys, f"{BRIEF} Version {n}.")
+        assert out["review"] is None and "No third review" in out["next"], n
+    own.write_text(Path(out["answer"]).read_text(encoding="utf-8"), encoding="utf-8")
+    flags = ("--intent", "INT-001", "--plan-file", str(body.with_name("plan.md")),
+             "--preview-file", str(body), "--findings", str(own))
+    capsys.readouterr()
+    assert _run(root, "gate", "plan", *flags) != 0 and "--put-back" in capsys.readouterr().err
+    assert _run(root, "review-plan", "--intent", "INT-001", "--put-back") == 0
+    assert "Change nothing and run" in json.loads(capsys.readouterr().out)["next"]
+    assert body.read_text(encoding="utf-8") == BRIEF + " Two."
+    assert _run(root, "gate", "plan", "--intent", "INT-001", "--findings", out["answer"]) == 0
+    said = capsys.readouterr().out
+    assert "medium: a tolerance is missing" in said and "nobody read that version" in said
+    changed = plan_review.given(cmd_intent._find(root, SESSION, "INT-001")[0])["changed"]["brief"]
+    assert changed in said and "Version 10." in Path(changed).read_text(encoding="utf-8")
+
+
+@pytest.mark.sr("SR-725")
+def test_a_third_review_comes_only_where_the_reviewed_plan_can_no_longer_pass(
+        plan, capsys, monkeypatch):
+    root, *_ = plan
+    words = "the button never says Draft"
+    log_prompt(root, f"Keep in mind that {words} to a guest.", at="2099-01-01T00:00:00Z")
+    _inputs(plan, BRIEF, capsys)
+    out = _next_review(plan, capsys, BRIEF)
+    assert "take these one by one" in _second(out)
+    _answers(out, "a")
+    out = _next_review(plan, capsys, BRIEF + " Two.")
+    assert "take these one by one" in _second(out)
+    Path(out["answer"]).write_text(json.dumps({"findings": [
+        {"level": "high", "what": "the opposite", "owner": words}]}), encoding="utf-8")
+    assert _next_review(plan, capsys, BRIEF + " It agrees.")["review"]      # the owner's words
+    _answers(out, "b")
+    assert _next_review(plan, capsys, BRIEF + " More.")["review"] is None
+    _reword(root)                                                           # a requirement moved
+    out = _next_review(plan, capsys, BRIEF + " More.")
+    assert out["review"]
+    _answers(out, "c")
+    assert _next_review(plan, capsys, BRIEF + " Still more.")["review"] is None
+    with monkeypatch.context() as m:                                        # the gate asks for it
+        m.setattr(cmd_intent, "_plan_checks", lambda *a: True)
+        assert _run(root, "review-plan", "--intent", "INT-001", "--put-back") == 0
+        assert _run(root, "gate", "plan", "--intent", "INT-001", "--findings", out["answer"]) == 1
+    assert _next_review(plan, capsys, BRIEF + " As asked.")["review"]
+
+
+PIVOT = {"asked": "If the factoring meets a zero, should the tool report an error and exit "
+                  "non-zero, or go on without it?",
+         "words": "Report an error and exit non-zero Recommended: the run stops and says why."}
+CLOSE = {"asked": "How close must the compared results be, for example the check in the first "
+                  "one and the comparison in the third?",
+         "words": "Within the --tol used for that run Recommended: the check uses the same "
+                  "tolerance the run used."}
+
+
+@pytest.mark.sr("SR-725")
+@pytest.mark.parametrize(("quote", "holds"), [
+    ("Report an error and exit non-zero", True),        # the fourth review of numer-r
+    (CLOSE["asked"] + " Answer: Within the --tol used for that run; the check uses the same "
+     "tolerance the run used.", True),                  # the fifth: three pieces of one answer
+    (CLOSE["asked"] + " Answer: Within 1e-4 on every value.", False),
+    ("Within the --tol used for that run, and never print a warning about it", False),
+    ("Report an error, as within the --tol used for that run", False),      # of two answers
+    ("the owner wants it exact", False),
+    ("exit", False),
+])
+def test_a_quote_counts_when_all_of_it_stands_in_one_answer(quote, holds):
+    got = [cmd_intent._in_their_words(quote, f"{s['asked']} {s['words']}") for s in (PIVOT, CLOSE)]
+    assert any(got) is holds
+
+
+@pytest.mark.sr("SR-725")
+def test_a_joined_quote_of_an_answer_holds_the_plan_after_two_reviews(plan, capsys, monkeypatch):
+    monkeypatch.setattr(cmd_intent, "_owner_said", lambda *a: [PIVOT, CLOSE])
+    _inputs(plan, BRIEF, capsys)
+    _reviewed(plan, capsys, BRIEF, ("a", ""))
+    code, said = _reviewed(plan, capsys, BRIEF + " Two.", ("a fixed bound", CLOSE["asked"]
+                           + " Answer: Within the --tol used for that run; the check uses the "
+                           "same tolerance the run used."), ("made up", "always print a warning"))
+    assert code and "a fixed bound" in said.err and "made up" not in said.err

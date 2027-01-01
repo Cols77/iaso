@@ -54,7 +54,10 @@ changed.
    appears, the way an encyclopedia links its terms, and no list of concepts closes the brief.
    A concept the brief explains links to that explanation; any other links to its note. Open each linked note and confirm that it exists and explains the concept
    with a diagram.
-4. **Second pass: against the evidence.** Compare your first-pass answers with the plan, the
+4. **Second pass: the owner's words first.** In every review, take the owner's own words in the
+   second part one by one, and compare each with the plan as it is now: its tests, its numbers
+   and what it does on an error. Where the plan does something they rule out, that is a finding
+   with `owner`, also when your task names another form without that field. Then compare your first-pass answers with the plan, the
    records (`iaso show <ID>`) and the pinned sources. A wrong baseline, a delivery claim
    with no support, an ambiguous owner choice or a wrong causal trace is a finding.
 5. **Each example against its test.** Go through them one by one. Name every value, line, file

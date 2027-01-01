@@ -136,15 +136,17 @@ their revision and three more things:
   `design-brief-reviewer` with one line, `Review the plan of <intent> in <work copy>`, and
   nothing else: it asks iaso for the brief, the plan and their revision itself.
 
-Fix every finding in one go, then start the reviewer again with the same line: it gets the
-earlier findings and what changed, and reads only those. A plan gets two reviews at most: once
-only low findings remain, or after the second one whatever it found, change nothing more and
-pass `answer` to `intent gate plan --findings` as it is. Any edit makes a new revision, which
-needs another review. What is still open then is yours to settle while you build: the gate
-prints the list, and `intent status` shows it again. Only a finding that quotes the owner's own
-words still holds the plan. A reviewer that could not save its answer returns it: save it
-unchanged and run the command above with `--findings <that file>`. Keep a brief even when no
-study is offered.
+After each review, before you change anything, pass its answer to `{iaso} intent gate plan
+--findings <answer>` as it is. When the gate refuses, fix every finding in one go, run `{iaso}
+intent review-plan` and start the reviewer again with the same line: it gets the earlier
+findings and what changed, and reads only those. A plan gets two reviews at most. After the
+second one iaso prepares no third: change nothing and go to the gate, which passes with what is
+still open. That list is yours to settle while you build, and `{iaso} intent status` shows it
+again. If you already changed the plan, `{iaso} intent review-plan --intent <intent>
+--put-back` puts the reviewed one back and keeps your version for the builder. Only a finding
+that quotes the owner's own words still holds the plan; the plan that answers it is reviewed
+again. A reviewer that could not save its answer returns it: save it unchanged and run the
+command above with `--findings <that file>`. Keep a brief even when no study is offered.
 
 ## Optional study and delivery
 
