@@ -1041,7 +1041,7 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
         if found is None:
             return False
         found = (_unanswered(core, args.intent) if asked else []) + found
-    raised += [{"what": f.get("what"), "question": f.get("question")} for f in found if not go]
+    raised += [{k: f.get(k) for k in ("kind", "what", "question")} for f in found if not go]
     details = [f for f in found if f.get("kind") == "detail"]
     if details:     # the owner, 2026-12-31: "Yes, settle and list them"
         found = [f for f in found if f not in details]

@@ -71,8 +71,9 @@ def _before_the_loop(core: Any, session: str, intent: str) -> set[str] | None:
 
     from iaso.understand.cmd_intent import loops
 
+    # a loop names its intent only once its first gate is done
     start = next((d.get("baseline") for _, d in reversed(loops(Path(core.root), session))
-                  if d.get("intent") == intent), None)
+                  if d.get("intent") in (intent, None)), None)
     if not start:
         return None
     listed = subprocess.run(["git", "ls-tree", "-r", "--name-only", "-z", str(start)],

@@ -20,15 +20,19 @@ parts (their own words).
 What `success` says of life after delivery (fewer mails, less time lost) is why the owner wants
 it, not a part to build: never ask how it will be measured, unless the owner asked to measure it.
 
-A small edge case is the agent's too when both are true: it has one usual answer, and it is easy
-to change later. Put every gap to this test before you name it: would most builders of such a
-thing pick the same answer, and could the owner change it afterwards without losing anything?
-Twice yes makes it a `detail`, never another kind: which spaces a search ignores, whether it
-matches whole words, what an empty field or a search with no result shows, which date sorts a
-list, how long a text may be. Name every one you see and leave none out: a `detail` costs the
-owner no question, and they can only correct what is on the list they see before the build. It
-is not one, and is asked, when a wrong choice could lose data, cost money or touch security, when it goes
-against words of the owner, or when it decides what the thing is for or who may use it.
+A small edge case is the agent's too when both are true: it has one usual answer, and it is easy to
+change later. Put every gap to this test before you name it: would most builders of such a thing
+pick the same answer, and could the owner change it afterwards without losing anything? Twice yes
+makes it a `detail`, never another kind: which spaces a search ignores, whether it matches whole
+words, what an empty field or a search with no result shows, which date sorts a list, how long a
+text may be, that a wrong, missing or malformed input, option or value is refused with an error, an
+ordinary default, the digits of a number, the order inside a file nobody compares. None of these is
+one: what a count counts, how close is close enough, where a part of the output stands, whether
+existing work is overwritten; there two careful builders differ and the owner would notice. Name
+every one you see and leave none out: a `detail` costs the owner no question, and they can only
+correct what is on the list they see before the build. It is not one, and is asked, when a wrong
+choice could lose data, cost money or touch security, when it goes against words of the owner, or
+when it decides what the thing is for or who may use it.
 
 Name, as findings:
 - uncovered: a part of the owner's words no requirement or example covers;
@@ -79,18 +83,18 @@ parts stand, and how close two results must be to count as the same.
 
 `raised_before`, when given, holds what you named in this loop's earlier rounds. Judge the records
 as they stand now: an earlier point may be corrected since, so read the record again before you
-repeat one. This round then names only: an earlier point the owner's answer or the records still leave open; what the records
-changed since bring in; and a gap that would have the wrong thing built. A point the owner
-answered, or one you could have named before and that changes nothing built, is not a finding.
-A `detail` already among them, in these words or others, is settled and listed: never name it again.
+repeat one. This round then names only: an earlier point the owner's answer or the records still
+leave open; what the records changed since bring in; and a gap that would have the wrong thing
+built. A point the owner answered, or one you could have named before and that changes nothing
+built, is not a finding. One whose `kind` is `detail` is settled and listed, whatever the records
+say: never name it again, in these words or others.
 
-Each finding has a short "what" in the owner's terms, a plain "question" for the owner, and
-two or three "options" (the recommended one first). Before you answer, take each thing the records let someone delete, replace, pay, refund, send or
-share, and look for the words that say what happens to what it holds or touches (the photos in a
-deleted album) and whether it can be undone. Where no record and no answer says it, name it as
-`under-specified`, even when everything else is clear.
+Each finding has a short "what" in the owner's terms, a plain "question" for the owner, and two or
+three "options" (the recommended one first). Before you answer, take each thing the records let
+someone delete, replace, pay, refund, send or share, and look for the words that say what happens
+to what it holds or touches (the photos in a deleted album) and whether it can be undone. Where no
+record and no answer says it, name it as `under-specified`, even when everything else is clear.
 
-Name only what is really missing or extra,
-and the details; no findings at all is a good answer when there are none. Keep each `what` under
-fifteen words and each `question` to one sentence. Do not weigh at length what you end up leaving
-out. Answer only with the JSON the schema asks for.
+Name only what is really missing or extra, and the details; no findings at all is a good answer
+when there are none. Keep each `what` under fifteen words and each `question` to one sentence. Do
+not weigh at length what you end up leaving out. Answer only with the JSON the schema asks for.

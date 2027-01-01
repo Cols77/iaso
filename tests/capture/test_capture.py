@@ -134,6 +134,23 @@ def test_update_of_confirmed_record_says_unconfirmed(repo: Path, write_record,
     assert "SR-009 was confirmed; this edit needs the owner again" in capsys.readouterr().out
 
 
+def test_an_assumption_an_update_leaves_out_is_named_and_goes_back(
+        calc: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """numer-r, 2027-01-01: one new assumption sent alone took about 30 settled ones with it."""
+    def held():
+        return open_core(calc).index()["INT-001"].fields["assumptions"]
+
+    assert capture(calc, DOC, "--prompt", log_prompt(calc, PROMPT)) == 0
+    before = held()
+    assert before and capture(calc, {"updates": [{"id": "INT-001", "assumptions": ["new"]}]}) == 0
+    said = capsys.readouterr().out
+    assert held() == ["new"] and f"INT-001 lost {len(before)} assumption(s)" in said
+    assert all(a in said for a in before)
+    assert capture(calc, {"updates": [
+        {"id": "INT-001", "add_assumptions": [*before, "new"]}]}) == 0
+    assert held() == ["new", *before] and "lost" not in capsys.readouterr().out
+
+
 GUARDS = {"clarify-gate": "kept", "records-per-change": "kept", "untraced-line": "kept",
           "judge": "kept", "proofs": "replaced by the evaluator's verdict",
           "merge-hold": "kept"}
