@@ -207,30 +207,44 @@ _COMMENT = re.compile(r"""('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")|(?<![^\s;])#
 _MARK = "__heredoc__"
 
 
+_KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "coproc"}
+# they run a command named further on, after options of their own
+_WRAPPERS = _PREFIX_WORDS | {"rtk", "proxy", "timeout", "stdbuf", "setsid", "ionice", "flock",
+                             "uv", "uv.exe", "uvx", "uvx.exe"}
+
+
 def _reads_script(words: Sequence[str]) -> str:
     """``"python"`` or ``"shell"`` when this simple command runs its standard input as a
     script, else ``""`` (it names a script, ``-c`` or ``-m``: its input is data)."""
     rest = list(words)
-    while rest and not (_PY.match(_base(rest[0])) or _SHELLS.match(_base(rest[0]))):
-        word = rest.pop(0)
-        if _base(word) in ("uv", "uv.exe") and rest[:1] == ["run"]:
-            rest.pop(0)
-        elif not (_ASSIGN.match(word) or word in _PREFIX_WORDS
-                  or word in ("rtk", "proxy", "timeout")
-                  or word.startswith("-") or word[:1].isdigit()):
-            return ""
+    while rest and (_ASSIGN.match(rest[0]) or rest[0] in _KEYWORDS):
+        rest.pop(0)
     if not rest:
         return ""
-    kind = "python" if _PY.match(_base(rest[0])) else "shell"
-    args = iter(rest[1:])
+    if _base(rest[0]) in _WRAPPERS or (iaso_args(rest) or [])[:1] == ["heavy"]:
+        # whichever options take a value, any interpreter further on may be the one run
+        return next(filter(None, (_stdin_script(rest[n:]) for n in range(1, len(rest)))), "")
+    return _stdin_script(rest)
+
+
+def _stdin_script(words: Sequence[str]) -> str:
+    """``_reads_script`` for a command that starts at the interpreter itself."""
+    head = _base(words[0])
+    if not (_PY.match(head) or _SHELLS.match(head)):
+        return ""
+    kind = "python" if _PY.match(head) else "shell"
+    # options whose value is the next word, also at the end of a cluster (``-euo pipefail``)
+    valued = r"-[A-Za-z]*[WX]" if kind == "python" else r"[-+][A-Za-z]*[oO]|--rcfile|--init-file"
+    args = iter(words[1:])
     for word in args:
-        if word == "-" or (kind == "shell" and re.fullmatch(r"-[a-z]*s[a-z]*", word)):
+        if word == "-" or (kind == "shell" and re.fullmatch(r"-[A-Za-z]*s[A-Za-z]*", word)):
             return kind
-        if word in ("-W", "-X", "-o", "-O"):
+        if (kind == "python" and word[:2] in ("-c", "-m")) \
+                or (kind == "shell" and re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", word)):
+            return ""
+        if re.fullmatch(valued, word):
             next(args, None)
-        elif not word.startswith("-") \
-                or (kind == "python" and word[:2] in ("-c", "-m")) \
-                or (kind == "shell" and re.fullmatch(r"-[a-z]*c[a-z]*", word)):
+        elif not word.startswith(("-", "+") if kind == "shell" else "-"):
             return ""
     return kind
 
