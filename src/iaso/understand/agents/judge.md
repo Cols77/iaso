@@ -31,6 +31,12 @@ The input is JSON: `records`, a list of entries. Each entry has:
   is what they confirmed their own words mean. Its `picked` is the option their typed words
   choose, read with the reply they were answering: that option is their answer, also when another
   one is marked "(Recommended)". "I accept your recommendations" with `picked` accepts that one.
+  `unclear`, when given, holds replies the owner `typed` to a `question` instead of picking one of
+  its `options`, which iaso could not read as a clear answer. They are the owner's words, later
+  than the message: read them with the question, as what the owner says on that point now. What
+  the record takes from them is neither `beyond` nor against the owner's earlier words, or an
+  earlier confirmed rule, that they change; a record that goes against them, or adds to them,
+  is judged as against any other words of theirs.
 - `related`: records the owner already confirmed (or that were settled from their words) that this
   record relates to. A record that conflicts with one of them contradicts it.
 

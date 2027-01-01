@@ -60,3 +60,48 @@ def test_ex3_a_refused_done_removes_nothing(intent: Path, tmp_path: Path) -> Non
     assert _run(intent, "done", "--intent", "INT-001") == 1     # no proof shown
     assert clarify.exists() and plan.exists()
     assert cmd_intent.loop_path(intent, SESSION, DIGEST).exists()
+
+
+@pytest.mark.sr("SR-590")
+@pytest.mark.parametrize(("to", "gates"), [("clarify", ("clarify", "plan")), ("plan", ("plan",)),
+                                           ("build", ())])
+def test_a_reopened_loop_goes_through_its_gates_again(
+        intent: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture, to: str, gates: tuple[str, ...]) -> None:
+    """Benchmark forge-j: reopen said "reopened at plan" and every gate said no loop was open."""
+    from iaso import stages
+
+    monkeypatch.setattr(stages, "is_work_copy", lambda root: True)
+    stages.set_stage(intent, "INT-001", "clarify")
+    path = cmd_intent.loop_path(intent, SESSION, DIGEST)
+    opened = files.read_json(path)["opened_at"]
+    _passed_plan(intent, tmp_path)
+    _proved(intent)
+    assert _run(intent, "done", "--intent", "INT-001") == 0 and not path.exists()
+    assert _run(intent, "reopen", "--intent", "INT-001", "--to", to, "--reason", "it changed") == 0
+    loop = files.read_json(path)
+    assert loop["step"] == to and loop["opened_at"] == opened      # the same loop
+    capsys.readouterr()
+    assert _run(intent, "status") == 0
+    assert f"{to} open" in capsys.readouterr().out
+    # the reopen's own question is the owner's: answered here, so that only the gates are tried
+    monkeypatch.setattr(cmd_intent, "_questions_open", lambda *a: [])
+    for gate in gates:
+        if gate == "plan":
+            agree_plan(intent, SESSION)
+        assert _run(intent, "gate", gate, "--intent", "INT-001",
+                    "--findings", _findings(tmp_path, "low")) == 0
+    assert stages.current(intent, "INT-001") == "build"
+    assert _run(intent, "done", "--intent", "INT-001") == 0 and not path.exists()
+
+
+@pytest.mark.sr("SR-590")
+def test_a_reopen_with_no_loop_left_says_how_to_get_one(
+        intent: Path, capsys: pytest.CaptureFixture) -> None:
+    from iaso import stages
+
+    stages.set_stage(intent, "INT-001", "clarify")
+    stages.advance(intent, "INT-001")
+    cmd_intent.loop_path(intent, SESSION, DIGEST).unlink()
+    assert _run(intent, "reopen", "--intent", "INT-001", "--to", "clarify", "--reason", "x") == 0
+    assert "/iaso intent" in capsys.readouterr().out
