@@ -568,6 +568,8 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
                              if r.kind == "requirement" and r.id not in skip), reverse=True)
             hits = [(score, i) for score, i in scored[:limit] if score > LIVE_OVERLAP]
             judge = judge if judge is not None else _backend(core, backend)
+            if keep and hasattr(judge, "reuse"):
+                judge.reuse = False     # the merge check may hold or pass on it
             for rank, (_, old_id) in enumerate(hits):
                 verdict, why, sure = _judge(judge, query.record_text(index[old_id]), new)
                 if note and verdict in ("contradicts", "overlaps"):
@@ -653,6 +655,7 @@ def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
                 judge = _backend(core, backend)
                 if isinstance(judge, DeciderBackend):
                     judge.keep_contradictions()     # a rerun asks only what is not judged yet
+                    judge.reuse = False     # the gate may refuse or pass on it
             verdict, why, _sure = _judge(judge, query.record_text(index[old_id]), new)
             if verdicts is not None and judge is not None:
                 verdicts.append({"new": new.id, "old": old_id, "verdict": verdict,

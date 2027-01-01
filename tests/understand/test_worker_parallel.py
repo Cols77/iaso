@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from conftest import git
 
 from iaso.api import Core
 from iaso.contracts import Applied, DispatchError
@@ -191,3 +192,18 @@ def test_a_fix_runs_alone_and_last_so_no_other_answer_waits_for_it(
     assert dispatcher.log[-4:] == [(e, j) for j in (dispatcher.log[-4][1], dispatcher.log[-1][1])
                                    for e in ("start", "end")]      # one fix, then the other
     assert all(jobs.result(repo, "s1", j.id).status == "ok" for j in [*fixes, *made])
+
+
+@pytest.mark.sr("SR-329")
+def test_what_a_batch_wrote_is_committed_when_it_ends(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """I-19: only a job run alone committed what it wrote; a batch left it for a later job."""
+    core, _dispatcher, _ = _setup(repo, monkeypatch, 3)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "start")
+    fake_kinds(monkeypatch, {"a": FakeKind("a", apply=lambda core, job, answer: (
+        core.log_append("events", "merge-override", {"job": job.id}) and Applied(job=job.id)))})
+    made = _enqueue(core, 2)
+    assert worker.run_once(core, "s1") == [j.id for j in made]
+    assert git(repo, "log", "-1", "--format=%s").strip() == "iaso: records written"
+    assert "merge-override" not in git(repo, "status", "--porcelain", "-uall")

@@ -136,7 +136,8 @@
           {@const fixed = map.checks[check].fixed}
           <div class="loopmap-check" class:lit={!!did} class:fresh={!!did && did.latest[0].at > opened} class:edited={check in levels} data-level={level(check)}>
             <div class="loopmap-says"><strong>{map.checks[check].says}</strong><code>{check}</code>
-              {#if did}<span class="loopmap-did">{SAID[did.latest[0].level] ?? did.latest[0].level} at {time(did.latest[0].at)}{did.times > 1 ? `, ${did.times} times in all` : ''}: {did.latest[0].why}</span>{/if}</div>
+              {#if did}<span class="loopmap-did">{SAID[did.latest[0].level] ?? did.latest[0].level} at {time(did.latest[0].at)}{did.times > 1 ? `, ${did.times} times in all` : ''}: {did.latest[0].why}</span>{/if}
+              {#if live?.later?.[check]}<span class="loopmap-did">The main folder keeps this machine's level. Yours, {LEVELS.find(([v]) => v === live.later?.[check])?.[1]}, holds once the loop works in its own copy.</span>{/if}</div>
             <fieldset class="loopmap-levels" disabled={fixed} title={fixed ? 'Only this machine\'s own settings change this one' : undefined}>
               <legend class="sr-only">{map.checks[check].says}</legend>
               {#each LEVELS as [value, label] (value)}
