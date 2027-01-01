@@ -205,6 +205,9 @@ def test_sr568_what_a_small_edge_case_may_never_be_is_said_to_the_judge_and_the_
         text = " ".join(told.read_text("utf-8").split())
         assert "one usual answer" in text and "easy to change later" in text
         assert all(w in text for w in ("lose data", "cost money", "touch security"))
+    # Codex's small model missed a deleted album's photos until it was told to look (2027-01-01)
+    told = " ".join((REPO_SRC / "understand/agents/coverage.md").read_text("utf-8").split())
+    assert "delete, replace, pay, refund, send or share" in told and "can be undone" in told
 
 
 @pytest.mark.sr("SR-568")

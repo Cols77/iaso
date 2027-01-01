@@ -75,5 +75,10 @@ answered, or one you could have named before and that changes nothing built, is 
 A `detail` already among them, in these words or others, is settled and listed: never name it again.
 
 Each finding has a short "what" in the owner's terms, a plain "question" for the owner, and
-two or three "options" (the recommended one first). Name only what is really missing or extra,
+two or three "options" (the recommended one first). Before you answer, take each thing the records let someone delete, replace, pay, refund, send or
+share, and look for the words that say what happens to what it holds or touches (the photos in a
+deleted album) and whether it can be undone. Where no record and no answer says it, name it as
+`under-specified`, even when everything else is clear.
+
+Name only what is really missing or extra,
 and the details; no findings at all is a good answer when there are none. Answer only with the JSON the schema asks for.
