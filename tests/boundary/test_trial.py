@@ -461,6 +461,49 @@ def test_the_judge_sees_what_each_branch_changed() -> None:
     assert "ours_changed" not in _keeps_inputs("statement", {"ours": "a", "theirs": "b"}, "a b")
 
 
+RUNS = "Cases run side by side, up to the limit; only their tests wait behind the lock."
+ALONE = "Cases run one at a time, oldest first."
+
+
+def test_a_passage_one_branch_kept_is_named_when_the_combined_wording_lacks_it() -> None:
+    """SR-707 EX-7: the other branch rewrote the sentence and a part of it went unnoticed."""
+    from iaso.mergedriver.samemeaning import lost
+
+    both = {"base": RUNS, "ours": RUNS + " A bad one is named.", "theirs": ALONE}
+    assert lost(both, ALONE + " A bad one is named.") == [
+        "up to the limit", "only their tests wait behind the lock"]
+    kept = "Cases run one at a time, up to the limit; only their tests wait behind the lock."
+    assert lost(both, kept) == []
+    days = {"base": "Kept 5 days.", "ours": "Kept 5 days, then archived.", "theirs": "Kept 7 days."}
+    assert lost(days, "Kept 7 days, then archived.") == []      # a new number is no loss
+    assert lost({"base": "A. B c d.", "ours": "A.", "theirs": "A. New."}, "A. New.") == []
+    steps = {"given": "a full disk, and a mail server", "when": "it runs"}
+    assert lost({"base": steps, "ours": steps, "theirs": {**steps, "given": "a full disk"}},
+                {**steps, "given": "a full disk"}) == ["and a mail server"]
+    assert lost({"ours": "a", "theirs": "b"}, "c") == []     # no base: the judge reads both
+
+
+def test_a_judge_that_excuses_a_lost_passage_settles_nothing(
+        repo: Path, monkeypatch, running, capsys) -> None:
+    """SR-707 EX-7"""
+    from iaso.mergedriver import cli
+
+    monkeypatch.setattr("iaso.understand.dispatch.configured", lambda *a, **k: FakeDispatcher(
+        script=lambda job: {"same_meaning": False, "keeps_both": True}))
+    conflicted(repo, base=record(statement=RUNS, examples=[ex(1)]),
+               ours=record(statement=RUNS + " A bad one is named.", examples=[ex(1)]),
+               theirs=record(statement=ALONE, examples=[ex(1)]))
+    for text, code in ((ALONE + " A bad one is named.", "no longer says"), (
+            "Cases run one at a time, oldest first, up to the limit; only their tests wait behind "
+            "the lock. A bad one is named.", "")):
+        (repo / "both.yaml").write_text(f"statement: '{text}'\n", encoding="utf-8")
+        cli.run("conflict", ["propose", "SR-005", "--file", str(repo / "both.yaml"),
+                             "--root", str(repo)])
+        said = "".join(capsys.readouterr())
+        data, _ = parse((repo / ".iaso/requirements/SR-005.md").read_text(encoding="utf-8"))
+        assert ("conflict" in data) is bool(code) and ("no longer says" in said) is bool(code), said
+
+
 def test_a_combined_wording_that_drops_something_is_asked(
         repo: Path, monkeypatch, running) -> None:
     """EX-7"""

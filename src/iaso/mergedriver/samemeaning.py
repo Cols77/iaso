@@ -48,13 +48,36 @@ def _fixed(value: Any) -> Any:
     return type(value) if plain else [value]
 
 
+def _parts(value: Any, ends: str) -> list[str]:
+    """``value``'s words cut after each of ``ends``; an example's or a list's texts one by one."""
+    texts = [value] if isinstance(value, str) else \
+        [str(v) for v in (value.values() if isinstance(value, dict) else value or [])]
+    return [p for t in texts for p in re.split(rf"(?<=[{ends}])\s+", " ".join(t.split())) if p]
+
+
 def _changed(base: Any, side: Any) -> list[dict[str, str]]:
     """The sentences one branch changed: ``was`` (empty: added) and ``now`` (empty: removed)."""
-    old, new = (re.split(r"(?<=[.;:])\s+", " ".join(x.split())) if isinstance(x, str) else
-                [json.dumps(v, ensure_ascii=False) for v in x or []] for x in (base, side))
+    old, new = _parts(base, ".;:"), _parts(side, ".;:")
     return [{"was": " ".join(old[i:j]), "now": " ".join(new[k:m])}
             for op, i, j, k, m in difflib.SequenceMatcher(None, old, new, False).get_opcodes()
             if op != "equal"]
+
+
+def lost(versions: dict[str, Any], combined: Any) -> list[str]:
+    """Each passage of the base that a branch kept and ``combined`` has neither word for word nor in
+    a new passage with at least half its words. A branch rewriting a sentence can drop a part of it
+    unnoticed, and the judge excuses that now and then: this is checked with no model."""
+    def words(text: str) -> set[str]:
+        return set(re.findall(r"[\w'-]+", text.casefold()))
+
+    def passages(value: Any) -> list[str]:
+        return [p.strip(" .;:,").casefold() for p in _parts(value, ".;:,")]
+
+    base, now = passages(versions.get("base")), " ".join(_parts(combined, ".")).casefold()
+    sides = [" ".join(_parts(versions[s], ".")).casefold() for s in ("ours", "theirs")]
+    new = [words(p) for p in passages(combined) if p not in base]
+    return [p for p in base if p and p not in now and any(p in s for s in sides) and not any(
+        len(words(p) & n) >= max(2, len(words(p)) / 2) for n in new)]
 
 
 def _keeps_inputs(field: str, versions: dict[str, Any], combined: Any) -> dict[str, Any]:
@@ -88,8 +111,8 @@ def settle_combined(core: Any, conflict: IntentConflict) -> bool:
 
         dispatcher = configured(core)
         if dispatcher.available() is not None or not all(
-                _says(dispatcher, KEEPS, "keeps_both", _keeps_inputs(n, v, values.get(n)))
-                for n, v in conflict.fields.items()):
+                not lost(v, values.get(n)) and _says(dispatcher, KEEPS, "keeps_both", _keeps_inputs(
+                    n, v, values.get(n))) for n, v in conflict.fields.items()):
             return False
     except Exception:  # noqa: BLE001 - no judge, no settling: the owner is asked
         return False
