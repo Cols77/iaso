@@ -911,6 +911,9 @@ def test_each_merge_check_holds_only_where_it_blocks(check: str, repo: Path) -> 
     passed = _soften(report, repo, "c1")
     assert exit_code(passed) == 0 and passed.soft == (check,)
     assert check in "\n".join(render(passed))
+    machine(f"{check}: off")
+    unread = _soften(report, repo, "c1")
+    assert exit_code(unread) == 0 and check not in "\n".join(render(unread))
     assert levels.counts(repo) == {check: {"block": 1, "warn": 1, "different": 1}}
 
 
