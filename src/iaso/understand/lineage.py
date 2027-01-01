@@ -28,7 +28,7 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
     targets = (existing | {"intent"} | {f"#{n + 1}" for n in range(len(plan.requirements))}
                | {f"decision:{n + 1}" for n in range(len(plan.decisions))})
     out = []
-    for item in raw:
+    for n, item in enumerate(raw, 1):
         if not isinstance(item, Mapping):
             raise CaptureError("each answer link must be a mapping")
         entry = replies.get(str(item.get("source")))
@@ -39,8 +39,11 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
             or target == "intent"
             and not (plan.intent or plan.intent_ref)
         ):
+            wrong = (f"no reply has the source {item.get('source')}" if entry is None else
+                     f"this capture neither adds nor updates the target {target}")
             raise CaptureError(
-                "answer link must name an existing reply and a record in this capture"
+                "answer link must name an existing reply and a record in this capture; "
+                f"link {n}: {wrong}"
             )
         payload = entry.payload
         known_request = payload.get("request")

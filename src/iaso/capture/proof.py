@@ -1126,6 +1126,7 @@ def run(command: str, argv: list[str]) -> int:
     from iaso import levels
     from iaso.api import open_core
     from iaso.cliutil import EXIT_USAGE, add_common, emit, resolve_root
+    from iaso.understand import cmd_intent
 
     parser = argparse.ArgumentParser(
         prog=f"iaso {command}",
@@ -1233,6 +1234,8 @@ def run(command: str, argv: list[str]) -> int:
                 lines.append(f"iaso: {record.id}: the plan changed; its earlier evidence was "
                              "dropped (it showed another plan)")
         if args.evidence is not None:
+            if cmd_intent.skips_proof(core, args.sr):
+                raise CaptureError(f"{args.sr}: {cmd_intent.PROOF_SKIPPED}")
             if args.summary is None or args.passed is None:
                 raise CaptureError("--evidence needs --summary and --passed or --failed")
             record = set_evidence(core, args.sr, args.evidence, args.summary, args.passed)

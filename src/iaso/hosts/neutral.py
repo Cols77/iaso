@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.contracts import TurnEvent, TurnOutput
+from iaso.hosts.claude_code.ask_gate import STAND_IN_TOOL as STAND_IN_TOOL  # for the adapters
 from iaso.hosts.claude_code.hookio import (
     Deadline,
     HookContext,
@@ -315,6 +316,15 @@ def run_tool_guard(data: dict[str, Any], calls: Sequence[tuple[str, dict[str, An
     return hookio.run_hook("pre-tool", guard, stdin=io.StringIO(json.dumps(data)),
                            root=root, budget_ms=hookio.hook_budget("pre_tool"),
                            json_output=True, watchdog=True, start=start)
+
+
+def run_stand_in_answer(data: dict[str, Any], *, root: str | None, start: float) -> int:
+    """DEC-407: a headless run's scripted owner answered through ``STAND_IN_TOOL``;
+    question_answer ignores it outside the stand-in session (SR-210)."""
+    from iaso.hosts.claude_code import question_answer
+
+    return question_answer.main(stdin=io.StringIO(json.dumps(data)), root=root,
+                                watchdog=True, start=start)
 
 
 def run_question_answer(data: dict[str, Any], selected: dict[str, str], *,

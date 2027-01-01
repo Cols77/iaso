@@ -299,6 +299,39 @@ def test_installed_answer_hook_requires_the_exact_native_question(project: Path)
     assert proof.owner_confirmed(open_core(project), "SR-001")
 
 
+@pytest.mark.sr("SR-466")
+def test_the_stand_in_owners_answers_are_logged_only_in_its_session(
+        project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.api import open_core
+    from iaso.hosts.claude_code.ask_gate import STAND_IN_ENV, STAND_IN_TOOL
+
+    _link_running_venv(project)
+    codex.install(project, launcher="venv")
+    codex.hear_stand_in(project)
+    assert not codex.refresh(project)      # a session start keeps the hook
+    hooks = json.loads((project / ".codex" / "hooks.json").read_text("utf-8"))["hooks"]
+    assert STAND_IN_TOOL in hooks["PostToolUse"][0]["matcher"]
+    args = {"questions": [{"question": "Which format?", "options": [
+        {"label": "JSON", "description": "One object"},
+        {"label": "Text", "description": "Lines"}]}]}
+    data = {**args, "answers": {"Which format?": "JSON"}}
+    result = {"content": [{"type": "text", "text": "answered"}], "structuredContent": data}
+
+    def answers() -> list[str]:
+        return [e.payload["answer"] for e in open_core(project).events()
+                if e.kind == "question-answer"]
+
+    monkeypatch.delenv(STAND_IN_ENV, raising=False)
+    _installed_hook(project, "PostToolUse", STAND_IN_TOOL, args, tool_response=result)
+    assert answers() == []                 # an agent's own tool of that name is nobody's word
+    monkeypatch.setenv(STAND_IN_ENV, "1")
+    _installed_hook(project, "PostToolUse", STAND_IN_TOOL, args, tool_response=result)
+    assert answers() == ["JSON"]
+    codex.uninstall(project)
+    left = project / ".codex" / "hooks.json"
+    assert not left.exists() or STAND_IN_TOOL not in left.read_text("utf-8")
+
+
 def _platform_shells(command: str) -> list[list[str] | str]:
     if IS_WINDOWS:  # Codex runs hook commands through cmd or PowerShell
         return [f'cmd /d /s /c "{command}"',

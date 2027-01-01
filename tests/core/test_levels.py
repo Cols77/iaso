@@ -8,6 +8,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import git
@@ -338,6 +339,49 @@ def test_a_loop_waits_for_no_judge_where_its_checks_are_off(
                     "--findings", _low(tmp_path)) == 0
 
 
+def test_a_loops_turn_checks_hold_until_the_turn_that_finished_it_is_over(
+        loop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    from iaso.capture import proof
+    from iaso.understand import hooks
+
+    monkeypatch.setattr(levels, "SESSION", "s1")
+    machine("preset: trial")
+    levels.set_loop(loop, ["full", "gate.proof=warn", "gate.untraced=warn"])
+    for stage in ("clarify", "plan"):
+        assert _run(loop, "gate", stage, "--intent", "INT-001",
+                    "--findings", _low(tmp_path)) == 0
+    assert levels.level("turn.tests", loop) == "block"
+    assert proof.not_shown(open_core(loop), ["SR-040"])
+    assert _run(loop, "done", "--intent", "INT-001") == 0
+    assert levels.level("turn.tests", loop) == "block"              # the same turn goes on
+    assert levels.level("gate.findings", loop) == "warn"            # the loop itself is over
+    hooks.on_prompt(SimpleNamespace(root=loop, session_id=levels.SESSION), None, None)
+    assert levels.level("turn.tests", loop) == "warn"
+
+
+@pytest.mark.sr("SR-711")
+def test_a_loops_harder_level_counts_in_mains_checkout_too(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.understand import cmd_intent
+
+    machine("preset: trial")
+    cmd_intent.open_loop(repo, "s1", DIGEST)
+    monkeypatch.setattr(levels, "SESSION", "s1")
+    names = ("guard.main", "guard.stage", "guard.owner-words", "merge.tests")
+    assert {levels.level(n, repo) for n in names} == {"warn"}
+    levels.set_loop(repo, ["full"])
+    assert {levels.level(n, repo) for n in names} == {"block"}
+    levels.forget()
+    with levels.merging("another"):     # a branch that is not this loop's work: the machine's
+        assert levels.level("merge.tests", repo) == "warn"
+    monkeypatch.setattr(levels, "SESSION", "s2")
+    assert levels.level("guard.main", repo) == "warn"
+    machine("preset: full")
+    monkeypatch.setattr(levels, "SESSION", "s1")
+    levels.set_loop(repo, ["trial"])
+    assert levels.level("guard.main", repo) == "block"              # never the softer one
+
+
 @pytest.mark.parametrize("end", ["done", "landed", "dropped"])
 def test_a_loops_levels_end_with_it(loop: Path, tmp_path: Path, end: str) -> None:  # noqa: F811
     levels.set_loop(loop, ["trial"])
@@ -362,7 +406,6 @@ def test_a_loops_levels_end_with_it(loop: Path, tmp_path: Path, end: str) -> Non
     ("preset: trial", False)])
 def test_a_push_runs_the_whole_suite_only_where_missing_tests_hold_it(
         repo: Path, monkeypatch: pytest.MonkeyPatch, line: str, runs: bool) -> None:
-    from types import SimpleNamespace
 
     from iaso.boundary import cli as boundary
 

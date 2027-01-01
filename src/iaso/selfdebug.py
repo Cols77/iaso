@@ -933,7 +933,8 @@ def _taken(benchmark: dict[str, Any] | None, model: str) -> bool:
         o["model"] == model for o in _larger("haiku", "", benchmark, strict=False))
 
 
-def _first_model(cfg: Any, benchmark: dict[str, Any] | None) -> tuple[str, str]:
+def _first_model(cfg: Any, benchmark: dict[str, Any] | None,
+                 root: Path | None = None) -> tuple[str, str]:
     """The size and model a case starts on; no model when a free-only run reaches none."""
     from iaso.config import LEVELS, model_of
     from iaso.understand import modelmenu
@@ -946,7 +947,7 @@ def _first_model(cfg: Any, benchmark: dict[str, Any] | None) -> tuple[str, str]:
             return up[0]["size"], up[0]["model"]
         if benchmark.get("free_only"):      # never a paid model to start with
             return first, ""
-    elif benchmark is None and (owned := modelmenu.pick("fixer")):
+    elif benchmark is None and (owned := modelmenu.pick("fixer", root)):
         return _model_named(owned[1], first), owned[1]  # SR-481: the menu's pick
     return first, model_of(cfg, first)
 
@@ -1171,7 +1172,7 @@ def fix(core: Any, case: dict[str, Any], *, rounds: int = 3, fixer: Any = None,
 
     cfg = core.config
     models = [{"stage": "evidence", "model": model_of(cfg, cfg.understand.judge_model)}]
-    level, model = _first_model(cfg, benchmark)
+    level, model = _first_model(cfg, benchmark, core.root)
     if pick:        # the owner's pick (SR-514); shortcut: its provider is not routed
         model = pick.split(":", 1)[-1]
         level = _model_named(model, cfg.understand.repin_model)

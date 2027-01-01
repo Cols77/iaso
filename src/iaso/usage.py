@@ -72,6 +72,24 @@ def call(root: Any, host: str, kind: str, model: str, case: str = "") -> Iterato
                raw=seen.get("raw"), result=result, case=case)
 
 
+def usd(raw: Any) -> float:
+    """What a host's JSON reply says it cost; 0 when it says nothing."""
+    try:
+        return float(_used(raw).get("cost_usd") or 0)
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def spent(root: Any, but: tuple[str, ...] = ()) -> float:
+    """What the calls recorded in ``root`` cost, save those of the kinds in ``but``."""
+    total = 0.0
+    with contextlib.suppress(Exception):    # no record: nothing known to be spent
+        for line in _path(root).read_text(encoding="utf-8").splitlines():
+            row = json.loads(line)
+            total += 0 if row.get("kind") in but else row.get("cost_usd") or 0
+    return total
+
+
 def totals(root: Any) -> list[str]:
     """The recorded calls summed per job kind and model, then all of them."""
     import subprocess
