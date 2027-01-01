@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -86,8 +87,12 @@ def test_a_verdict_of_the_evaluator_is_committed_whatever_it_says(
         before = head(copy)
         record_verdict(open_core(copy), "SR-001", said, "seen", "https://example.com/run")
         assert log.commit_written() == []
-        assert [n.split("/")[2] for n in taken(copy, before)] == [
-            {"could not check": "proof-unchecked"}.get(said, "proof-" + said.replace(" ", "-"))]
+        [name, *more] = taken(copy, before)
+        assert name.split("/")[2] == {"could not check": "proof-unchecked"}.get(
+            said, "proof-" + said.replace(" ", "-"))
+        # SR-721: what another computer may count goes with its signature
+        assert more == ([name + ".sig"] if said == "verified" and shutil.which("ssh-keygen")
+                        else [])
 
 
 @pytest.mark.sr("SR-704")

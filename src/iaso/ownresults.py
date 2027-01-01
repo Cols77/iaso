@@ -87,6 +87,11 @@ def _unsaved(root: Path) -> dict[str, bytes]:
                 and is_own(raw["kind"], raw["payload"]) and ownerstore.recorded(root, raw) \
                 and data == canonical_json(raw) + b"\n":
             out[name] = data
+            from iaso import signing
+
+            if name + signing.SUFFIX in here - held and (said := signing.beside(
+                    root, "/".join(name.split("/")[-2:]))):
+                out[name + signing.SUFFIX] = said
     return out
 
 

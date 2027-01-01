@@ -78,6 +78,7 @@ ROUTES: dict[str, str] = {
     "heavy": "iaso.heavy", "landing": "iaso.landing",   # SR-386: sessions
     "levels": "iaso.levels",   # how hard each check bites: block, warn or off
     "ideas": "iaso.ideas", "overview": "iaso.overview",   # INT-182: draft ideas; the state
+    "computers": "iaso.signing",   # SR-721: the owner's computers whose signed verdicts count
     "workcopy": "iaso.workcopy",   # SR-532: the one command that makes a work copy
 }
 
@@ -103,6 +104,8 @@ records and integrity:
   heavy        run a command under the one-heavy-job lock: iaso heavy -- <command...>
   landing      the landing queue and board: add|wait|ready|next|done <branch>
   levels       how hard each check and question bites here, and what it caught; levels set
+  computers    this computer's key, and the owner's others whose signed verdicts count here
+               (add|remove: the owner's own terminal only)
   ideas        the draft ideas by priority: ideas [--closed] | add <words> --why WHY
   overview     where the project stands: intents, landings, questions, faults and ideas
   status       counts, drift, what awaits you, judge approvals (--card: the card)

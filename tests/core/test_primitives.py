@@ -161,6 +161,8 @@ def test_every_route_names_a_module_path() -> None:
                 "proof",
                 # SR-386: the one-heavy-job lock and the landing queue
                 "heavy", "landing",
+                # SR-721: `iaso computers`, whose signed verdicts count here
+                "computers",
                 # sub-project 8 (understanding layer, phase C stubs)
                 "understand",
                 # INT-090: `iaso study add|list|candidates|mark`

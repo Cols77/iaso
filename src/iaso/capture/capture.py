@@ -678,9 +678,10 @@ def _understand_after(core: Core, doc: Mapping[str, Any], result: CaptureResult,
     copied into the tracked log, DEC-116); a failing understanding layer never fails a
     capture."""
     try:
-        from iaso.understand import judge
+        from iaso.understand import clash, judge
 
         judge.queue_for_capture(core, result, prompt_digest=prompt_digest)
+        clash.queue_for_capture(core, [*result.written, *result.updated])
     except Exception:  # noqa: BLE001
         pass
 
