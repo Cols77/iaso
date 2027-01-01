@@ -40,23 +40,52 @@ schema: Mapping[str, Any] = _load_schema()
 
 def _confirmed(core: Any) -> dict[str, str]:
     """``{id: text}`` of the records the owner confirmed and nothing replaced, and (SR-335)
-    the decisions quoting the owner's own logged words, approved or not."""
+    the decisions quoting the owner's own logged words, approved or not. A requirement comes
+    without its examples: they were most of the prompt."""
     from iaso.understand import judge, premise
 
     index, said = core.index(), premise.owner_words(core)
-    return {i: judge.record_text(index[i]) for i, s in core.status(list(index)).items()
+    return {i: judge.record_text(index[i], examples=False)
+            for i, s in core.status(list(index)).items()
             if s.superseded_by is None and i in index and (
                 s.confirmation == "confirmed" or premise.owner_quoted(index[i], said))}
 
 
 def _inputs(core: Any, session: str) -> dict[str, Any] | None:
     questions = _questions(core)
-    # shortcut: every confirmed record is sent, so a very large record set makes a big prompt;
-    # upgrade to the records `core.relevant` picks per question when that costs too much
     if not questions:
         return None
-    return {"questions": questions, "answers": _answers(core), "requests": _requests(core),
-            "confirmed": [{"id": i, "text": t} for i, t in _confirmed(core).items()]}
+    return _fitting(core, {
+        "questions": questions, "answers": _answers(core), "requests": _requests(core),
+        "confirmed": [{"id": i, "text": t} for i, t in _confirmed(core).items()]})
+
+
+# Above 100,000 tokens a token costs five times as much on Haiku 5.5, and this job was the largest
+# model cost there was for it. Measured on its prompts: 3.2 characters a token.
+PROMPT_MAX = 280_000
+
+
+def _fitting(core: Any, inputs: dict[str, Any]) -> dict[str, Any]:
+    """``inputs`` under ``PROMPT_MAX`` characters: the confirmed records least about the waiting
+    questions go first, then the oldest answers. The questions always stay."""
+    def size(part: Any) -> int:
+        return len(json.dumps(part, ensure_ascii=False)) + 2
+
+    over = size(inputs) - PROMPT_MAX
+    if over <= 0:
+        return inputs
+    near = [i for i, _ in core.relevant(" ".join(q["question"] for q in inputs["questions"]),
+                                        len(inputs["confirmed"]))]
+    rank = {i: n for n, i in enumerate(near)}
+    gone: set[str] = set()
+    for part in (*sorted(inputs["confirmed"], key=lambda c: -rank.get(c["id"], len(near))),
+                 *inputs["answers"]):
+        if over <= 0:
+            break
+        gone.add(part["id"])
+        over -= size(part)
+    return {**inputs, **{k: [x for x in inputs[k] if x["id"] not in gone]
+                         for k in ("confirmed", "answers")}}
 
 
 QUESTION_CLOSED = ("iaso: closed a waiting question the owner already answered: \"{question}\" "
@@ -73,7 +102,7 @@ QUESTION_SETTLED_SAY = ("iaso: settled a waiting question from a decision of you
                         "reopen <its words> undoes it")
 UNREACHABLE = ("iaso: no judge could be reached to tidy the waiting questions; they stay "
                "as they are and reach you with no recommendation")
-ANSWERS_MAX = 300    # shortcut: the owner's latest answers only; widen if an older one is missed
+ANSWERS_MAX = 100    # shortcut: the owner's latest answers only; widen if an older one is missed
 
 
 def _questions(core: Any) -> list[dict[str, Any]]:
@@ -169,22 +198,24 @@ def _close_questions(core: Any, session: str, verdicts: Any,
     other question really waits. Never a model's word alone; unsure verdicts name nothing."""
     from iaso.understand import judge, worker
 
-    waiting = {str(q.get("key")): q for q in judge.open_anywhere(core)}
+    waiting = {judge.question_key(q.get("key")): q for q in judge.open_anywhere(core)}
     entries = _answer_entries(core)
     said = {e.digest: str(e.payload.get("answer") or "") for e in entries}
     requests = [(str(p.get("at") or ""), str(p.get("text") or ""))
                 for p in read._prompt_entries(core)]
     for verdict in verdicts:
-        key, quote = str(verdict.get("question")), str(verdict.get("quote") or "")
+        # the model may give a key back with other capitals or spacing
+        key, quote = judge.question_key(verdict.get("question")), str(verdict.get("quote") or "")
         answer, record = str(verdict.get("answer") or ""), str(verdict.get("record") or "")
-        other = str(verdict.get("other") or "")
+        other = judge.question_key(verdict.get("other") or "")
         asked = waiting.get(key)
         if asked is None:
             continue
         if other:
             if other == key or other not in waiting:
                 continue
-            _withdraw(core, session, asked, "duplicate", QUESTION_DUPLICATE, other=other,
+            _withdraw(core, session, asked, "duplicate", QUESTION_DUPLICATE,
+                      other=str(waiting[other].get("key")),
                       other_question=str(waiting[other].get("question") or "").split("\n")[0][:120])
         elif verdict.get("replaced"):
             since = str(asked.get("at") or "")
@@ -202,7 +233,8 @@ def _close_questions(core: Any, session: str, verdicts: Any,
                 **({"answer": answer} if answer else {"record": record}),
                 # the principle: the closing reaches every copy of the question, whichever
                 # session or checkout filed it (``judge._closures``)
-                "asked": {"job": asked.get("job"), "key": key, "keys": [key],
+                "asked": {"job": asked.get("job"), "key": asked.get("key"),
+                          "keys": [asked.get("key")],
                           "principle": asked.get("principle") or "",
                           "records": list(asked.get("records") or ())}})])
             worker.say(core.root, session, QUESTION_CLOSED.format(
@@ -237,9 +269,9 @@ def _settle(core: Any, session: str, settlements: Any, confirmed: Mapping[str, s
 
     if git_operation(Path(core.root)) is not None:
         return      # report-8f8dd5df: no repin mid-merge; the questions wait for the next tidy
-    waiting = {str(q.get("key")): q for q in judge.open_anywhere(core)}
+    waiting = {judge.question_key(q.get("key")): q for q in judge.open_anywhere(core)}
     for item in settlements:
-        key, decision = str(item.get("question")), str(item.get("decision"))
+        key, decision = judge.question_key(item.get("question")), str(item.get("decision"))
         quote, action = str(item.get("quote") or ""), str(item.get("action"))
         asked = waiting.get(key)
         if asked is None or action not in ("repin", "reword") or decision not in confirmed \

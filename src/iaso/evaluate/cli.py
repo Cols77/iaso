@@ -94,6 +94,8 @@ def _case(command: str, argv: list[str]) -> int:
                         help="start the scratch repository from the files --root tracks")
     parser.add_argument("--recipe", default="", metavar="NAME",
                         help="open an intent loop on the first request, set to this recipe")
+    parser.add_argument("--price-agreed", action="store_true",
+                        help="with --recipe: the owner saw the expected price and said yes")
     args = parser.parse_args(argv)
     from iaso.evaluate import recipe
 
@@ -159,6 +161,13 @@ def _run_case(args: Any, task: Any, stand_in: Any, extra: dict[str, Any]) -> int
     from iaso.cliutil import resolve_root
     from iaso.evaluate import run as runmod
 
+    if args.recipe and not os.environ.get(runmod.EVAL_WORKSPACE):   # the evaluator was picked
+        from iaso.evaluate import recipe
+
+        folder = Path(args.runs_dir) if args.runs_dir else recipe.runs_folder(
+            resolve_root(args.root))
+        if recipe.waits(args.model, 1, folder, len(task.requests), args.price_agreed):
+            return 3
     try:
         done = runmod.run_task(resolve_root(args.root), task, model=args.model,
                         owner=stand_in, built=args.built_tree, **extra,
