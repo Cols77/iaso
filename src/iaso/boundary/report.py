@@ -22,6 +22,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
+from iaso import ownerstore
 from iaso.boundary.fullrun import Runner
 from iaso.boundary.landed import Coverage
 from iaso.present.owner_text import capped_join
@@ -579,7 +580,8 @@ def _untraced_holds(core: Any, base: str, untraced: Sequence[str],
                     tips: Sequence[str] = ("HEAD",)) -> bool:
     """SR-200 EX-13 to EX-15, DEC-756: a merge into the default branch holds on untraced
     source unless a loop closed the branch (an ``intent-closed`` event whose head is in the
-    range). shortcut: commits after the recorded head are not re-checked; upgrade if they escape."""
+    range, with iaso's receipt or from the shared default branch). shortcut: commits after the
+    recorded head are not re-checked; upgrade if they escape."""
     from iaso.merge import GitError, _git
 
     def ancestor(a: str, b: str) -> bool:
@@ -591,11 +593,12 @@ def _untraced_holds(core: Any, base: str, untraced: Sequence[str],
 
     if not untraced:
         return False
+    closed = []
     for event in core.events_of(["intent-closed"]):
         head = str(event.payload.get("head") or "")
         if head and any(ancestor(head, t) for t in tips) and not ancestor(head, base):
-            return False
-    return True
+            closed.append(event)
+    return not any(True for _ in ownerstore.counted(core.root, closed))
 
 
 def _replace(report: MergeReport, **changes: Any) -> MergeReport:

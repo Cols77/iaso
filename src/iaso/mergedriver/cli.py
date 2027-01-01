@@ -248,7 +248,7 @@ def _conflict(argv: list[str]) -> int:
                 print("iaso: a suggestion needs its reason (--why)", file=sys.stderr)
                 return 2
             conflict = mod.propose(core, ref, _values(args.file), take=args.take, why=args.why)
-            from iaso.mergedriver.samemeaning import settle_combined
+            from iaso.mergedriver.samemeaning import combinable, lost, settle_combined
 
             if settle_combined(core, conflict):   # SR-703
                 print(owner_text.COMBINED_KEEPS_BOTH.format(
@@ -256,6 +256,12 @@ def _conflict(argv: list[str]) -> int:
                 return 0
             print((owner_text.PROPOSED if conflict.proposed else owner_text.SUGGESTED).format(
                 record=conflict.record, title=conflict.title))
+            values = (conflict.proposed or {}).get("fields") or {}
+            if values and combinable(core, conflict):
+                for name, versions in conflict.fields.items():
+                    for passage in lost(versions, values.get(name)):
+                        print(owner_text.COMBINED_LACKS.format(
+                            field=mod.field_name(name), passage=passage))
             for line in mod.conflict_card(core, conflict):
                 print(line)
             _request_cards(core, [conflict.ic])

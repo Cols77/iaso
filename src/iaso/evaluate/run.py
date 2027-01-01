@@ -739,8 +739,11 @@ def _run_task(root: Path, task: Any, home: Path, *, model: str, owner: Any,
                          max_turns=limits["turns"],
                          ask={"brief": task.owner_brief, "request": task.requests[n - 1],
                               "owner_model": str(getattr(owner, "model", "haiku"))})
+            total = usage.usd(got.get("raw"))
+            if total and state["usd"]:   # Claude Code prices a continued session, not the turn
+                got["raw"] = {**json.loads(got["raw"]), "total_cost_usd": total - state["usd"]}
             record_use(root, f"evaluate {task.name}", model, time.monotonic() - began, got)
-            state["usd"] += usage.usd(got.get("raw"))
+            state["usd"] = max(state["usd"], total)
             state["session"] = got.get("session_id") or state["session"]
             _log_turn((root, scratch), f"{run_dir.name}-turn-{len(transcript)}", host, model,
                       str(got.get("error") or ""))

@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso import background, proclist, timebox
+from iaso.cli import commit_records
 from iaso.contracts import Applied, DispatchError, Job, JobError, JobResult, NoModel, is_infra
 from iaso.understand import agents, dispatch, files, jobs, ledger
 from iaso.understand import schema as schema_check
@@ -670,8 +671,6 @@ class _Pass:
         try:
             self.execute(job, started, t0)
         finally:
-            from iaso.cli import commit_records
-
             commit_records(self.core.root)
 
     # -- one job
@@ -1014,7 +1013,10 @@ class _Pass:
             self.core.store.invalidate()
             if limit > 1 and len(batch := self._batch(waiting, limit)) > 1:
                 seen.update(j.id for j in batch)
-                self._run_batch(batch, limit)
+                try:
+                    self._run_batch(batch, limit)
+                finally:    # as after a single job: a worker ended now leaves nothing unsaved
+                    commit_records(self.core.root)
                 continue
             job = waiting[0]
             seen.add(job.id)
