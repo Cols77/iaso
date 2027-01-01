@@ -307,10 +307,14 @@ def _hardest(name: str, loops: Iterable[Mapping[str, str]], machine: Mapping[str
                     key=LEVELS.index) for n in (name, FOLLOWS.get(name)) if n), key=LEVELS.index)
 
 
-def under(held: Mapping[str, str]) -> dict[str, str]:
-    """Every check's level for a loop set to ``held`` on this machine."""
+def under(held: Mapping[str, str], root: Path | str | None = None) -> dict[str, str]:
+    """Every check's level for a loop set to ``held`` on this machine; with ``root``, for one that
+    works in that checkout: in main's, a loop never relaxes the edit guards (``MAIN_TOO``). A
+    merge is given as it holds for the loop's own branch."""
     machine = _safe(machine_file())
-    return {n: _hardest(n, [{}, held] if n in FIXED else [held], machine) for n in CHECKS}
+    main = root is not None and not _work_copy(root)
+    return {n: _hardest(n, [{}, held] if n in FIXED or main and n.startswith("guard.") else [held],
+                        machine) for n in CHECKS}
 
 
 @contextmanager

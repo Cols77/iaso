@@ -93,4 +93,11 @@ describe('The loop map', () => {
     expect(await screen.findByText(/a proof not shown: warn → off/)).toBeInTheDocument();
     expect(calls.find(c => c.body)?.body).toEqual({ levels: { 'gate.proof': 'off' }, models: {} });
   });
+
+  it('SR-716: a level the main folder does not take is shown as it holds, with when theirs will', async () => {
+    serve({ '/api/loop/abc123abc123': () => Response.json({ ...loop, later: { 'gate.sketch': 'off' } }) });
+    at('?page=loop&loop=abc123abc123'); render(LoopMap, { capability: 'k' });
+    expect(await screen.findByText(/Yours, Off, holds once the loop works in its own copy/)).toBeTruthy();
+    expect((step('Clarify').getByRole('radio', { name: 'Hint' }) as HTMLInputElement).checked).toBe(true);
+  });
 });
