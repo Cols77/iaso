@@ -34,7 +34,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, NoReturn
 
-from iaso import study
+from iaso import ownerstore, study
 from iaso.cliutil import EXIT_FINDINGS, EXIT_USAGE, add_common, emit, resolve_root
 from iaso.paths import state_dir
 from iaso.study import living
@@ -1408,7 +1408,8 @@ def _record_closed(core: Any, root: Path, intent: str) -> None:
             payload["work"] = _uncommitted_work(core, root)
         except (GitError, OSError, ValueError):
             pass    # only the branch or the owner can say then
-    core.log_append("events", "intent-closed", payload)
+    # the merge lets untraced code through for a closed loop, so it asks for the receipt
+    ownerstore.record(core.root, core.log_append("events", "intent-closed", payload))
 
 
 def cmd_done(core: Any, args: argparse.Namespace) -> int:

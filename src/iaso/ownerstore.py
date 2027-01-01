@@ -19,7 +19,7 @@ import json
 import os
 import subprocess
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -177,6 +177,16 @@ def judges(entry: Any) -> bool:
         and payload.get("by") in ("auto-judge", "auto-model")
 
 
+# What the owner or iaso's evaluator concluded and a merge then goes by. iaso leaves a receipt for
+# each one it writes, so one without is not its own, or another machine's until it has landed.
+PROVES = ("proof-verified", "proof-confirmed", "proof-sandbox-allowed")
+
+
+def proves(entry: Any) -> bool:
+    """An entry that settles a proof the merge would otherwise owe: the merge and push check it."""
+    return (entry.get("kind") if isinstance(entry, Mapping) else entry.kind) in PROVES
+
+
 def _names_its_own(entry: Any) -> bool:
     """False for an entry naming another one's digest: that one's proof is not its own. A bare
     ``{"digest": ...}`` says nothing to compare."""
@@ -306,6 +316,18 @@ def holds(root: Path | str, entry: Any) -> bool:
     if not _names_its_own(entry):
         return False
     return on_remote(root, getattr(entry, "name", ""), entry)
+
+
+def counted(root: Path | str, entries: Iterable[Any]) -> Iterator[Any]:
+    """Those of ``entries`` that ``holds``, asking git for the remote's commit once at most."""
+    tip = None
+    for entry in entries:
+        if recorded(root, entry):
+            yield entry
+        elif _names_its_own(entry):
+            tip = remote_tip(root) if tip is None else tip
+            if on_remote(root, getattr(entry, "name", ""), entry, tip):
+                yield entry
 
 
 def remote_tip(root: Path | str) -> str:
