@@ -38,8 +38,7 @@ Decide:
   has a short stable `id`, the `question`, two or three `suggestions`, `consequences` (one line
   per suggestion: what picking it means) and `recommended` (the position of the one you would
   pick).
-- Every gap is asked: set its `blocking` to true and put the suggestion you would pick first,
-  however sure you are of it. Never turn a gap into an assumption: `assumptions` holds only
+- Every gap is asked: put the suggestion you would pick first, however sure you are of it. Never turn a gap into an assumption: `assumptions` holds only
   details whose answer changes nothing in what gets built, and small edge cases with one usual
   answer that is easy to change later, both (which spaces a search ignores); never one where a
   wrong choice could lose data, cost money or touch security. All the gaps are asked at once, with

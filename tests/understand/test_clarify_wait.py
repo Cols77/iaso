@@ -21,7 +21,7 @@ pytestmark = pytest.mark.sr("SR-223")
 SESSION = "s1"
 CARD = {"intent": "yes", "topic": "exporting data", "gap": True,
         "gaps": [{"id": "format", "question": "Which format?", "suggestions": ["csv", "json"],
-                  "consequences": ["opens in a sheet", "needs a program"], "blocking": True},
+                  "consequences": ["opens in a sheet", "needs a program"]},
                  {"id": "scope", "question": "Which data?", "suggestions": ["all", "mine"]}]}
 NO_GAP = {"intent": "yes", "topic": "export", "gap": False, "gaps": []}
 
@@ -57,7 +57,7 @@ def test_ex5_wait_blocks_until_card_ready(repo: Path, engine_standins: Any) -> N
     assert took >= 0.7                                      # it really waited for the job
     # SR-223 EX-15: the question goes to the question tool, never a card; no edit is denied
     assert outcome.state == "ask" and outcome.digest == digest
-    assert [q["question"] for q in outcome.questions] == ["Which format?"]
+    assert [q["question"] for q in outcome.questions] == ["Which format?", "Which data?"]
     assert owner_level(outcome.questions[0]["question"]) == []
     assert not gate.is_closed(repo, SESSION)
     assert len(engine_standins.dispatcher.ran("clarify")) == 1
@@ -168,7 +168,7 @@ def test_the_command_prints_the_result_as_json(repo: Path, engine_standins: Any,
                                        "--timeout", "5"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["state"] == "ask"
-    assert [q["question"] for q in data["questions"]] == ["Which format?"]
+    assert [q["question"] for q in data["questions"]] == ["Which format?", "Which data?"]
 
 
 def test_without_wait_the_command_is_todays_helper(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -212,8 +212,7 @@ def test_a_request_with_no_blocking_choice_is_ready_and_draws_no_read_back(
         repo: Path, engine_standins: Any) -> None:
     engine_standins.dispatcher.script = {"clarify": {
         **NO_GAP, "readback": {"assumptions": ["the file is named after the user"]},
-        "gap": True, "gaps": [{"id": "scope", "question": "Which data?",
-                               "suggestions": ["all", "mine"]}]}}
+        "gap": False, "gaps": []}}
     core, _ = _say(repo)
     worker.run_once(core, SESSION)
     outcome = cmd_clarify.wait(open_core(repo), SESSION, timeout=5)

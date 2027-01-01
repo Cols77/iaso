@@ -361,7 +361,7 @@ def test_the_reader_is_told_about_other_sessions_and_the_summary() -> None:
 
 
 def test_the_reader_recommends_and_asks_every_blocking_gap() -> None:
-    """SR-223 EX-15: every gap that blocks is marked blocking and asked at once."""
+    """SR-223 EX-15: every gap is asked at once; no mark of the model's can drop one."""
     prompt = (Path(clarify.__file__).parent / "agents" / "clarify.md").read_text(
         encoding="utf-8")
     for words in ("put the suggestion you would pick first", "All the gaps are asked at once",
@@ -370,5 +370,5 @@ def test_the_reader_recommends_and_asks_every_blocking_gap() -> None:
     assert "At most one gap" not in prompt and "spec session instead" not in prompt
     assert {"proposal"} <= set(clarify.schema["properties"]["readback"]["properties"])
     gap = clarify.schema["properties"]["gaps"]["items"]["properties"]
-    assert {"consequences", "blocking", "diagram"} <= set(gap)
+    assert {"consequences", "diagram"} <= set(gap) and "blocking" not in gap
     assert "replaces" not in clarify.schema["properties"] and "open_cards" not in clarify.__doc__
