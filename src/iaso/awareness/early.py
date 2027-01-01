@@ -467,15 +467,22 @@ def _same_version(entry: Mapping[str, Any], record: Any, *, planned: bool) -> bo
 CONFIDENT = 0.8
 
 
-def _judge(backend: Any, theirs: str, record: Any) -> tuple[str, str, bool]:
-    """The backend's compatibility verdict on ``record`` against the other branch's words:
+def _judge(backend: Any, theirs: str, record: Any, earlier: Any = None) -> tuple[str, str, bool]:
+    """The backend's compatibility verdict on ``record`` against the other branch's words, or
+    against the live requirement ``earlier`` those words are (the decision model has its own
+    question for two requirements):
     ``(verdict, the card's "Compatible?" text, whether the verdict is confident)``. Only
     judge, above ``CONFIDENT`` and not escalating, is confident; no rule-based judge stands in
     for an unreachable one (INT-029): the card says why it could not judge."""
     if backend is None:
         return "unsure", "no judgment available", False
     try:
-        judgment = backend.contradiction(theirs, record)
+        from iaso.judgment.decider import DeciderBackend
+
+        two = earlier is not None and earlier.kind == record.kind == "requirement"
+        judgment = (backend.rule_pair(earlier, record)
+                    if two and isinstance(backend, DeciderBackend)
+                    else backend.contradiction(theirs, record))
     except Exception as exc:  # noqa: BLE001 - advisory
         from iaso.judgment import JudgmentUnavailable
 
@@ -571,7 +578,8 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
             if keep and hasattr(judge, "reuse"):
                 judge.reuse = False     # the merge check may hold or pass on it
             for rank, (_, old_id) in enumerate(hits):
-                verdict, why, sure = _judge(judge, query.record_text(index[old_id]), new)
+                verdict, why, sure = _judge(judge, query.record_text(index[old_id]), new,
+                                            index[old_id])
                 if note and verdict in ("contradicts", "overlaps"):
                     out.append((ASK_NOW + settle_line(index, new_id, index[old_id], verdict,
                                                       why), sure))
@@ -656,7 +664,8 @@ def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
                 if isinstance(judge, DeciderBackend):
                     judge.keep_contradictions()     # a rerun asks only what is not judged yet
                     judge.reuse = False     # the gate may refuse or pass on it
-            verdict, why, _sure = _judge(judge, query.record_text(index[old_id]), new)
+            verdict, why, _sure = _judge(judge, query.record_text(index[old_id]), new,
+                                         index[old_id])
             if verdicts is not None and judge is not None:
                 verdicts.append({"new": new.id, "old": old_id, "verdict": verdict,
                                  "model": str(getattr(judge, "name", "")),
