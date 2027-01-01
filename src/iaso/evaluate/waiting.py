@@ -17,12 +17,14 @@ from pathlib import Path
 from typing import Any
 
 from iaso.paths import state_dir
+from iaso.progress import elapsed_text
 from iaso.understand import files
 
 LIMIT_S = 100.0     # a host's shell tool ends a command after two minutes by default
 BEAT_S = 5.0
 SILENT_S = 30.0     # not touched for so long while it was watched: ended
 POLL_S = 1.0
+GRACE_S = 5.0       # a check started in the same moment shows itself a little later
 OLD_S = 86400.0
 STARTED = ("iaso: the evaluator checks {ids}. If this runs in the background, wait for it with: "
            "iaso evaluate wait (never with a loop of your own)")
@@ -30,6 +32,7 @@ RUNNING = ("iaso: still running: the check of {ids}. Run iaso evaluate wait agai
            "it a second time")
 ENDED = ("iaso: the check of {ids} ended without a verdict (it was stopped or it crashed): start "
          "it again with iaso evaluate proof {ids}")
+LAST = "iaso: no proof check runs now; the last one, of {ids}, ended {ago} ago and said:\n{said}"
 NONE = ("iaso: no proof check runs here and none left an answer; iaso show SR-### says what the "
         "last one found")
 
@@ -70,7 +73,8 @@ def start(root: Path, ids: Sequence[str]) -> Callable[[str, int], None]:
 
 def wait(root: Path, seconds: float = LIMIT_S) -> tuple[str, int]:
     """What the checks of this checkout said once all have ended, or that they still run (3)
-    after ``seconds``; that only of one seen at work, so a dead one is never waited for twice."""
+    after ``seconds``; that only of one seen at work, so a dead one is never waited for twice.
+    An answer that was there already is given as an old one, and only when no new check shows."""
     begun = time.monotonic()
     last: dict[Path, tuple[float, float]] = {}      # when touched, and when that was first seen
     working: set[Path] = set()
@@ -85,12 +89,17 @@ def wait(root: Path, seconds: float = LIMIT_S) -> tuple[str, int]:
                     working.add(path)
                 last[path] = (touched, now)
             (still if now - last[path][1] < SILENT_S else silent).append(path)
-        if not still:
+        if not still and (last or now - begun >= GRACE_S):
             break
-        if now - begun >= seconds and working.issuperset(still):
+        if still and now - begun >= seconds and working.issuperset(still):
             return "\n".join(RUNNING.format(ids=" ".join(runs[p][0]["ids"])) for p in still), 3
         time.sleep(POLL_S)
     for path in silent:
         path.unlink(missing_ok=True)
-    said = [run.get("said") or ENDED.format(ids=" ".join(run["ids"])) for run, _ in runs.values()]
+    said = []
+    for run, touched in runs.values():
+        ids = " ".join(run["ids"])
+        text = run.get("said") or ENDED.format(ids=ids)
+        said.append(text if last else LAST.format(
+            ids=ids, ago=elapsed_text(time.time() - touched), said=text))
     return "\n".join(said) or NONE, max((run.get("code", 1) for run, _ in runs.values()), default=1)
