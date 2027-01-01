@@ -136,7 +136,9 @@ def variations(item: Item) -> list[Item]:
     return out
 
 
-def labelled_set(core: Core) -> list[Item]:
+def labelled_set(core: Core, *, to_ask: bool = False) -> list[Item]:
+    """The owner's decisions as items. ``to_ask``: the model will be asked, so a 'yes' carries
+    the owner's typed answers as the judge reads them; that reads the whole log."""
     from iaso.confirm import checked, remaining
     from iaso.understand.claim import premise_problem
     from iaso.understand.judge import entry_for
@@ -145,7 +147,7 @@ def labelled_set(core: Core) -> list[Item]:
 
     index = core.index()
     statuses = core.status()
-    prompts, known = _prompts(core), committed(core)
+    prompts, known = _prompts(core), committed(core) if to_ask else {}
     revoked: set[str] = set()
     auto: set[str] = set()
     for entry, problem in checked(core):
@@ -160,7 +162,9 @@ def labelled_set(core: Core) -> list[Item]:
             auto |= ids
     standing = remaining(core)
 
-    def read(record: Any, premise: str) -> str:     # as the judge reads it: typed answers too
+    def read(record: Any, premise: str) -> str:
+        if not to_ask:
+            return premise
         return _premise_text(entry_for(core, record, statuses, known)) or premise
 
     items: list[Item] = []
@@ -368,7 +372,7 @@ def calibrate(core: Core, *, backend: Any = None,
             if fallback:
                 backend.model = backend.fallback_model
             backend.fallback_model = None  # a calibration measures just the selected model
-        scores = []
+        items, scores = labelled_set(core, to_ask=True), []
         for item in items:
             try:
                 value, used = score(backend, item)
