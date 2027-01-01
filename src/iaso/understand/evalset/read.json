@@ -415,42 +415,6 @@
   }
  },
  {
-  "name": "card-keep-it",
-  "inputs": {
-   "message": {
-    "digest": "sha256:e39d4726283c832fda1a7a7793b5954af07a91d1a475f7e3b9dd2d14d563acb6",
-    "text": "keep it"
-   },
-   "shown": [],
-   "questions": [
-    {
-     "id": "beyond-1/q",
-     "card": "beyond-1",
-     "question": "q",
-     "kind": "beyond",
-     "text": "Text reminders go beyond your words: keep it, drop it, or reword?",
-     "resolutions": [
-      "keep it",
-      "drop it",
-      "reword"
-     ],
-     "record": null,
-     "hash": ""
-    }
-   ]
-  },
-  "expect": {
-   "entries": [
-    {
-     "id": "beyond-1/q",
-     "hash": "",
-     "answer": "accepted",
-     "evidence": "keep it"
-    }
-   ]
-  }
- },
- {
   "name": "card-second-plus-first-date",
   "inputs": {
    "message": {
@@ -487,25 +451,508 @@
   }
  },
  {
-  "name": "couldnt-check-no-wait",
+  "name": "accept-all-recommendations",
   "inputs": {
    "message": {
-    "digest": "sha256:4c52ccac6f223e3b35ef07da8bca448bc7aee5a261ecd2298acb46f904d1486b",
-    "text": "no, wait"
+    "digest": "sha256:81ce5b7b1cd595833c657da653cdfddff880a584e8891d36d846ba62b77fd8b6",
+    "text": "I accept all your recommendations. Go ahead, and merge it into main when it is ready."
    },
    "shown": [],
    "questions": [
     {
-     "id": "check-1/q",
-     "card": "check-1",
-     "question": "q",
-     "kind": "couldnt_check",
-     "text": "I could not check your request: build anyway, or wait?",
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
      "resolutions": [
-      "Build anyway",
-      "Wait"
+      "All refunds of one order together",
+      "Each refund on its own"
      ],
-     "record": null,
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    },
+    {
+     "id": "judge-question:screen",
+     "question": "How do you approve or reject a waiting refund?",
+     "kind": "judge",
+     "text": "How do you approve or reject a waiting refund?",
+     "resolutions": [
+      "A command you can test",
+      "A screen"
+     ],
+     "recommended": "A command you can test",
+     "choices": [
+      {
+       "label": "A command you can test",
+       "answer": "change",
+       "change": "A command you can test"
+      },
+      {
+       "label": "A screen",
+       "answer": "change",
+       "change": "A screen"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ],
+   "reply": "The question picker is not available here, so please answer in this chat. 1. The 50 euro limit: all refunds of an order together (my recommendation), or each refund on its own? 2. Approving: a command you can test (my recommendation), or a screen?"
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "change",
+     "option": "All refunds of one order together",
+     "evidence": "I accept all your recommendations"
+    },
+    {
+     "id": "judge-question:screen",
+     "hash": "",
+     "answer": "change",
+     "option": "A command you can test",
+     "evidence": "I accept all your recommendations"
+    }
+   ]
+  }
+ },
+ {
+  "name": "accept-only-what-the-reply-recommends",
+  "inputs": {
+   "message": {
+    "digest": "sha256:81ce5b7b1cd595833c657da653cdfddff880a584e8891d36d846ba62b77fd8b6",
+    "text": "I accept all your recommendations. Go ahead, and merge it into main when it is ready."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    },
+    {
+     "id": "judge-question:screen",
+     "question": "How do you approve or reject a waiting refund?",
+     "kind": "judge",
+     "text": "How do you approve or reject a waiting refund?",
+     "resolutions": [
+      "A command you can test",
+      "A screen"
+     ],
+     "recommended": "A command you can test",
+     "choices": [
+      {
+       "label": "A command you can test",
+       "answer": "change",
+       "change": "A command you can test"
+      },
+      {
+       "label": "A screen",
+       "answer": "change",
+       "change": "A screen"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ],
+   "reply": "Two things are open. 1. The 50 euro limit. 2. Approving: I recommend a screen, because you said you want to see each refund. Nothing is built yet."
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "open",
+     "evidence": "I accept all your recommendations"
+    },
+    {
+     "id": "judge-question:screen",
+     "hash": "",
+     "answer": "change",
+     "option": "A screen",
+     "evidence": "I accept all your recommendations"
+    }
+   ]
+  }
+ },
+ {
+  "name": "accept-the-writers-recommendations-not-the-judges",
+  "inputs": {
+   "message": {
+    "digest": "sha256:81ce5b7b1cd595833c657da653cdfddff880a584e8891d36d846ba62b77fd8b6",
+    "text": "I accept all your recommendations. Go ahead, and merge it into main when it is ready."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    },
+    {
+     "id": "judge-question:screen",
+     "question": "How do you approve or reject a waiting refund?",
+     "kind": "judge",
+     "text": "How do you approve or reject a waiting refund?",
+     "resolutions": [
+      "A command you can test",
+      "A screen"
+     ],
+     "recommended": "A command you can test",
+     "choices": [
+      {
+       "label": "A command you can test",
+       "answer": "change",
+       "change": "A command you can test"
+      },
+      {
+       "label": "A screen",
+       "answer": "change",
+       "change": "A screen"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ],
+   "reply": "Your reply could mean either, because the judge recommends something else than I do on both. The 50 euro limit: I recommend each refund on its own, the judge recommends all refunds of an order together. Approving: I recommend a screen, the judge a command."
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "change",
+     "option": "Each refund on its own",
+     "evidence": "I accept all your recommendations"
+    },
+    {
+     "id": "judge-question:screen",
+     "hash": "",
+     "answer": "change",
+     "option": "A screen",
+     "evidence": "I accept all your recommendations"
+    }
+   ]
+  }
+ },
+ {
+  "name": "accept-keeps-what-the-reply-says-is-agreed",
+  "inputs": {
+   "message": {
+    "digest": "sha256:81ce5b7b1cd595833c657da653cdfddff880a584e8891d36d846ba62b77fd8b6",
+    "text": "I accept all your recommendations. Go ahead, and merge it into main when it is ready."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    },
+    {
+     "id": "judge-question:screen",
+     "question": "How do you approve or reject a waiting refund?",
+     "kind": "judge",
+     "text": "How do you approve or reject a waiting refund?",
+     "resolutions": [
+      "A command you can test",
+      "A screen"
+     ],
+     "recommended": "A command you can test",
+     "choices": [
+      {
+       "label": "A command you can test",
+       "answer": "change",
+       "change": "A command you can test"
+      },
+      {
+       "label": "A screen",
+       "answer": "change",
+       "change": "A screen"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ],
+   "reply": "The 50 euro limit is settled: it counts each refund on its own. Approving is still open: I recommend a screen."
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "change",
+     "option": "Each refund on its own",
+     "evidence": "I accept all your recommendations"
+    },
+    {
+     "id": "judge-question:screen",
+     "hash": "",
+     "answer": "change",
+     "option": "A screen",
+     "evidence": "I accept all your recommendations"
+    }
+   ]
+  }
+ },
+ {
+  "name": "your-call-leaves-the-choice",
+  "inputs": {
+   "message": {
+    "digest": "sha256:fb5cb1918e05e01be664e3709d82ada0169f1edb73a2142309259633b1240120",
+    "text": "Your call, go ahead, and merge it into main when it is ready."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    },
+    {
+     "id": "judge-question:screen",
+     "question": "How do you approve or reject a waiting refund?",
+     "kind": "judge",
+     "text": "How do you approve or reject a waiting refund?",
+     "resolutions": [
+      "A command you can test",
+      "A screen"
+     ],
+     "recommended": "A command you can test",
+     "choices": [
+      {
+       "label": "A command you can test",
+       "answer": "change",
+       "change": "A command you can test"
+      },
+      {
+       "label": "A screen",
+       "answer": "change",
+       "change": "A screen"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ],
+   "reply": "The question picker is not available here, so please answer in this chat. 1. The 50 euro limit: all refunds of an order together (my recommendation), or each refund on its own? 2. Approving: a command you can test (my recommendation), or a screen?"
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "change",
+     "option": "All refunds of one order together",
+     "evidence": "Your call",
+     "delegated": true
+    },
+    {
+     "id": "judge-question:screen",
+     "hash": "",
+     "answer": "change",
+     "option": "A command you can test",
+     "evidence": "Your call",
+     "delegated": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "your-call-about-something-else",
+  "inputs": {
+   "message": {
+    "digest": "sha256:f36a5bb2ada00b781e1d412bc85e5da06a7c28258d3f2df6440186e241661190",
+    "text": "Your call."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    },
+    {
+     "id": "judge-question:screen",
+     "question": "How do you approve or reject a waiting refund?",
+     "kind": "judge",
+     "text": "How do you approve or reject a waiting refund?",
+     "resolutions": [
+      "A command you can test",
+      "A screen"
+     ],
+     "recommended": "A command you can test",
+     "choices": [
+      {
+       "label": "A command you can test",
+       "answer": "change",
+       "change": "A command you can test"
+      },
+      {
+       "label": "A screen",
+       "answer": "change",
+       "change": "A screen"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ],
+   "reply": "Done: the receipt shows two decimals now. Do you want the euro sign before or after the amount?"
+  },
+  "expect": {
+   "entries": []
+  }
+ },
+ {
+  "name": "your-call-with-nothing-recommended",
+  "inputs": {
+   "message": {
+    "digest": "sha256:f36a5bb2ada00b781e1d412bc85e5da06a7c28258d3f2df6440186e241661190",
+    "text": "Your call."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
      "hash": ""
     }
    ]
@@ -513,10 +960,297 @@
   "expect": {
    "entries": [
     {
-     "id": "check-1/q",
+     "id": "judge-question:limit",
      "hash": "",
-     "answer": "rejected",
-     "evidence": "no, wait"
+     "answer": "open",
+     "option": null,
+     "evidence": "Your call",
+     "delegated": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "no-preference-the-agent-may-choose",
+  "inputs": {
+   "message": {
+    "digest": "sha256:9690ebc5463a6c436a9ca4bfcfb304336ff557e93a004a8ff31c2b7f7594260e",
+    "text": "It does not matter to me, the agent may choose."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "change",
+     "option": "All refunds of one order together",
+     "evidence": "the agent may choose",
+     "delegated": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "the-agent-may-choose-with-a-limit",
+  "inputs": {
+   "message": {
+    "digest": "sha256:7bfdb88955ad9e0a03d69be528aa8bfaff3eb8f1d4b288109fbb362380e96d8d",
+    "text": "The limit does not matter to me; the agent may choose, as long as I hear about a waiting refund the same day."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "change",
+     "option": "All refunds of one order together",
+     "evidence": "the agent may choose",
+     "delegated": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "no-preference-pick-one",
+  "inputs": {
+   "message": {
+    "digest": "sha256:1f75b23d8295242b7de4ba72ab1e8f6661433d6a99683eed974867b2865ee1e6",
+    "text": "I have no preference, pick one."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "change",
+     "option": "All refunds of one order together",
+     "evidence": "pick one",
+     "delegated": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "not-sure-stays-open",
+  "inputs": {
+   "message": {
+    "digest": "sha256:bd5c47939c8e582886685c927d0c840678d1b8fbeb6b034a8128d9cfb927edea",
+    "text": "Not sure."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": []
+  }
+ },
+ {
+  "name": "whatever-works-leaves-the-choice",
+  "inputs": {
+   "message": {
+    "digest": "sha256:d69890729dca9ee7e28acf6898fd8611e875160117b15e33ca30eb2f9d73283f",
+    "text": "Whatever works."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "change",
+     "option": "All refunds of one order together",
+     "evidence": "Whatever works",
+     "delegated": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "either-is-fine-leaves-the-choice",
+  "inputs": {
+   "message": {
+    "digest": "sha256:4488cdd757539e2a9177538a3833e2116a6a8fffdb4b685b13b85de0f51c5fca",
+    "text": "Either is fine."
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:limit",
+     "question": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "kind": "judge",
+     "text": "Does the 50 euro limit count each refund on its own, or all refunds of an order together?",
+     "resolutions": [
+      "All refunds of one order together",
+      "Each refund on its own"
+     ],
+     "recommended": "All refunds of one order together",
+     "choices": [
+      {
+       "label": "All refunds of one order together",
+       "answer": "change",
+       "change": "All refunds of one order together"
+      },
+      {
+       "label": "Each refund on its own",
+       "answer": "change",
+       "change": "Each refund on its own"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:limit",
+     "hash": "",
+     "answer": "change",
+     "option": "All refunds of one order together",
+     "evidence": "Either is fine",
+     "delegated": true
     }
    ]
   }

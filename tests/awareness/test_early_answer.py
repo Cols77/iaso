@@ -165,6 +165,7 @@ def test_iaso_conflicts_lists_the_early_card(tmp_path: Path, hook_input: Any) ->
     change(_other, "A relay pins the stated group, named by its title.")
     change(main, "A relay pins only the records the owner's words affirm.")
     dec = _decision(main)
+    _start_turn(main)   # before the command, as the owner's message is: a slow machine may wait
     out = io.StringIO()
     import contextlib
 
@@ -173,7 +174,6 @@ def test_iaso_conflicts_lists_the_early_card(tmp_path: Path, hook_input: Any) ->
     text = out.getvalue()
     assert '▸ Conflict on "relay checks"' in text
     assert "feat-x      A relay pins the stated group, named by its title." in text
-    _start_turn(main)
     assert _stop(main, hook_input) == ""                       # SR-363: no question count
     assert early_asks(agent_channel(main), "A relay pins the stated group")
     assert _choose(main, "relay checks", "feat-x") == 0

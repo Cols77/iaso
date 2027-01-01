@@ -12,6 +12,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from fakecommand import write_command
 from hosts_helpers import (
     approvals_written,
     approve_in_agent_shell,
@@ -95,9 +96,7 @@ def test_session_start_refreshes_an_old_hook_file(project: Path, monkeypatch) ->
 def test_refresh_through_the_hook_is_stable_when_the_hooks_path_differs(
         project: Path, tmp_path: Path, monkeypatch, capsys) -> None:
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "iaso").write_text("#!/bin/sh\n", "utf-8")
-    (bin_dir / "iaso").chmod(0o755)
+    write_command(bin_dir, "iaso", "")
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     codex.install(project)                       # the owner's shell finds iaso on its PATH
     path = project / ".codex" / "hooks.json"
@@ -110,7 +109,8 @@ def test_refresh_through_the_hook_is_stable_when_the_hooks_path_differs(
         assert main(["hook", "session-start", "--host", "codex", "--root", str(project)]) == 0
         capsys.readouterr()
         after = path.read_text("utf-8")
-    assert "PreToolUse" in after and str(bin_dir / "iaso") in after   # launcher kept
+    assert "PreToolUse" in after
+    assert json.dumps(str(bin_dir / "iaso"))[1:-1] in after      # launcher kept
     assert main(["hook", "session-start", "--host", "codex", "--root", str(project)]) == 0
     assert path.read_text("utf-8") == after and "refreshed" not in capsys.readouterr().err
 
@@ -193,6 +193,59 @@ def _installed_hook(project: Path, event: str, tool: str, args: dict, **extra) -
     return json.loads(result.stdout or "{}")
 
 
+def _git_writable(project: Path, on: bool) -> None:
+    """``.git`` as Codex's workspace-write sandbox shows it to a command, or as it is."""
+    for path in [project / ".git", *(project / ".git").rglob("*")]:
+        path.chmod(path.stat().st_mode | 0o200 if on else path.stat().st_mode & ~0o222)
+
+
+@pytest.mark.sr("SR-257")
+@pytest.mark.skipif(IS_WINDOWS or getattr(os, "geteuid", lambda: 1)() == 0,
+                    reason="needs a user whom file modes stop")
+def test_a_capture_that_cannot_write_git_gets_its_ids_from_the_hook(
+        project: Path, tmp_path: Path, capsys) -> None:
+    """report-b9061526: Codex keeps .git read-only for the agent's commands; the trusted hook,
+    which runs outside the sandbox, reserves what the command asked for, in any work copy."""
+    from iaso import ids
+    from iaso.cli import main
+    from iaso.paths import IasoPaths
+
+    _link_running_venv(project)
+    codex.install(project, launcher="venv")
+    work = tmp_path / "work"
+    git(project, "worktree", "add", "-qb", "work", str(work))
+    (work / "doc.json").write_text(json.dumps({
+        "intent": {"quote": "Ship free", "readback": "Free shipping above 100"},
+        "requirements": [{"title": "Free above 100", "statement": "Above 100 ships free"},
+                         {"title": "Paid at 100", "statement": "100 pays shipping"}],
+        "decisions": [{"title": "Limit", "question": "Is 100 free?", "chosen": "no",
+                       "alternatives": ["yes"]}]}), "utf-8")
+
+    def capture() -> int:
+        _git_writable(project, False)
+        try:
+            return main(["capture", "--file", str(work / "doc.json"), "--root", str(work)])
+        finally:
+            _git_writable(project, True)
+
+    def records() -> set[str]:
+        return {p.stem for p in (work / ".iaso").glob("*s/[A-Z]*-*.md")}
+
+    before = records()
+    assert capture() == 2
+    assert "run the same command again" in capsys.readouterr().err
+    assert records() == before
+    # another work copy takes the next number first: the reservation still skips it
+    assert ids.reserve(IasoPaths(project), "requirement") == ["SR-002"]
+    command = {"command": "iaso capture --file doc.json"}
+    assert _installed_hook(project, "PreToolUse", "Bash", command, cwd=str(work)) == {}
+    _installed_hook(project, "PreToolUse", "Bash", command, cwd=str(work))   # reserves once
+    assert ids.reserve(IasoPaths(project), "requirement") == ["SR-005"]
+    assert capture() == 0
+    assert records() - before == {"INT-001", "SR-003", "SR-004", "DEC-001"}
+    assert capture() == 2      # the request is used up: the same IDs never serve twice
+
+
 @pytest.mark.sr("SR-384")
 def test_installed_tool_guard_uses_the_effective_checkout(project: Path, tmp_path: Path) -> None:
     _link_running_venv(project)
@@ -244,6 +297,39 @@ def test_installed_answer_hook_requires_the_exact_native_question(project: Path)
     assert not proof.owner_confirmed(open_core(project), "SR-001")
     _installed_hook(project, "PostToolUse", "request_user_input", args, tool_response=response)
     assert proof.owner_confirmed(open_core(project), "SR-001")
+
+
+@pytest.mark.sr("SR-466")
+def test_the_stand_in_owners_answers_are_logged_only_in_its_session(
+        project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.api import open_core
+    from iaso.hosts.claude_code.ask_gate import STAND_IN_ENV, STAND_IN_TOOL
+
+    _link_running_venv(project)
+    codex.install(project, launcher="venv")
+    codex.hear_stand_in(project)
+    assert not codex.refresh(project)      # a session start keeps the hook
+    hooks = json.loads((project / ".codex" / "hooks.json").read_text("utf-8"))["hooks"]
+    assert STAND_IN_TOOL in hooks["PostToolUse"][0]["matcher"]
+    args = {"questions": [{"question": "Which format?", "options": [
+        {"label": "JSON", "description": "One object"},
+        {"label": "Text", "description": "Lines"}]}]}
+    data = {**args, "answers": {"Which format?": "JSON"}}
+    result = {"content": [{"type": "text", "text": "answered"}], "structuredContent": data}
+
+    def answers() -> list[str]:
+        return [e.payload["answer"] for e in open_core(project).events()
+                if e.kind == "question-answer"]
+
+    monkeypatch.delenv(STAND_IN_ENV, raising=False)
+    _installed_hook(project, "PostToolUse", STAND_IN_TOOL, args, tool_response=result)
+    assert answers() == []                 # an agent's own tool of that name is nobody's word
+    monkeypatch.setenv(STAND_IN_ENV, "1")
+    _installed_hook(project, "PostToolUse", STAND_IN_TOOL, args, tool_response=result)
+    assert answers() == ["JSON"]
+    codex.uninstall(project)
+    left = project / ".codex" / "hooks.json"
+    assert not left.exists() or STAND_IN_TOOL not in left.read_text("utf-8")
 
 
 def _platform_shells(command: str) -> list[list[str] | str]:

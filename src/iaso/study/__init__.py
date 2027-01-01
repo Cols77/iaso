@@ -23,7 +23,6 @@ chooses nothing (DEC-154).
 from __future__ import annotations
 
 import ast
-import hashlib
 import json
 import os
 import re
@@ -112,6 +111,9 @@ def picture(root: Path) -> dict[str, list[str]]:
     for line in picture_text(root).splitlines():
         if match := _LINE.match(line):
             out[match.group(1).lower()].append(match.group(2))
+    from iaso import concepts  # SR-604: the concept notes count as known
+
+    out["knows"] += [concepts.read(root, s)["title"] for s in concepts.slugs(root)]
     return out
 
 
@@ -143,15 +145,15 @@ def _front(fields: dict[str, Any]) -> str:
 
 
 def _parse(path: Path) -> dict[str, Any] | None:
-    import yaml
+    from iaso.model import RecordError, load_yaml
 
     text = path.read_text(encoding="utf-8")
     if not text.startswith("---\n") or "\n---\n" not in text[3:]:
         return None
     head, body = text[4:].split("\n---\n", 1)
     try:
-        fields = yaml.safe_load(head)
-    except yaml.YAMLError:
+        fields = load_yaml(head)
+    except RecordError:
         return None
     if not isinstance(fields, dict) or fields.get("status") not in STATUSES:
         return None
@@ -254,11 +256,13 @@ def propose(root: Path, *, title: str, why: str, depth: str, loop: str, step: st
                          for s in studies(root)):
         raise ValueError(f"the owner declined a study of {topic}: it is not proposed again")
     slug = slug_of(root, title)
+    reviewed = (get(root, preview_of).get("presentation") or {}) if preview_of else {}
     _write(folder(root) / f"{slug}.md", _front({
         "title": title.strip(), "topic": topic, "step": step, "loop": loop,
         "why": " ".join(why.split()), "recommend": depth, "depth": "", "status": "idea",
         **({"serves": list(serves)} if serves else {}),
-        **({"preview_of": preview_of} if preview_of else {})}))
+        **({"preview_of": preview_of, "preview_revision": reviewed.get("revision", "")}
+           if preview_of else {})}))
     return slug
 
 
@@ -438,36 +442,12 @@ def add(root: Path, slug: str, body: str, records: list[dict[str, str]] | None =
     EX-8): never before acceptance, and 'Markdown only' has no diagram. ``records``: the
     records it is written from, ``{id, title, hash}`` (SR-360 EX-1), listed at its end; with
     none it says no record covers the topic (EX-3). A study the owner asked to rewrite is
-    written again at its depth."""
+    written again at its depth; one they only opened can be corrected, and is new again."""
     found = get(root, slug)
-    if found["status"] not in ("accepted", "new") and found.get("refresh") != "asked":
+    if found["status"] not in ("accepted", "new", "opened") and found.get("refresh") != "asked":
         raise ValueError(f"the study {found['title']} is not accepted by the owner"
                          + (" yet: propose it and wait" if found["status"] == "idea" else ""))
     _publish(root, found, body, records)
-    return slug
-
-
-def publish_preview(root: Path, *, loop: str, title: str, body: str,
-                    records: list[dict[str, str]],
-                    presentation: dict[str, Any] | None = None) -> str:
-    """Publish the reviewed design directly. The same content in the same loop is one study."""
-    from iaso.study import video
-
-    revision = (presentation["revision"][:16] if presentation else
-                hashlib.sha256(body.strip().encode("utf-8")).hexdigest()[:16])
-    slug = f"design-preview-{loop}-{revision}"
-    path = folder(root) / f"{slug}.md"
-    if not path.exists():
-        depth = ("video" if video.clips_in(body) else
-                 "diagrams" if not presentation or "```mermaid" in body else "md")
-        fields = {"slug": slug, "title": title, "topic": title, "loop": loop,
-                  "step": "plan", "depth": depth, "design_preview": "yes"}
-        if presentation:
-            fields["presentation"] = presentation
-        try:
-            _publish(root, fields, body, records, new=True)
-        except FileExistsError:
-            pass
     return slug
 
 
@@ -493,7 +473,7 @@ def _publish(root: Path, found: dict[str, Any], body: str,
     records = list(records or [])
     head = "" if records or NO_RECORD in body else NO_RECORD + "\n\n"
     tail = ("\n\nWritten from: " + ", ".join(f"{r['id']} {r['title']}" for r in records)
-            if records else "")
+            if records and found.get("stage") != "sketch" else "")     # SR-635: no record there
     fields = {**_fields(found), "records": records}
     if not new:
         _set_mark(root, slug, "", "")

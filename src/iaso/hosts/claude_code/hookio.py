@@ -227,8 +227,10 @@ def log_error(root: Path | None, name: str, detail: str) -> None:
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         with path.open("a", encoding="utf-8", newline="\n") as handle:
             handle.write(f"--- {stamp} iaso hook {name}\n{detail.rstrip()}\n")
-    except OSError:
-        pass
+    except OSError as exc:      # a folder that cannot be written: the reason is lost otherwise
+        last = (detail.strip().splitlines() or [""])[-1]
+        print(f"iaso hook {name}: {last} (errors.log cannot be written: {exc})",
+              file=sys.stderr)
 
 
 PROFILE_ENV = "IASO_HOOK_PROFILE"

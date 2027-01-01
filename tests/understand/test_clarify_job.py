@@ -76,7 +76,7 @@ def test_sr131_ex2_one_blocking_choice_the_rest_assumptions(
 @pytest.mark.parametrize("n", [2, 3, 5])
 def test_sr223_ex15_every_blocking_gap_is_asked_at_once_never_a_card_or_spec_session(
         repo: Path, engine_standins: Any, n: int) -> None:
-    """SR-223 EX-15: two or more gaps with no better-supported option are all asked in the
+    """SR-223 EX-15: two or more gaps whose answers change what gets built are all asked in the
     same turn with the question tool; no card, no spec session, no limit per turn."""
     gaps = [_gap(f"g{i}", f"Question number {i}?", blocking=True) for i in range(1, n + 1)]
     core, _ = _asked("rebuild the billing system",
@@ -85,6 +85,15 @@ def test_sr223_ex15_every_blocking_gap_is_asked_at_once_never_a_card_or_spec_ses
     assert [q["question"] for q in clarify.gap_questions(core, SESSION)] == [
         f"Question number {i}?" for i in range(1, n + 1)]
     assert not gate.is_closed(repo, SESSION)
+
+
+def test_sr223_ex10_ex11_ex25_what_changes_the_result_is_asked_the_rest_assumed() -> None:
+    from iaso.understand import agents
+
+    told = " ".join(agents.load("clarify").split())
+    assert "Every gap is asked: set its `blocking` to true" in told
+    assert "`assumptions` holds only details whose answer changes nothing" in told
+    assert "A gap you can recommend on is an assumption" not in told
 
 
 def test_sr223_ex15_a_gap_the_owner_answered_is_not_asked_again(
@@ -147,15 +156,14 @@ examples:
 """
 
 
-def test_sr225_ex1_a_flagged_request_keeps_the_gate_closed_naming_the_example(
+def test_sr225_ex1_a_flagged_request_opens_the_gate_once_checked(
         repo: Path, engine_standins: Any, write_record) -> None:
     write_record(repo, SR1)
     text = "make add subtract instead"
     _flag(repo, text)
     answer = {"intent": "yes", "topic": "add", "readback": {"proposal": "make add subtract"}}
     _asked(text, answer, repo, engine_standins)
-    state = gate.state(repo, SESSION)
-    assert state.state == "closed" and state.reason == "intent change: SR-001 EX-1"
+    assert not gate.is_closed(repo, SESSION)
 
 
 def test_sr225_ex7_a_flagged_question_never_closes_the_gate(

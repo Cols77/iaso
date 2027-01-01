@@ -45,15 +45,26 @@ def _write(root: Path | str, intent: str, stage: str) -> None:
     held = _state(root, intent)
     _chmod(root, held.get("fingerprint") or {}, True)   # SR-591: unfreeze, then
     fingerprint = _frozen_files(root, stage)            # freeze this stage's
-    _chmod(root, fingerprint, False)
+    if not (free := relaxed(root)):
+        _chmod(root, fingerprint, False)
     tmp = path.with_suffix(".tmp")
     # a loop (re)starting at clarify is named by its caller, "" until its intent is known: a
     # second loop in this work copy never inherits the first one's name (SR-589)
     name = intent if stage == "clarify" else intent or held.get("intent") or ""
     tmp.write_text(json.dumps({"intent": name, "stage": stage,
-                               "root": str(Path(root).resolve()), "fingerprint": fingerprint}),
+                               "root": str(Path(root).resolve()), "fingerprint": fingerprint,
+                               **({"relaxed": True} if free else {})}),
                    encoding="utf-8")
     tmp.replace(path)
+
+
+def rename(root: Path | str, old: str, new: str) -> None:
+    """The loop goes on under ``new``, the intent that replaces ``old``; nothing else moves."""
+    path, held = _file(root), _state(root, "")
+    if held.get("intent") == old:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({**held, "intent": new}), encoding="utf-8")
+        tmp.replace(path)
 
 
 def is_work_copy(root: Path | str) -> bool:
@@ -61,14 +72,19 @@ def is_work_copy(root: Path | str) -> bool:
     return (Path(root) / ".git").is_file()
 
 
-def close(root: Path | str) -> None:
-    """SR-589 EX-5: the branch landed: the loop closes and every lock in its copy lifts."""
+def close(root: Path | str, *, landed: bool = True) -> None:
+    """SR-589 EX-5: the branch landed: the loop closes and every lock in its copy lifts. A
+    dropped loop (``landed`` false) lifts them too, and leaves the other loops their levels."""
     try:
         path = _file(root)
     except RuntimeError:
         return
     _chmod(root, _state(root, "").get("fingerprint") or {}, True)
     path.unlink(missing_ok=True)
+    if landed:
+        from iaso import levels
+
+        levels.clear_loop(root)
 
 
 def own_write(root: Path | str, path: Path, data: bytes) -> None:
@@ -88,7 +104,8 @@ def own_write(root: Path | str, path: Path, data: bytes) -> None:
     try:
         path.write_bytes(data)
     finally:
-        _chmod(root, [rel], False)
+        if not state.get("relaxed"):   # as the stage left its files, whoever writes this one
+            _chmod(root, [rel], False)
     state.setdefault("fingerprint", {})[rel] = hashlib.sha1(data).hexdigest()
     stage_file = _file(root)
     tmp = stage_file.with_suffix(".tmp")
@@ -113,7 +130,9 @@ def advance(root: Path | str, intent: str) -> str:
     if now is None or now == "proven":
         raise ValueError(f"{intent} has no stage after {now}")
     changed = check_fingerprint(root, intent)
-    if changed:
+    # changes made while the lock let them through never hold the gate, even once it blocks again
+    held = _state(root, intent)
+    if changed and not (relaxed(root) or held.get("relaxed") or held.get("warned")):
         if now == "clarify":
             # nothing is earlier to reopen to: the changes (a merge of main, a lock file a
             # tool rewrote, a new file) are reported once and the fingerprint is taken again,
@@ -260,6 +279,26 @@ def _chmod(root: Path | str, rels: Iterable[str], writable: bool) -> None:
             path.chmod(mode | 0o200 if writable else mode & ~0o222)
         except OSError:
             pass
+
+
+def relaxed(root: Path | str) -> bool:
+    """A stage's lock refuses nothing here (``levels``, guard.stage)."""
+    from iaso import levels
+
+    return levels.level("guard.stage", root) != levels.BLOCK
+
+
+def let_through(root: Path | str) -> None:
+    """The lock refuses nothing any more: the files it made read-only become writable, and what
+    changes from now on never holds this stage's gate."""
+    state = _state(root, "")
+    if not state.get("stage") or state.get("relaxed") or state.get("warned"):
+        return
+    _chmod(root, state.get("fingerprint") or {}, True)
+    path = _file(root)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({**state, "warned": True}), encoding="utf-8")
+    tmp.replace(path)
 
 
 def frozen(root: Path | str, rel: str) -> str:

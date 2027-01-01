@@ -178,7 +178,7 @@ def test_ex5_a_fast_forward_starts_the_landing(repo: Path,
 
     started: list[tuple[str, str, bool]] = []
     monkeypatch.setattr(landing, "spawn",
-                        lambda root, h, b, checked: started.append((h, b, checked)))
+                        lambda root, h, b, checked=False: started.append((h, b, checked)))
     run_git(repo, "config", "iaso.mergeHold", "false")
     sha, before = land_branch(repo, lambda root: docs(root, "x.txt"), ff=True)
     assert run_post_merge(repo) == 0
@@ -379,6 +379,21 @@ def test_ex3_an_ended_session_folder_holding_a_waiting_question_stays(repo: Path
     assert landing.ended_sessions(repo, "s-own") == ["done"]
     assert ((sessions / "asked" / "judge_questions.json").exists()
             and not (sessions / "done").exists())
+
+
+@pytest.mark.sr("SR-338")
+def test_ex6_an_ended_session_folder_holding_an_unfinished_loop_stays(repo: Path) -> None:
+    """report-b4716be7: the landing deleted the loop with the folder."""
+    sessions = repo / ".iaso" / "session"
+    built = {"clarify": {"state": "passed"}, "build": {"state": "passed"}}
+    for name, loop in (("open", {"stages": {"clarify": {"state": "passed"}}}),
+                       ("built", {"stages": built}),
+                       ("moved", {"stages": {}, "handed_to": "s-new"})):
+        (sessions / name / "intent").mkdir(parents=True)
+        (sessions / name / "ended.json").write_text("{}", encoding="utf-8")
+        (sessions / name / "intent" / "a.json").write_text(json.dumps(loop), encoding="utf-8")
+    assert landing.ended_sessions(repo, "s-own") == ["built", "moved"]
+    assert (sessions / "open" / "intent" / "a.json").exists()
 
 
 @pytest.mark.sr("SR-296", "SR-377")

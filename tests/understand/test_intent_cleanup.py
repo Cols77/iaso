@@ -10,6 +10,7 @@ import pytest
 from iaso.api import open_core
 from iaso.capture import proof
 from iaso.understand import cmd_intent, files
+from understand.fakes import agree_plan
 from understand.test_intent_loop import DIGEST, SESSION, _findings, _run, intent  # noqa: F401, F811
 
 pytestmark = pytest.mark.sr("SR-308")
@@ -19,6 +20,7 @@ def _passed_plan(intent: Path, tmp_path: Path) -> tuple[Path, Path]:
     clarify, plan = _findings(tmp_path, "low"), tmp_path / "plan.json"
     plan.write_text(Path(clarify).read_text(encoding="utf-8"), encoding="utf-8")
     _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", clarify)
+    agree_plan(intent, SESSION)
     _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", str(plan))
     return Path(clarify), plan
 

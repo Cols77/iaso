@@ -196,3 +196,14 @@ def test_the_check_run_by_hand_lists_and_holds_a_new_freeze_path(repo: Path, cap
     said = capsys.readouterr().out
     assert "new freeze path tests/mine: the owner's word does not cover it" in said
     assert command[0] != "merge-check" or (code == 1 and "nothing holds" not in said)
+
+
+def test_where_the_check_only_warns_the_commit_goes_on_and_is_told(hooked: Path) -> None:
+    from iaso import levels
+
+    levels.machine_file().parent.mkdir(parents=True, exist_ok=True)
+    levels.machine_file().write_text("merge.owner-words: warn\n", encoding="utf-8")
+    _write(hooked, ENTRY.format(n=1), json.dumps(_entry()) + "\n")
+    done = _commit(hooked)
+    assert done.returncode == 0 and "only a hint" in done.stdout + done.stderr
+    assert levels.counts(hooked)["merge.owner-words"]["warn"] == 1

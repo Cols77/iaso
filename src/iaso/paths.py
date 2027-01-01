@@ -33,10 +33,18 @@ def state_dir(root: Path) -> Path:
 def holds_records(candidate: Path) -> bool:
     """Whether ``candidate``'s ``.iaso/`` is a repository's. iaso's own home (``~/.iaso``: the
     plugin's environments under ``env/`` and ``current.json``) never is, whatever else was
-    left in it, so a folder under the user's home is never taken for an adopted repository."""
+    left in it, so a folder under the user's home is never taken for an adopted repository.
+    Nor is one holding only what a session leaves where nothing was set up: its session files,
+    log and cache (``/tmp/.iaso``); setting up writes ``config.yaml``."""
     iaso = state_dir(candidate)
     if not iaso.is_dir():
         return False
+    try:
+        held = {p.name for p in iaso.iterdir()}
+        if held and held <= {"session", "log", "cache"}:
+            return False
+    except OSError:
+        pass            # it is there and cannot be listed: what it was taken for until now
     return not ((iaso / "env").is_dir() or (iaso / "current.json").is_file())
 
 

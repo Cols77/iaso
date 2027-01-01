@@ -4,6 +4,7 @@ revoke and relay are refused as gone (SR-210)."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 from collections.abc import Callable
 from datetime import UTC
@@ -149,11 +150,43 @@ def _ponytail_line() -> list[str]:
     return [] if any(str(k).split("@")[0] == "ponytail" for k in plugins) else [PONYTAIL_LINE]
 
 
+def _git_refuses(root: Path) -> str:
+    """Git's own words when it will not work in ``root`` (a folder another user owns: "dubious
+    ownership", with the command that allows it), else ""."""
+    import subprocess
+
+    try:
+        done = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=root, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return str(exc)
+    return done.stderr.strip() if done.returncode else ""
+
+
+def _git_summary(root: Path) -> list[str]:
+    """What init changed in git, in one line (report-ebbc0d63: it was not said)."""
+    from iaso.boundary import premerge
+    from iaso.present import owner_text
+
+    names = [name for name in ("pre-commit", "commit-msg", "prepare-commit-msg", "post-commit",
+                               "pre-merge-commit", "post-merge", "pre-push")
+             if (path := premerge.hook_path(root, name)).is_file()
+             and f"# iaso {name} hook" in path.read_text(encoding="utf-8", errors="replace")]
+    no_ff = (owner_text.INIT_GIT_NO_FF.format(branch=premerge.default_branch_of(root))
+             if premerge.ff_hold_state(root) else "")
+    return [owner_text.INIT_GIT.format(hooks=", ".join(names), no_ff=no_ff)] if names else []
+
+
 def cmd_init(command: str, argv: list[str]) -> int:
     parser = _parser(command, "Adopt this repository: create .iaso/ (idempotent).")
     args = parser.parse_args(argv)
     root = resolve_root(args.root)
     is_git = (root / ".git").exists()
+    if is_git and (refused := _git_refuses(root)):
+        from iaso.present import owner_text
+
+        print(owner_text.INIT_GIT_REFUSED.format(said=refused), file=sys.stderr)
+        return 1
     edited = _scaffold_edited(root) if is_git else None
     changed = init_repo(root)
     if edited is not None:
@@ -185,6 +218,8 @@ def cmd_init(command: str, argv: list[str]) -> int:
 
         kept = [line for line in git_lines if "was kept" in line or "not installed" in line]
         summary = [owner_text.INIT_DONE if is_git else owner_text.INIT_NO_GIT] + kept
+        if len(git_lines) > len(kept):
+            summary += _git_summary(root)
         if changed or git_lines:
             summary.append(owner_text.INIT_RESTART)
         from iaso.config import load_config
@@ -246,7 +281,7 @@ def cmd_link(command: str, argv: list[str]) -> int:
         return 1
     for ex, test in live:  # SR-164: print only, never refuse
         print(f"iaso: {target.record}/{ex} is still verified by {test}: retire the test too "
-              f"(iaso unlink; drop it when it covers nothing else), DEC-065")
+              f"(iaso unlink; drop it when it covers nothing else)")
     pin = link.pin
     data = {"link": link.id, "kind": link.kind, "target": args.target,
             "pin": None if pin is None else {"from": pin.source, "to": pin.target}}
@@ -310,6 +345,8 @@ def cmd_repin(command: str, argv: list[str]) -> int:
     parser = _parser(command, "Refresh link pins (and pin unpinned links). Never confirms.")
     parser.add_argument("selector", nargs="?", help="link id (SR-003#2) or record ID")
     parser.add_argument("--all-stale", action="store_true", help="every stale or unpinned link")
+    parser.add_argument("--branch", action="store_true",
+                        help="every link this branch made stale, each as with --after-tests")
     parser.add_argument("--after-tests", action="store_true",
                         help="rerun the linked tests and repin only when they pass and a model "
                              "judges the meaning unchanged; refuses otherwise")
@@ -320,9 +357,12 @@ def cmd_repin(command: str, argv: list[str]) -> int:
     parser.add_argument("--note", default="",
                         help="kept with a plain repin; refused with --after-tests")
     args = parser.parse_args(argv)
-    if not args.selector and not args.all_stale:
-        parser.error("name a link id, a record ID, or --all-stale")
-    if args.after_tests and (not args.selector or args.all_stale):
+    if args.branch and (args.selector or args.all_stale):
+        parser.error("--branch takes no link, record ID or --all-stale")
+    if not args.selector and not args.all_stale and not args.branch:
+        parser.error("name a link id, a record ID, --branch, or --all-stale")
+    args.after_tests = args.after_tests or args.branch
+    if args.after_tests and not args.branch and (not args.selector or args.all_stale):
         parser.error("--after-tests takes one link id or record ID")
     if args.after_tests and args.note:
         parser.error("--note is not used with --after-tests")
@@ -330,18 +370,25 @@ def cmd_repin(command: str, argv: list[str]) -> int:
     refused: list[tuple[str, str]] = []
     would: list[tuple[str, str]] = []
     diagnoses: list[dict[str, Any]] = []
+    changes: list[dict[str, Any]] = []
     try:
         if args.after_tests:
             from iaso.heavy import heavy
 
             with heavy(core.root, "iaso repin --after-tests"):
                 from iaso import stale
+                from iaso.boundary.premerge import branch_stale
 
-                outcome = repin_after_tests(   # DEC-668: own links only are the session's
-                    core, args.selector, dry_run=args.dry_run,
-                    own=stale.own_links(core, stale.current_session(core.root)))
-            changes, refused, would = outcome.changes, outcome.refused, outcome.would
-            diagnoses = outcome.diagnoses
+                own = stale.own_links(core, stale.current_session(core.root))   # DEC-668
+                # one link at a time: a failing test refuses only the links it covers, and
+                # tests that passed for one link are reused for the next
+                for selector in ([r.link for r in branch_stale(core)] if args.branch
+                                 else [args.selector]):
+                    outcome = repin_after_tests(core, selector, dry_run=args.dry_run, own=own)
+                    changes += outcome.changes
+                    refused += outcome.refused
+                    would += outcome.would
+                    diagnoses += outcome.diagnoses
         else:
             changes = repin(core, args.selector, all_stale=args.all_stale, note=args.note,
                             dry_run=args.dry_run)
@@ -557,13 +604,13 @@ def auto_approve_line(core, *, quiet: bool = False) -> str | None:
         return None
 
 
-def _awareness_section(args: argparse.Namespace) -> list[str]:
+def _awareness_section(core: Any, asked: Any = None) -> list[str]:
     """sp6 9.4 (SR-078): every record other worktrees and branches are changing, with the
     worktree paths, and other branches' intent in flight."""
     try:
         from iaso.awareness.lines import status_section
 
-        return status_section(_core(args))
+        return status_section(core, asked)
     except Exception:  # noqa: BLE001 - awareness is advisory
         return []
 
@@ -587,12 +634,18 @@ def cmd_status(command: str, argv: list[str]) -> int:
     parser = _parser(command, "Counts, drift, what awaits you and the judge's approvals.")
     args = parser.parse_args(argv)
     core = _core(args)
+    try:
+        from iaso.awareness.scan import ask_uncommitted
+
+        asked = None if args.as_json else ask_uncommitted(core)
+    except Exception:  # noqa: BLE001 - awareness is advisory
+        asked = None
     data = status_data(core)
     if args.as_json:
         try:
             from iaso.awareness.lines import status_data as elsewhere
 
-            rows = elsewhere(_core(args))
+            rows = elsewhere(core)
             data.update(elsewhere=rows["overlaps"], elsewhere_unlinked=rows["unlinked"],
                         elsewhere_unread=rows["unread"],
                         elsewhere_inflight=rows.get("inflight", []))
@@ -645,11 +698,11 @@ def cmd_status(command: str, argv: list[str]) -> int:
         lines.append("verification: no full verification pending")
     if data["auto_approve"]:
         lines.append(data["auto_approve"])
-    lines += _oldest_question_line(Path(_core(args).root))
-    lines += _awareness_section(args)
+    lines += _oldest_question_line(Path(core.root))
+    lines += _awareness_section(core, asked)
     from iaso.landing import board_lines
 
-    lines += board_lines(Path(_core(args).root))
+    lines += board_lines(Path(core.root))
     emit(lines + _ponytail_line(), False)
     return 0
 
@@ -858,7 +911,9 @@ def run(command: str, argv: list[str]) -> int:
     from iaso import log
 
     try:
-        with log.live_only(command in log.LIVE_COMMANDS):  # SR-376: no archive segment
+        # SR-376: no archive segment; status, which logs nothing, reads the other checkouts once
+        with log.live_only(command in log.LIVE_COMMANDS), \
+                log.still_reads() if command == "status" else contextlib.nullcontext():
             return handler(command, argv)
     except SystemExit as exc:  # argparse usage errors and --help
         code = exc.code

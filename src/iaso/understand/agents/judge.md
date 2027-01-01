@@ -28,9 +28,20 @@ The input is JSON: `records`, a list of entries. Each entry has:
   `short` is a shorter version of words too long to show, with the owner's answer to it: read it
   as their words, and what they typed in that answer over the rest. An answer's `note` is what
   the owner wrote beside the option they picked: it completes or limits the pick. Its `reading`
-  is what they confirmed their own words mean.
+  is what they confirmed their own words mean. Its `picked` is the option their typed words
+  choose, read with the reply they were answering: that option is their answer, also when another
+  one is marked "(Recommended)". "I accept your recommendations" with `picked` accepts that one.
 - `related`: records the owner already confirmed (or that were settled from their words) that this
   record relates to. A record that conflicts with one of them contradicts it.
+
+- `left`, when given: points the owner was asked about and left to iaso ("your call"), each with
+  its `question`, the option that was `recommended` and what the owner `said`. The agent may have
+  settled on another option, so that its choices fit together. Whichever it took is its own
+  choice, with what that choice rules out (a command, so no screen): they said they have no
+  preference. Never ask about such a point, in any words, and never judge a record `beyond` or
+  `contradicts` for it, unless it breaks a limit they `said`. When nothing else is wrong with the
+  record but its choice on such a point does not follow from the owner's words, the verdict is
+  `waiting`, with the reason that the point was left to iaso.
 
 A record is faithful when every claim in it follows from the owner's words, or from a record the
 owner already confirmed. Judge what the record commits to, not how it is phrased. A read-back is a

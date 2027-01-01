@@ -142,3 +142,16 @@ def test_a_conditional_answer_worded_as_a_label_is_not_that_label():
     (got,) = rpc(Hedging("Yes, I saw it working"), call(PROOF))
     answer = got["result"]["structuredContent"]["answers"]["Did you see it working?"]
     assert answer != "Yes, I saw it working" and "condition" in answer
+
+
+@pytest.mark.sr("SR-346")
+def test_the_run_reads_back_each_question_and_its_answer(tmp_path):
+    from iaso.evaluate import run
+
+    server = ask_server.AskServer(CONFIG, Owner("yes"), tmp_path / ask_server.ASKED)
+    assert run._asked(tmp_path) == []
+    server.handle(call(QUESTIONS))
+    server.handle(call(QUESTIONS))
+    (first, second) = run._asked(tmp_path)
+    assert first == second == {"question": "Cache the pages or not?\n- yes: faster\n- no",
+                               "answer": "yes"}

@@ -12,7 +12,9 @@ plugin's hooks), else ``~/.iaso``. Standard library only."""
 
 from __future__ import annotations
 
+import contextlib
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 NOT_SET_UP = {
@@ -35,6 +37,45 @@ def iaso_home() -> Path:
         if value:
             return Path(value)
     return Path.home() / ".iaso"
+
+
+_before: dict[str, str | None] | None = None   # git's environment before ``repo_hooks_off``
+
+
+@contextlib.contextmanager
+def repo_hooks_off() -> Iterator[None]:
+    """No git command of this process runs a hook script or the file watcher (core.fsmonitor)
+    of the repository: an agent can write either in the work tree, ``git status`` runs what it
+    finds there, and a host's hook runs outside the agent's sandbox (report-e3111f7f). Set in
+    the environment, so no call can miss it; ``repo_hooks_env`` is the way out."""
+    global _before
+    if _before is not None:
+        yield
+        return
+    count = os.environ.get("GIT_CONFIG_COUNT", "")
+    n = int(count) if count.isdigit() else 0
+    added = {f"GIT_CONFIG_KEY_{n}": "core.hooksPath", f"GIT_CONFIG_VALUE_{n}": os.devnull,
+             f"GIT_CONFIG_KEY_{n + 1}": "core.fsmonitor", f"GIT_CONFIG_VALUE_{n + 1}": "false",
+             "GIT_CONFIG_COUNT": str(n + 2)}
+    _before = {name: os.environ.get(name) for name in added}
+    os.environ.update(added)
+    try:
+        yield
+    finally:
+        for name, value in _before.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        _before = None
+
+
+def repo_hooks_env() -> dict[str, str]:
+    """This process's environment with the repository's hooks as they were before
+    ``repo_hooks_off``: for a child that is not iaso's own git, and to ask git where the hooks
+    are."""
+    env = {**os.environ, **(_before or {})}
+    return {name: value for name, value in env.items() if value is not None}
 
 
 def _slashes(path: str | Path) -> str:

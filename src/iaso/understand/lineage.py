@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from textwrap import shorten
 from typing import Any
 
 from iaso.capture.records import CaptureError
@@ -27,7 +28,7 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
     targets = (existing | {"intent"} | {f"#{n + 1}" for n in range(len(plan.requirements))}
                | {f"decision:{n + 1}" for n in range(len(plan.decisions))})
     out = []
-    for item in raw:
+    for n, item in enumerate(raw, 1):
         if not isinstance(item, Mapping):
             raise CaptureError("each answer link must be a mapping")
         entry = replies.get(str(item.get("source")))
@@ -38,14 +39,25 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
             or target == "intent"
             and not (plan.intent or plan.intent_ref)
         ):
+            wrong = (f"no reply has the source {item.get('source')}" if entry is None else
+                     f"this capture neither adds nor updates the target {target}")
             raise CaptureError(
-                "answer link must name an existing reply and a record in this capture"
+                "answer link must name an existing reply and a record in this capture; "
+                f"link {n}: {wrong}"
             )
         payload = entry.payload
         known_request = payload.get("request")
         if (known_request and known_request != request
                 or not known_request and payload.get("session") != session):
             raise CaptureError("answer link must belong to this request")
+        if payload.get("non_answer") and isinstance(payload.get("reading"), dict):
+            # an unsure reading is nobody's answer (SR-468), and where the owner is not asked to
+            # confirm it the agent was told to decide: say how to go on
+            raise CaptureError(
+                f"this reply cannot support a record: link {n} names a reply iaso's reader was "
+                "not sure of. Drop that answer link and capture without it, and note in one "
+                "line of your reply how you took the owner's words"
+            )
         if (
             payload.get("non_answer")
             or payload.get("proof")
@@ -214,6 +226,25 @@ def request_evidence(core: Any, request: str) -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+def unlinked_lines(core: Any, request: str | None) -> list[str]:
+    """The owner's answers of ``request`` that no record names: the judge sees none of them
+    (SR-613 EX-1), so the capture says which and how to link one. Never linked by guess."""
+    from iaso.understand.premise import reply_text
+
+    if not request:
+        return []
+    said = {e.digest: e.payload for e in core.events_of(("question-answer",))}
+    rows = [(row["source"], said[row["source"]]) for row in request_evidence(core, request)
+            if row["status"] == "unresolved" and row["source"] in said]
+    if not rows:
+        return []
+    return ["iaso: the judge does not see these answers of the owner's, as no record names them. "
+            "Where a record rests on one, capture that record again with `answer_links`; leave "
+            "the others:",
+            *(f'  {source}: "{shorten(str(p.get("question")), 100, placeholder="...")}" -> '
+              f'"{shorten(reply_text(core, p), 100, placeholder="...")}"' for source, p in rows)]
 
 
 def evidence_lines(core: Any, record: Any) -> list[str]:

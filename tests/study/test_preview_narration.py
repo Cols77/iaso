@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from iaso import study
-from iaso.study import video
+from iaso.study import living, video
 
 
 @pytest.mark.sr("SR-495")
@@ -33,9 +33,8 @@ def test_preview_job_places_speech_in_each_caption_cue(repo, tmp_path, monkeypat
         encoding="utf-8",
     )
     monkeypatch.setenv("IASO_VOICE_CMD", f'"{sys.executable}" "{voice}"')
-    slug = study.publish_preview(
-        repo, loop="sample", title="Design preview", body="```video\nflow\n```", records=[]
-    )
+    slug = living.publish(repo, loop="sample", stage="plan", title="Design preview",
+                          body="```video\nflow\n```", records=[])
     board = {"question": "What happens?", "goals": ["First", "Second"], "context": "Preview",
              "beats": [
                  {"shows": "First", "subtitle": "IASO reads this.", "seconds": 1.5},

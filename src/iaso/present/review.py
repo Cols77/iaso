@@ -84,7 +84,7 @@ def _glance(core: Any, scope: set[str] | None) -> list[str]:
 
     lines = ["2. approvals you did not type (a glance; to undo one, say so in conversation, "
              "naming it by its title):"]
-    entries = list(core.log_read("events"))
+    entries = core.events()
     start = 0
     for n, entry in enumerate(entries):
         if entry.kind == "merge-evidence":
@@ -123,12 +123,14 @@ def _changed(core: Any, base: str) -> list[str]:
         return list(changed_paths(core, base)[0])
     except Exception:  # noqa: BLE001 - no such base, or no MERGE lane: the tree's changes
         pass
+    from iaso import gitrun
+
     paths: list[str] = []
     for args in (["diff", "--name-only", "HEAD"],
                  ["ls-files", "--others", "--exclude-standard"]):
         try:
-            out = subprocess.run(["git", *args], cwd=core.root, capture_output=True,
-                                 text=True, timeout=5, check=False)
+            out = gitrun.run(["git", *args], cwd=core.root, capture_output=True,
+                             text=True, timeout=5, check=False)
         except (OSError, subprocess.SubprocessError):
             continue
         if out.returncode == 0:

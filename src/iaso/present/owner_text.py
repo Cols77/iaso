@@ -9,7 +9,7 @@ surface's output passes. Each lane's constants sit under its own heading.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 
 # -- shared: a list in one text line (SR-260 EX-2)
 JOIN_CAP = 10
@@ -36,6 +36,14 @@ ID_UNRESERVED = ("iaso: {ids} is not reserved (no git repository); /iaso merge-f
                  "a collision later")
 ID_BUSY = ("iaso: could not reserve an ID (another session is creating records); try again "
            "in a moment")
+ID_READ_ONLY = ("iaso: nothing was written yet: git cannot write here ({why}). In Codex, whose "
+                "sandbox keeps .git read-only, iaso's hook reserves the IDs before your next "
+                "command: run the same command again. If this line comes back there, that hook "
+                "is not running: ask the owner to trust iaso's hooks in Codex (/hooks), or to "
+                "approve this one command outside the sandbox. Anywhere else, fix the cause in "
+                "brackets first.")
+ID_TOO_MANY = ("iaso: nothing was written: git cannot write here ({why}), and iaso's Codex hook "
+               "reserves at most {most} IDs at once, not {n}: write fewer new records at a time")
 RENUMBERED = ("iaso: {old} \"{title}\" from the merged branch is now {new} ({references} "
               "references in {files} files; {approval}; {commits} commits' trailers mapped)")
 APPROVAL_CARRIED = "the owner's approval carried"
@@ -101,6 +109,12 @@ CARD_SAY = ("  Ask the owner with the question tool ({ours}'s, {theirs}'s, or co
 CARD_SAY_COMBINED = ("  Ask the owner with the question tool ({ours}'s, {theirs}'s, or the "
                      "combined one): file your plain wording of {ic} first (/iaso conflicts "
                      "says how) and ask exactly what is filed; never in prose")
+# where the owner is not asked which version to keep (``levels``, ask.version)
+COMBINE_FIRST = ("The agent first writes one version that keeps everything both ask for; iaso "
+                 "applies it when the judge agrees, and the owner is asked only when it would "
+                 "drop something")
+COMBINED_KEEPS_BOTH = ("iaso: {record} \"{title}\" now holds the combined version: the judge finds "
+                       "it keeps everything both ask for; it is listed at the landing")
 CONFLICTS_HEADER = "intent conflicts wait for your choice (/iaso conflicts):"
 NO_CONFLICTS = "iaso: no intent conflict waits for you"
 # report-6b5d0287: never an all-clear over a pair no judge looked at (early.open_unjudged)
@@ -137,6 +151,10 @@ SUGGESTED = ("iaso: your suggestion on {record} \"{title}\" is put in the confli
 # -- the merge-time check and its hook (10, R17)
 MERGE_HELD = ("iaso: the merge is not recorded yet; once this is settled, say \"finish the "
               "merge\"")
+MERGE_OLD = ('"{branch}" has newer commits than this merge took in, so committing it again changes '
+             "nothing: abort it (git merge --abort), then merge \"{branch}\" again. What is below "
+             "was read from the older commit:")
+MERGE_OLD_HELD = 'iaso: the merge is not recorded yet; abort it and merge "{branch}" again'
 FOREIGN_HOOK = ("iaso: your own pre-merge-commit hook was kept; say \"call iaso from my merge "
                 "hook\" to add it")
 PREMERGE_INSTALLED = ("iaso: merges are checked before git records them (a quick check, no "
@@ -148,18 +166,18 @@ FOREIGN_PREPUSH_HOOK = ("iaso: your own pre-push hook was kept; say \"call iaso 
 COMMIT_HOLD_INSTALLED = ("iaso: merges finished by hand, rebases and cherry-picks get the same "
                          "quick check before git records them")
 PREMERGE_REMOVED = "iaso: merges are no longer checked before git records them"
-PREMERGE_UNCONFIRMED = "  \"{title}\" waits on a judge"   # no command, no id (SR-267)
-# SR-260 (DEC-252): listed, never held on
-PREMERGE_WAITING_HEADER = ("{n} requirement{s} this merge touches wait{v} on a judge (listed; "
-                           "this does not hold the merge):")
-PREMERGE_UNDECLARED_HEADER = ("files changed without a requirement that declares them (listed; "
-                              "this does not hold the merge):")
 # SR-260 (DEC-252, DEC-256, DEC-257): what holds a merge besides conflicts and integrity
 PREMERGE_QUESTIONS_HEADER = "questions wait for you{held}:"
 PREMERGE_SETS_HEADER = ("records this merge changes in a set that needs the judge's approval "
-                        "(they hold the merge):")
+                        "({held}):")
 PREMERGE_SET = "  \"{title}\" waits for the judge to approve: {waiting}"
 PREMERGE_HELD = "they hold the merge"   # DEC-271: only a merge into the default branch
+# SR-260 EX-36: a branch checked against the default branch is told what its landing holds on
+PREMERGE_WILL_HOLD = "they will hold the landing, not this check"
+PREMERGE_UNTRACED_PREVIEW_HEADER = ("source no requirement owns (it will hold the landing, not "
+                                    "this check):")
+PREMERGE_TESTS_PREVIEW_HEADER = "test evidence (it will hold the landing, not this check):"
+PREMERGE_LANDING_HELD = "nothing holds this check; the landing will be held on what follows"
 PREMERGE_QUESTION = ("  a question waits for you on \"{title}\"; the agent asks it with the "
                      "question tool in exactly these words: \"{question}\" (options: {options})")
 PREMERGE_FAILING_HEADER = ("acceptance tests this merge can affect have no passing run on the "
@@ -177,13 +195,16 @@ PREMERGE_FULL_COMMANDS = ("    at a terminal: {cli} tests run --full in the fold
                           "waive --merge {merging} --reason \"<why>\" waives it for this "
                           "change; then merge again")
 PREMERGE_REGRESSION = "  {test} passed before and now fails (it holds the merge)"
-PREMERGE_CLAIMS_UNREADABLE_HEADER = ("the claims check could not read everything (listed; this "
-                                     "does not hold the merge):")
 PREMERGE_FAILING = "  \"{title}\": {test} ({state})"
 PREMERGE_PROOFS_HEADER = ("what this merge delivers into {into} is not proven yet (it holds the "
                           "merge):")
 PREMERGE_PROOFS_PREVIEW_HEADER = ("what this branch will deliver into {into} is not proven yet "
                                   "(it will hold the landing, not this check):")
+PREMERGE_PROOFS_FAILED = "  checked and not passed ({n}):"
+PREMERGE_PROOF_FAILED = "    \"{title}\": {reason}"
+PREMERGE_PROOFS_UNCHECKED = "  not checked yet ({n}):"
+PREMERGE_PROOFS_ASK = ("  a question to the owner about this landing states both numbers: "
+                       "{failed} checked and not passed, {unchecked} not checked yet")
 PREMERGE_PROOF_NOT_SHOWN = ("  \"{title}\": its proof is not shown working yet; the agent shows "
                             "it, then asks you whether you saw it working")
 PREMERGE_PROOF_NOT_CONFIRMED = ("  \"{title}\": you have not said you saw it working; the agent "
@@ -191,8 +212,6 @@ PREMERGE_PROOF_NOT_CONFIRMED = ("  \"{title}\": you have not said you saw it wor
                                 "other wording is not counted")
 PREMERGE_PROOF_EVALUATOR = ("  \"{title}\": {why}; the agent runs the evaluator on {evaluate} "
                             "again and commits its verdict")
-PREMERGE_UNDECLARED = ("  {path} changed without a requirement that declares it; ask the agent "
-                       "to link it to the requirement it serves")
 PREMERGE_STALE_HEADER = ("links this merge leaves stale (repin each once its tests pass; a repin "
                          "that is refused goes to the owner as the judge's question):")
 PREMERGE_VALIDATE_HEADER = ("validate errors in the records (fix each record, or relink a link "
@@ -210,6 +229,7 @@ FOREIGN_COMMIT_HOOK = ("iaso: your own prepare-commit-msg hook was kept; say \"c
                        "and cherry-picks")
 PREMERGE_UNSTAGED_HEADER = "iaso's files changed but are not part of what git will record:"
 PREMERGE_UNSTAGED = "  {path} is left out; say \"{finish}\" to include it"
+PREMERGE_NOW_STAGED = "  {path} was left out; iaso staged it: run the same commit again"
 PREMERGE_OUTSIDE_HEADER = "uncommitted record files in main's checkout, no part of this merge:"
 PREMERGE_OUTSIDE = ("  {path} holds the merge: abort it, have the work that wrote it commit it "
                     "(git add -- {path} && git commit -m \"iaso: records written\" "
@@ -249,6 +269,13 @@ INIT_DONE = ("iaso now follows this repository. It will show what you asked for,
              "tied to it and check merges and pushes.")
 INIT_NO_GIT = ("iaso: this folder is not a git repository, so iaso cannot check merges, pushes "
                "or commits here; run git init, then /iaso:iaso init again")
+INIT_GIT_REFUSED = ("iaso: git will not work in this folder, so nothing was set up. Git says:\n"
+                    "{said}\nPut that right, then run init again")
+INIT_GIT = ("iaso: it changed this repository's own git settings: its checks run at each commit, "
+            "merge and push ({hooks} in the hooks folder), and its records merge by a rule of "
+            "their own{no_ff}. A clone does not have them until iaso is set up there too")
+INIT_GIT_NO_FF = ("; a merge into {branch} now always records a merge commit, it never "
+                  "fast-forwards")
 INIT_RESTART = ("iaso: restart the session once so the new hooks take effect; /iaso:iaso intent "
                 "works after that")
 INIT_GUARD = ("iaso: the agent does not edit the main branch's folder directly; each request is "
@@ -271,7 +298,6 @@ GETTING_READY = ("iaso is getting ready for its first run; it will follow this s
                  "your next message")
 NEEDS_PYTHON = ("iaso needs Python 3.12 on this machine; say 'install what iaso needs' and I "
                 "will set it up")
-OLD_INSTALL = ("iaso is set up here the old way; say 'move iaso to the plugin' to switch")
 IGNORED = ("iaso will stay out of this repository; say 'use iaso here again' to bring it back")
 UNIGNORED = "iaso will offer to follow this repository again"
 MIGRATE_DONE = ("iaso now runs from the plugin here: its old settings and copies are gone, and "
@@ -279,11 +305,10 @@ MIGRATE_DONE = ("iaso now runs from the plugin here: its old settings and copies
 MIGRATE_KEPT = "  kept, because you changed it: {what}"
 MIGRATE_KEPT_SETTINGS = "  kept, because they are yours: your own Claude Code settings"
 MIGRATE_NOTHING = "iaso was not set up here the old way; nothing to move."
+HOOKS_FROM_PLUGIN = ("iaso: the plugin already runs iaso's hooks here, so only git's checks were "
+                     "looked at; nothing was written for Claude Code. If an older setup is still "
+                     "in this project, ask the agent to move it to the plugin.")
 
-
-def conflicts_card(n: int) -> str:
-    """The status card's part for open intent conflicts ("1 conflict awaits you")."""
-    return (CONFLICTS_CARD if n == 1 else CONFLICTS_CARD_MANY).format(n=n)
 
 # -- AWARENESS (sp6 9.4, SR-078): one line per record another worktree or branch changes
 OVERLAP = 'iaso: {id} "{title}" is also being changed on branch {branch}'
@@ -360,12 +385,10 @@ EARLY_APPLIED = ('iaso: {id} "{title}" now holds {chosen}, as you answered befor
                  'began; nothing to ask again (say "finish the merge" to record it)')
 CARD_SETTLED = ("  Already answered by you before work began: {chosen} ({side}'s side); "
                 "nothing to choose again")
-# the state of an early-conflict decision's card (a DEC that asks which version holds)
-EARLY_DEC_STATE = "awaits your choice — {say}"
 EARLY_DRY_RUN = "iaso: nothing recorded (a preview)"
 INFLIGHT_BUSY = ("iaso: could not record this work's intent for the other branches (another "
-                 "session is recording at the same moment); it is retried at the end of the "
-                 "turn")
+                 "session is recording at the same moment, or git cannot write in this shell); "
+                 "it is retried at the end of the turn")
 INFLIGHT_NONE = "intent in flight on other branches: none"
 INFLIGHT_HEADER = "intent in flight on other branches:"
 INFLIGHT_LINE = '  {branch}: "{summary}" ({records})'
@@ -407,6 +430,16 @@ NOT_AN_ANSWER = ('The owner replied to the question "{question}" in their own wo
                  "That is not an answer: nothing was closed and the question stays open. Answer "
                  "what they asked, or make the change they asked for, then ask the same "
                  "question again through the question tool, with that change made.")
+LEFT_TO_AGENT = ('The owner left "{question}" to you: "{said}". Decide it now{best}, never ask it '
+                 "again, and say in one line of your reply what you took, as your choice, not "
+                 "theirs.")
+LEFT_BEST = ', taking what you recommended ("{option}") unless you know better since'
+LEFT_NEEDS_THEM = ('The owner answered "{said}" to "{question}". It stays open: only they can say '
+                   "{why}. Say so in one line of your reply, and do not ask it again now.")
+SEEN_WORKING = "whether they saw it working"
+WHICH_HOLDS = "which version holds"
+LET_THROUGH = "what may be let through"
+LARGER_MODEL = "whether a larger model may run"
 CONFIRM_HEADER = "Your answer"
 CONFIRM_QUESTION = ('You answered "{said}" to the question "{question}" iaso is not sure it '
                     "understood. It reads your answer as: {reading}\n\nIs that what you meant?")
@@ -418,6 +451,10 @@ CONFIRM_ASK = ('The owner replied to the question "{question}" in their own word
                "iaso's reader is not sure what that answers, so nothing was closed yet. Do not "
                "ask the same question again: ask this one now with the question tool, exactly "
                "as given here, nothing added or left out:\n{ask}")
+CONFIRM_DECIDE = ('The owner replied to the question "{question}" in their own words: "{said}". '
+                  "iaso's reader takes it as: {reading}, but is not sure. Decide from their words "
+                  "yourself, note in one line of your reply how you took them, and do not ask "
+                  "them to confirm it.")
 CONFIRM_LATE = ('The owner has answered the question "{question}" since iaso asked how to read '
                 "their earlier reply: that later answer stands, and this one changes nothing.")
 NOTE_ADDED = ('The owner picked "{answer}" for the question "{question}" and wrote beside it: '
@@ -452,6 +489,16 @@ UNKNOWN_SPELLING = ("iaso does not know {word}, so it did nothing with it. iaso 
                     "/iaso <words> (or /iaso:iaso) and its skills as /iaso:<skill>, $<skill> "
                     "or $iaso:<skill>: "
                     "iaso-intent, iaso-clarify, iaso-debug, iaso-records, iaso-study-video.")
+TYPED_WITHOUT_IASO = ("\"{words}\" changed nothing: iaso acts on it only as /iaso {words}, "
+                      "typed as the whole message.")
+TYPED_NOT_DONE = ('Tell the owner: "{words}" did not go through, so nothing changed ({why}). '
+                  "Ask them to type it again; do not do it for them.")
+PROOF_NOT_SHARED = ('The owner\'s yes to "{question}" is logged here, but could not be saved in '
+                    "{folder}, which asked it ({why}). There the proof still counts as not "
+                    "confirmed. Tell the owner, and ask iaso's question once more from that "
+                    "folder.")
+UNDO_WHICH = "/iaso undo needs the number of what to take back, as in /iaso undo {id}. The latest:"
+UNDO_NOTHING = "Nothing iaso confirmed for you can be taken back, so /iaso undo changed nothing."
 AUTO_APPROVE_SWITCHED = "Automatic confirmation is now {state}."
 EVALUATOR_SWITCHED = {
     "always": ("The independent evaluator now checks every proof; "
@@ -461,9 +508,6 @@ AUTO_APPROVE_NOT_YET = "Automatic confirmation is switched on, but not in effect
 BACKLOG_DONE = "{judged} records judged, {questions} questions waiting for you"
 
 # -- JUDGE: the cards, the trial and the summary
-BEYOND_KEEP = "Keep it: this is what I meant"
-BEYOND_DROP = "Drop it"
-BEYOND_REWORD = "Reword it (say how)"
 BACKLOG_STARTED = ("Judging the backlog: {records} records are queued in {jobs} groups; the status "
                    "line shows how far it is.")
 BACKLOG_NOTHING = "Nothing in the backlog is left to judge."
@@ -520,85 +564,15 @@ STALE_HOLD_ENDED = ('iaso held the turn open {n} times for "{title}" and then le
 
 
 # --------------------------------------------------------------------------- SP7 slice 3
-# Cards only at the end of a turn (sp7-realign-sp8 C1, C7, C8; SR-012, SR-116): the kinds the
-# stop hook drew its own way, and what every card shows so the owner can choose without asking
-# back. Titles, never record IDs; no commands.
-
-REGRESSION_ISSUE = "a test that passed before now fails: {what}"
-REGRESSION_FIX = "Fix the code so it passes again"
-REGRESSION_CHANGE = "The test is wrong now: change it (say how)"
-REGRESSION_WAIT = "Leave it failing for now"
-REGRESSION_EVIDENCE = "{test} passed in an earlier run and fails now{note}"
-REGRESSION_TEST_CHANGED = " (the test itself was changed since it passed)"
-REGRESSION_LAST_RUN = " (last run {run})"
-REGRESSION_HIDDEN = ("{test} passed, then failed, and passes now only because the test itself "
-                     "was changed")
-
-# SR-030: a confirmed requirement whose acceptance test changed since the owner confirmed it
-TEST_CHANGED_ISSUE = ("the test that checks it was changed since you confirmed it: {tests}; is "
-                      "the new test right?")
-TEST_CHANGED_SAYS = "What you confirmed: {text}"
-TEST_CHANGED_EXAMPLES = "Cases the test checks: {text}"
-TEST_CHANGED_RESTORE = "Put the test back as you confirmed it"
-TEST_CHANGED_KEEP = "The new test is right: confirm it"
-TEST_CHANGED_LATER = "Leave it for now"
 
 
 CONFLICT_ISSUE = "{ours} and {theirs} changed it in different ways"
-CONFLICT_SIDE = "{side} says: {text}"
 CONFLICT_SUGGESTED = "Suggested: {said}. {why}"
-EARLY_TYPED_CHOOSE = ('To answer, type: /iaso conflict choose "{title}" --take '
-                      "<{branch} | {ours} | both>")
-EARLY_ISSUE = '{branch} says "{theirs}"; {label} says "{ours}"'
 
-# SR-216: why iaso withdrew a stale-link question; logged only, never an owner line (SR-373)
-WITHDRAWN_LINK_CURRENT = "its link is current again"
-WITHDRAWN_LINK_GONE = "its link no longer exists"
 # SR-162: the tidy job's reasons, its step and the line when it could not run
 STEP_TIDYING = "checking your open questions"
-STEP_PUSHBACK = "checking a question the agent sent back"   # SR-362
 STEP_QUESTIONS = "reading the agent's questions to you"   # SR-167
-CARDS_SETTLED = "Settled from your decision: {items}"
 
-
-def settled_counts(counts: Mapping[str, int]) -> str:
-    """How many cards a decision withdrew, repinned or reworded, and how many it could not
-    settle (they stay)."""
-    said = [f"{counts[a]} {word}" for a, word in (("withdraw", "withdrawn"),
-            ("repin", "repinned"), ("reword", "reworded")) if counts.get(a)]
-    if counts.get("stays"):
-        said.append(f"{counts['stays']} could not be settled and stay open")
-    return ", ".join(said)
-# --------------------------------------------------------------------------- SP7 PRESS
-# What a button press on a card answers (sp7-realign-sp8 C3, C6; DEC-032, DEC-034). Titles,
-# never record IDs; no commands.
-BUTTON_ASK_CHANGE = "Ask for a change"
-BUTTON_LEAVE_OPEN = "Leave open"
-PRESS_PREFILL = "Change to '{topic}': "
-PRESS_CONFIRMED = 'You pressed {label}: now confirmed: {titles}.'
-PRESS_REJECTED = 'You pressed {label}: dropped: {titles}.'
-# a trial No (a misreading, SR-124): iaso's reading is marked wrong; the record is not dropped
-PRESS_MISREAD = ("You pressed {label}: iaso's reading of {titles} is marked wrong; the record "
-                 "stays as it is.")
-PRESS_LEFT_OPEN = ('Left open: "{topic}". It stops coming back at the end of each turn until '
-                   "it changes; it stays listed under what awaits you.")
-PRESS_CHANGE = 'Say what to change about "{topic}"; your next message is read against it.'
-PRESS_ANSWERED = 'You pressed {label} on "{topic}".'
-PRESS_CHANGED_SINCE = '"{title}" changed since it was shown; nothing was confirmed.'
-PRESS_ALREADY = '"{topic}" was already answered; nothing changed.'
-PRESS_MODEL_CONFIRMED = ("The owner pressed {label}; now confirmed: {records}. Do not ask "
-                         "again.")
-PRESS_MODEL_REJECTED = "The owner pressed {label}; dropped: {records}."
-PRESS_MODEL_MISREAD = ("The owner pressed {label}; iaso's reading of {records} is marked wrong. "
-                       "The record stays: do not remove or rewrite it.")
-PRESS_MODEL_LEFT_OPEN = ('The owner pressed Leave open on "{topic}". Do not ask about it '
-                         "again until it changes.")
-PRESS_MODEL_CHANGE = ('The owner pressed Ask for a change on "{topic}"; their next message '
-                      "says what to change.")
-PRESS_MODEL_ANSWERED = 'The owner pressed {label} on "{topic}".'
-PRESS_MODEL_CHANGED = ("The owner pressed {label}, but {records} changed since it was shown; "
-                       "nothing was confirmed and the new version is asked again "
-                       "as a fresh question.")
 
 # --------------------------------------------------------------------------- SP7 MOD
 # What iaso's panel adds (SP7 5.1, 5.8; sp7-realign-sp8 C6, C7).

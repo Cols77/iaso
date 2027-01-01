@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
-from fakecommand import system_path
+from fakecommand import system_path, write_command
 
 from iaso import cli
 from iaso.api import open_core
@@ -106,10 +106,8 @@ def test_codex_usage_limit_does_not_file_a_sandbox_defect(core, tmp_path, monkey
     from iaso.understand.dispatch import providers
 
     quota = "ERROR: You’ve hit your usage limit. Try again at 3:03 PM."
-    codex = tmp_path / "bin" / "codex"
-    codex.parent.mkdir()
-    codex.write_text(f"#!/bin/sh\nprintf '%s\\n' '{quota}' >&2\nexit 1\n", encoding="utf-8")
-    codex.chmod(0o755)
+    codex = write_command(tmp_path / "bin", "codex", "import sys\n"
+                          f"sys.stderr.buffer.write({quota!r}.encode())\nsys.exit(1)\n")
     monkeypatch.setattr(proofcheck.runmod, "codex_binary", lambda: str(codex))
     monkeypatch.setattr(providers, "provider_of", lambda *args, **kwargs: ["codex"])
     flagged = []
@@ -126,15 +124,11 @@ def test_codex_usage_limit_does_not_file_a_sandbox_defect(core, tmp_path, monkey
 
 
 def test_evaluator_timeout_is_not_reported_as_a_sandbox_limit(core, monkeypatch) -> None:
-    run = subprocess.run
-
-    def expire_evaluator(argv, *args, **kwargs):
-        if argv[0] == "claude":
-            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
-        return run(argv, *args, **kwargs)
+    def expire_evaluator(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
 
     flagged = []
-    monkeypatch.setattr(subprocess, "run", expire_evaluator)
+    monkeypatch.setattr(proofcheck.runmod.proctree, "run", expire_evaluator)
     monkeypatch.setattr("iaso.debug.flag", lambda root, detail: flagged.append(detail))
 
     rows = proofcheck.evaluate_proofs(core, ["SR-001"], binary="claude", minutes=1)
@@ -159,12 +153,17 @@ def test_sr397_ex7_fresh_session_with_only_the_subject_outside_the_repo(core) ->
 
 def test_sr397_ex8_case_folder_loads_and_iaso_evaluate_case_runs_it(tmp_path, monkeypatch) -> None:
     assert "iaso evaluate case" in proofcheck.BRIEF
+    assert "through every example of every requirement" in proofcheck.BRIEF
     folder = tmp_path / "mycase"
     folder.mkdir()
     (folder / "requests.json").write_text('["hello"]', encoding="utf-8")
     task = tasks.load_case(folder)
     assert (task.name, task.requests, task.agent_brief, task.owner_brief) == \
         ("mycase", ["hello"], "", "")
+    assert not task.design and "empty file named design" in proofcheck.BRIEF
+    (folder / "design").touch()
+    task = tasks.load_case(folder)
+    assert task.design
     seen = []
     monkeypatch.setattr("iaso.evaluate.run.run_task", lambda root, t, **kw: seen.append(t))
     assert cli.main(["evaluate", "case", str(folder), "--root", str(tmp_path)]) == 0
@@ -243,6 +242,32 @@ def test_sr397_ex10_the_sandbox_finds_claude_and_reaches_the_judge(core, tmp_pat
     assert all(key not in text for text in (seen["system"], seen["message"], *kept))
     monkeypatch.setattr(jev, "user_store_path", lambda: tmp_path / "no-key")
     assert "no judge key is set up" in proofcheck.live(core.root, str(claude), {"PATH": "/bin"})
+
+
+@pytest.mark.parametrize("host", ["claude-code", "codex", "hermes"])
+def test_sr397_ex10_the_evaluator_keeps_the_key_variable_the_judge_names(
+        core, tmp_path, monkeypatch, host) -> None:
+    """report-95c8be62: the brief says the judge's key is in the environment; under a name of
+    its own it was removed with the other secrets."""
+    from iaso.capture.configfile import update_section
+    from iaso.evaluate import hermes_host
+
+    update_section(core.root, "judgment", {"backend": "judge",
+                                           "judge": {"credential_env": "TEAM_API_KEY"}})
+    monkeypatch.setenv("TEAM_API_KEY", "sk-team")
+    monkeypatch.setenv("OTHER_KEY", "o")
+    seen = {}
+
+    def sandbox(*args, **kw):
+        seen.update(kw)
+        return {"text": "done", "error": ""}
+
+    monkeypatch.setattr(proofcheck.runmod, "_codex_call", sandbox)
+    proofcheck._evaluate(core.root, "SR-001", "subject", "haiku", 1, sandbox, "claude", host, {},
+                         codex=host == "codex")
+    clean = hermes_host.clean_env if host == "hermes" else proofcheck.runmod._without_secrets
+    got = clean(seen["env"])
+    assert got.get("TEAM_API_KEY") == "sk-team" and "OTHER_KEY" not in got
 
 
 def test_dec471_an_evaluator_that_changes_the_tree_could_not_check(core) -> None:
@@ -928,13 +953,18 @@ def test_5b54fe3b_review_a_dirty_or_uncopyable_tree_is_could_not_check(core, tmp
     fake = Fake()
     row = go(core, ["SR-001"], fake)[0]
     assert "uncommitted changes" in row["summary"] and not fake.calls
+    subprocess.run(["git", "-C", str(core.root), "checkout", "--", "README.md"], check=True)
+    assert proofcheck._uncopied(core.root) == ""
+    (core.root / "new.py").write_text("x = 1\n", encoding="utf-8")    # report-2ac4de3c
+    row = go(core, ["SR-001"], Fake({"SR-001": ("not verified", "it failed")}))[0]
+    assert row["verdict"] == "not verified" and "not committed: new.py" in row["summary"]
+    (core.root / "new.py").unlink()
     ws = tmp_path / "ws"
     ws.mkdir()
     (ws / "tree").mkdir()
     (ws / "tree" / "x").write_text("x", encoding="utf-8")   # clone refuses a non-empty folder
     from iaso.evaluate import run as runmod
 
-    subprocess.run(["git", "-C", str(core.root), "checkout", "--", "README.md"], check=True)
     assert "could not be made" in proofcheck._make_copy(core.root, ws)
     del runmod
 
@@ -980,3 +1010,10 @@ def test_52789cd0_the_evaluator_may_build_and_test_a_non_python_project(tmp_path
         assert "make, cc, gcc" in text
         assert "run only on your copy of the tree in your workspace" in text
         assert "is read-only to you" in text
+
+
+@pytest.mark.sr("SR-397")
+def test_sr397_the_brief_has_a_caught_problem_planted_and_kept_from_the_agent() -> None:
+    assert "plant one in the case" in proofcheck.BRIEF
+    assert "owner.md has the scripted owner" in proofcheck.BRIEF
+    assert "Nothing the agent or the scripted owner reads may name it" in proofcheck.BRIEF

@@ -42,8 +42,9 @@ WHY_DEFAULT = "the check failed"
 # the check finished, yet the gate stays closed with no question: nothing will change by waiting
 WHY_UNSETTLED = "the check finished without a question or a go-ahead"
 READY = "Nothing in your request needs asking. You can start building."
-SHOW_COULDNT = ("The check of the request could not be made ({why}). Say so once in one line and "
-                "work on; nothing is held.")
+WORK_ON = " and work on; nothing is held."
+SHOW_COULDNT = ("The check of the request could not be made ({why}). Say so once in one line"
+                + WORK_ON)
 SHOW_STILL_CHECKING = ("The check of the request is still running. Build nothing yet and run "
                        "clarify --wait again.")
 WAITING = "The check of your request is not finished. Do not build yet."
@@ -53,17 +54,21 @@ ASK_QUESTIONS = ("Ask these {n} questions with the question tool, all at once, n
 REWORD_FIRST = ("{n} of them use iaso's own words (`reword: true`): reword those before asking, "
                 "with no record id or iaso term.")
 UNMATCHED = "Ask these questions as given; the last answer matched none of them."
+READING = ("iaso is still reading the owner's message as an answer to its open questions: ask "
+           "none of them, and run iaso clarify --wait again in a few seconds")
+LEFT_TO_IASO = ('The owner left "{question}" to iaso, which takes: {option}. Build that, and list '
+                "it in your reply as iaso's choice, not theirs.")
+ONE_OF_THEM = ("These choices were recommended one by one. If two of them cannot both hold, build "
+               "only one, make the records say that one alone, and tell the owner in one line "
+               "which you kept.")
 JUDGING = ("iaso's judge is still reading the records in the background; go on with the "
            "work: its questions reach you as text.")
 APPROVED = "approved on your behalf: {title} (judge-approved, {by}, {score})"
-HELD = ("iaso: edits are held ({reason}) because your message \"{fragment}\" may change a "
-        "confirmed record and no intent loop ran for it. Reading, searching, tests and cloud "
-        "runs still work. /iaso intent opens the loop; the owner's /iaso go releases.")
 
 
 @dataclasses.dataclass
 class Outcome:
-    state: str           # ready | ask | couldnt_check | waiting | held
+    state: str           # ready | ask | couldnt_check | waiting
     digest: str = ""
     lines: list[str] = dataclasses.field(default_factory=list)
     questions: list[dict[str, Any]] = dataclasses.field(default_factory=list)
@@ -75,23 +80,6 @@ class Outcome:
 
 
 _BARE_COMMAND = re.compile(r"/\S+")
-
-
-def prompt_fragment(root: Any, session: str, digest: str, width: int = 60) -> str:
-    """The start of the owner message a hold was made for, to name it in the hold's text."""
-    import json
-
-    from iaso.api import open_core
-
-    try:
-        for line in open_core(Path(root)).paths.prompt_lines():
-            entry = json.loads(line)
-            if entry.get("digest") == digest and entry.get("session") == session:
-                text = " ".join(str(entry.get("text") or "").split())
-                return text if len(text) <= width else text[:width].rstrip() + "..."
-    except Exception:  # noqa: BLE001 - the text only names the message
-        pass
-    return "your last message"
 
 
 def latest_prompt(core: Any, session: str | None) -> Mapping[str, Any] | None:
@@ -147,15 +135,6 @@ def _judge_jobs_since(root: Path, session: str, at: str) -> list[Job]:
             and j.created >= at]
 
 
-def _read_jobs_of(root: Path, session: str, digest: str) -> list[Job]:
-    """The read jobs of the owner's message ``digest`` (queued by the prompt hook)."""
-    from iaso.understand import jobs
-
-    return [j for j in jobs.queued(root, session) if j.kind == "read"
-            and isinstance(j.inputs.get("message"), Mapping)
-            and j.inputs["message"].get("digest") == digest]
-
-
 def _approved(core: Any, at: str) -> list[str]:
     """One line per record the judge approved on the owner's behalf since ``at``, by title."""
     index = core.index()
@@ -194,7 +173,7 @@ def _open_questions(core: Any, session: str) -> list[Mapping[str, Any]]:
     (one per principle, SR-361): all asked at once with the question tool, never as prose."""
     from iaso.understand import judge
 
-    gaps = clarify.gap_questions(core, session)
+    gaps = judge.put_to_owner("ask.request", core.root, clarify.gap_questions(core, session))
     keys = {g["key"] for g in gaps}
     return [*gaps, *(q for q in _by_principle(judge.to_ask(core, session))
                      if q.get("key") not in keys)]
@@ -227,6 +206,11 @@ def _judged(core: Any, session: str, digest: str, at: str, turn: str = "") -> Ou
         worker.start_detached(root, session)
     said = [e for e in core.events() if e.kind == "question-answer"
             and e.payload.get("session") == session and e.at >= (turn or at)]
+    from iaso.understand import read
+
+    if read.reading(root, session, digest):     # what it asks may just have been answered
+        worker.start_detached(root, session)
+        return Outcome("waiting", digest, [READING])
     questions = _open_questions(core, session)   # SR-336 EX-2: less study-held
     failed = [j for j in since if j.kind == "judge"    # a failed push-back keeps the question
               and (r := result_of(root, session, j.id)) is not None and r.status == "error"]
@@ -237,7 +221,23 @@ def _judged(core: Any, session: str, digest: str, at: str, turn: str = "") -> Ou
     if questions:
         return _ask(core, session, digest, questions, [e.payload for e in said if e.at >= at])
     return Outcome("ready", digest, [READY, *([JUDGING] if pending else []),
-                                     *_approved(core, at)])
+                                     *_left(core, digest), *_approved(core, at)])
+
+
+def _left(core: Any, digest: str) -> list[str]:
+    """What the owner left to iaso in this message, with what iaso took."""
+    from iaso.understand import judge
+
+    return left_lines([(p["kept"].get("question"), p.get("option"))
+                       for e in core.events() if e.kind == "question-withdrawn"
+                       and (p := e.payload).get("reason") == judge.LEFT
+                       and p.get("source") == digest])
+
+
+def left_lines(taken: list[tuple[Any, Any]]) -> list[str]:
+    """What iaso takes for each ``(question, option)`` the owner left to it."""
+    return [*(LEFT_TO_IASO.format(question=" ".join(str(q or "").split()), option=option)
+              for q, option in taken), *([ONE_OF_THEM] if len(taken) > 1 else [])]
 
 
 def _ask(core: Any, session: str, digest: str, questions: list[Mapping[str, Any]],
@@ -265,7 +265,7 @@ def _with_asks(core: Any, session: str, outcome: Outcome) -> Outcome:
     the ask gate (SR-361 EX-6) holds edits until the agent has asked them."""
     from iaso.api import open_core
 
-    if outcome.state != "ready":
+    if outcome.state not in ("ready", "couldnt_check"):
         return outcome
     questions = _open_questions(open_core(Path(core.root)), session)
     return _ask(core, session, outcome.digest, questions, []) if questions else outcome
@@ -286,13 +286,12 @@ def why_failed(result: JobResult) -> str:
 
 
 def _outcome_from_state(core: Any, session: str, digest: str) -> Outcome:
-    root = Path(core.root)
-    if gate.state(root, session).state == "open":
+    held = gate.state(Path(core.root), session)
+    if held.state == "open":
+        # report-b04c212a: a failed check opened the gate; a rerun never calls that "ready"
+        if held.message_digest == digest and held.reason == clarify.GATE_REASON_COULDNT:
+            return Outcome("couldnt_check", digest, _couldnt_lines(core, WHY_DEFAULT))
         return Outcome("ready", digest, [READY])
-    reason = gate.state(root, session).reason
-    if reason.startswith(gate.INTENT_CHANGE):   # SR-225: the check found a request that changes
-        return Outcome("held", digest, [HELD.format(
-            reason=reason, fragment=prompt_fragment(core.root, session, digest))])
     return Outcome("waiting", digest, [WAITING])
 
 
@@ -300,6 +299,10 @@ def _couldnt(core: Any, session: str, digest: str, why: str) -> Outcome:
     if why == clarify.COULDNT_TIMEOUT:   # the check still runs: its result may yet hold
         return Outcome("couldnt_check", digest, [SHOW_STILL_CHECKING])
     clarify.write_couldnt_check(core, session, digest)   # SR-225 EX-9: a failure holds nothing
+    return Outcome("couldnt_check", digest, _couldnt_lines(core, why))
+
+
+def _couldnt_lines(core: Any, why: str) -> list[str]:
     lines = [SHOW_COULDNT.format(why=why)]
     from iaso.capture.judgecmd import judge_unset
 
@@ -309,7 +312,7 @@ def _couldnt(core: Any, session: str, digest: str, why: str) -> Outcome:
         unset = False
     if unset:   # report-d6c86341: the owner is told the judge is off and how to change that
         lines.append(owner_text.COULDNT_NO_JUDGE)
-    return Outcome("couldnt_check", digest, lines)
+    return lines
 
 
 def wait(core: Any, session: str | None = None, *, timeout: float | None = None,
@@ -330,12 +333,18 @@ def wait(core: Any, session: str | None = None, *, timeout: float | None = None,
         return _with_asks(core, session or "default", Outcome("ready", "", [READY]))
     session = str(logged.get("session") or session or "default")
     digest = str(logged["digest"])
+    from iaso import levels
     from iaso.awareness import edit_conflict
+    from iaso.understand import judge
 
-    pending_edits = edit_conflict.questions(root, session)
+    pending_edits = judge.put_to_owner("ask.version", root,
+                                       edit_conflict.questions(root, session))
     if pending_edits:
         return _ask(core, session, digest, [*pending_edits, *_open_questions(core, session)], [])
     limit = float(timeout if timeout is not None else core.config.understand.clarify_wait_s)
+    if levels.off("ask.request", root) and not gate.is_closed(root, session):
+        return _judged(core, session, digest, _since(core, session, logged),
+                       str(logged.get("at") or ""))
     if clarify.commanded_words(str(logged.get("text") or "")) is None:
         # SR-171: no commanded check of this message; one still holding the gate keeps its digest
         held = gate.state(root, session)
@@ -343,8 +352,6 @@ def wait(core: Any, session: str | None = None, *, timeout: float | None = None,
             return _judged(core, session, digest, _since(core, session, logged),
                            str(logged.get("at") or ""))
         digest = held.message_digest
-        if held.reason.startswith(gate.INTENT_CHANGE):   # SR-378 EX-3: the prompt hook held it;
-            return _outcome_from_state(core, session, digest)   # no check runs for it
     if gate.state(root, session).message_digest != digest and not gate.is_closed(root, session):
         gate.close(root, session, digest, clarify.GATE_REASON_CHECKING)   # no hook closed it
     if not gate.is_closed(root, session):
@@ -416,6 +423,9 @@ def run(command: str, argv: list[str]) -> int:
 
     core = open_core(resolve_root(args.root))
     stream = sys.stderr
+    from iaso import levels
+
+    levels.SESSION = args.session or levels.SESSION
     outcome = wait(core, args.session, timeout=args.timeout, stream=stream)
     from iaso.stale import SESSION_ENV, current_session
     from iaso.understand import cmd_intent
@@ -425,5 +435,6 @@ def run(command: str, argv: list[str]) -> int:
     logged = latest_prompt(core, session) or {}
     outcome = cmd_intent.ready_in_loop(
         Path(core.root), str(logged.get("session") or session or "default"), outcome)
+    outcome.lines = [*outcome.lines, *levels.hints(core.root)]
     emit(outcome.as_json() if args.as_json else outcome.lines, args.as_json)
     return 0

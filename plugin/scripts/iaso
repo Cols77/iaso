@@ -6,7 +6,7 @@
 #   the environment: IASO_HOME/env/<version>-<wheel sha256, first 12>/
 #   IASO_HOME/current.json {python, version, wheel_sha256, plugin_root} names the ready one
 # When current.json is missing or names another wheel, this builds it under a lock
-# (mkdir IASO_HOME/lock; a lock older than 10 minutes is taken over), with uv when present,
+# (the folder IASO_HOME/lock; one older than 10 minutes is taken over), with uv when present,
 # else the first Python 3.12 or later of python3.12, python3, python, `py -3.12`, `py -3`
 # (-m venv and pip); then writes the user-level launcher IASO_HOME/bin/iaso (git's hooks and
 # the merge driver call it) and keeps the two newest environments.
@@ -77,6 +77,10 @@ venv_python() {  # the platform's own layout first: a venv from the other OS can
   else printf '%s' "$1/Scripts/python.exe"; fi
 }
 
+lock() {  # the file inside decides: two `mkdir` at once can both succeed (uutils, Ubuntu's own)
+  mkdir "$IASO_HOME/lock" 2>/dev/null && (set -C; : > "$IASO_HOME/lock/owner") 2>/dev/null
+}
+
 unlock() {
   rm -rf "$IASO_HOME/lock"
   trap - EXIT INT TERM
@@ -112,12 +116,29 @@ probe() {  # base/pyflag = what builds the environment: uv, else a Python 3.12 o
   return 2
 }
 
+real() {  # the folder $1 without links; empty when it is not there
+  [ -n "$1" ] && (cd "$1" 2>/dev/null && pwd -P)
+}
+
+other_home() {  # true when IASO_HOME is in another person's or run's home folder than $HOME's
+  into=$(real "$IASO_HOME")/
+  mine=$(real "$HOME")
+  case $into in "$mine"/*) return 1 ;; esac
+  case $into in
+    */.claude/* | */.iaso/* | */.codex/* | */.hermes/*) [ -n "$mine" ] && [ "$mine" != / ] ;;
+    *) return 1 ;;
+  esac
+}
+
 build() {  # $1: the folder to build the environment in; returns the failing step's code
   if [ -z "$base" ] && ! probe; then
     echo "iaso needs Python 3.12 on this machine; say 'install what iaso needs' and I will set it up" >&2
     return 2
   fi
   if [ -z "$pyflag" ] && [ "${base##*/}" = uv ]; then
+    if other_home; then     # uv keeps its Pythons under $HOME: one that may go before IASO_HOME
+      export UV_PYTHON_INSTALL_DIR="$IASO_HOME/python" UV_PYTHON_PREFERENCE=only-managed
+    fi
     "$base" venv --quiet --relocatable --python 3.12 "$1" >&2 || return $?
     "$base" pip install --quiet --python "$(venv_python "$1")" "$plugin_root/vendor/$wheel" >&2
     return $?
@@ -146,7 +167,7 @@ bootstrap() {
   finder=find
   [ -x /usr/bin/find ] && finder=/usr/bin/find
   waited=0
-  until mkdir "$IASO_HOME/lock" 2>/dev/null; do
+  until lock; do
     if [ -n "$("$finder" "$IASO_HOME/lock" -maxdepth 0 -mmin +10 2>/dev/null)" ]; then
       rm -rf "$IASO_HOME/lock"
       continue
@@ -169,8 +190,15 @@ bootstrap() {
   mkdir -p "$IASO_HOME/env" "$IASO_HOME/bin"
   rm -rf "$env.tmp"
   # the build's own code (`if ! build` would leave $? at 0): 2 when no Python can build it
-  build "$env.tmp"
+  (build "$env.tmp")      # its own process: what it sets for uv is not left to iaso itself
   code=$?
+  if [ "$code" -eq 0 ] && other_home && ! "$(venv_python "$env.tmp")" -c 'import os, sys
+home, own = (os.path.realpath(p) + os.sep for p in sys.argv[1:])
+base = os.path.realpath(sys.base_prefix) + os.sep
+sys.exit(base.startswith(home) and not base.startswith(own))' "$HOME" "$IASO_HOME"; then
+    echo "iaso was not set up: $IASO_HOME is not in this home folder ($HOME), and the only Python found is, so iaso would stop working once that folder goes. Install uv, or set HOME to the home iaso is in" >&2
+    code=1
+  fi
   if [ "$code" -ne 0 ]; then
     rm -rf "$env.tmp"
     unlock
@@ -183,9 +211,22 @@ bootstrap() {
     "$python" "$version" "$want" "$plugin_root" > "$IASO_HOME/current.json.tmp"
   mv "$IASO_HOME/current.json.tmp" "$IASO_HOME/current.json"
   # the user-level launcher: git's hooks and the merge driver call it (SP7 4.6)
-  printf '#!/bin/sh\nexport IASO_HOME="%s" IASO_PLUGIN_ROOT="%s"; exec "%s" -m iaso "$@"\n' \
-    "$IASO_HOME" "$plugin_root" "$python" > "$IASO_HOME/bin/iaso"
-  chmod +x "$IASO_HOME/bin/iaso" 2>/dev/null
+  # it sets iaso up again when that Python is gone; when it can't, it fails and the hook holds
+  {
+    printf '#!/bin/sh\nexport IASO_HOME="%s" IASO_PLUGIN_ROOT="%s"\niaso_python="%s"\n' \
+      "$IASO_HOME" "$plugin_root" "$python"
+    cat <<'LAUNCHER'
+[ -f "$iaso_python" ] && exec "$iaso_python" -m iaso "$@"
+# no input for the setup: a pre-push hook reads what is pushed from there
+if sh "$IASO_PLUGIN_ROOT/scripts/iaso" --iaso-bootstrap </dev/null; then
+  exec sh "$IASO_PLUGIN_ROOT/scripts/iaso" "$@"
+fi
+echo "iaso can't start: its Python ($iaso_python) is gone and setting iaso up again failed, so nothing was checked. Start a new session of your agent, or reinstall the iaso plugin" >&2
+exit 1
+LAUNCHER
+  } > "$IASO_HOME/bin/iaso.tmp"
+  chmod +x "$IASO_HOME/bin/iaso.tmp" 2>/dev/null
+  mv "$IASO_HOME/bin/iaso.tmp" "$IASO_HOME/bin/iaso"    # a shell may be running the old one
   printf '@set "IASO_HOME=%s"\r\n@set "IASO_PLUGIN_ROOT=%s"\r\n@"%s" -m iaso %%*\r\n' \
     "$(mixed "$IASO_HOME")" "$plugin_root" "$python" > "$IASO_HOME/bin/iaso.cmd"
   # keep the two newest environments

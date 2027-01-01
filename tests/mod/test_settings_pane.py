@@ -1,4 +1,4 @@
-"""INT-162, SR-543..SR-545, SR-547, SR-548: the settings pane's engine, ``iaso.settingspane``.
+"""INT-162, SR-543..SR-548, SR-711: the settings pane's engine, ``iaso.settingspane``.
 
 ``read(root)`` answers ``{tabs, models, self_fix, default_agent, evaluator_mode}`` (the models
 are INT-150's menu rows); ``save(root, tab, **change)`` saves a change in the owner's own settings
@@ -26,11 +26,12 @@ from debug.test_selffix import (  # noqa: F401 - fixtures and helpers
 )
 from understand.providers_helpers import machine
 
+from iaso import levels
 from iaso.understand.repin import Meaning
 from mod.helpers import DIGEST, KEY, OTHER_KEY, run_mod
 
 SAME = Meaning(True, "wording only", 0.9)
-TABS = ["models", "self-fix", "default agent", "evaluator mode"]
+TABS = ["models", "self-fix", "default agent", "evaluator mode", "checks"]
 
 
 @pytest.fixture
@@ -60,7 +61,7 @@ def project_text(repo: Path) -> str | None:
 # --- SR-543: the pane, its tabs, where changes go
 
 @pytest.mark.sr("SR-543")
-def test_sr543_ex1_the_band_gets_a_pane_with_the_four_tabs(
+def test_sr543_ex1_the_band_gets_a_pane_with_its_tabs(
         repo: Path, pane: Any, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str]) -> None:
     assert pane.read(repo)["tabs"] == TABS
@@ -224,9 +225,9 @@ def test_sr545_ex3_wait_ends_an_unattended_failed_round_as_waiting_for_the_pick(
     machine(tmp_path, monkeypatch, "claude")
     assert pane.save(iaso_repo, "self-fix", value="up") is None
     assert pane.save(iaso_repo, "self-fix", value="wait") is None
-    fixer = Fixer(fixes_nothing, fixes_add)
+    fixer = Fixer(fixes_nothing)        # SR-656: once its rounds on the usual model are used up
     out, _, _ = _fix(iaso_repo, fixer, SAME, benchmark={})
-    assert out.question is not None and fixer.models == ["sonnet"]
+    assert out.question is not None and set(fixer.models) == {"sonnet"}
 
 
 @pytest.mark.sr("SR-545")
@@ -300,3 +301,97 @@ def test_sr548_a_default_is_saved_on_this_machine_only_and_a_wrong_name_is_refus
     assert "codex" in owner_text() and project_text(repo) == before
     assert pane.save(repo, "default agent", agent="emacs", value="codex")
     assert pane.save(repo, "default agent", agent="codex", value="gopher")
+
+
+# --- SR-711: how strictly iaso checks this machine
+
+def levels_file(*lines: str) -> Path:
+    path = levels.machine_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if lines:
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+@pytest.mark.sr("SR-711")
+def test_sr711_ex1_the_checks_tab_names_the_three_profiles(repo: Path, pane: Any) -> None:
+    got = pane.read(repo)["checks"]
+    assert [c["label"] for c in got["choices"]] == [
+        "Hints only", "Stop only at the merge", "Every check stops"]
+    assert all(c["note"] for c in got["choices"])
+    assert (got["now"], got["own"], got["problem"]) == ("full", 0, "")
+
+
+@pytest.mark.sr("SR-711")
+def test_sr711_ex2_a_press_is_saved_here_and_the_next_edit_follows(repo: Path, pane: Any) -> None:
+    before = project_text(repo)
+    reason = "a locked file"
+    assert levels.stop("guard.stage", reason, repo) == reason
+    for name, stage, merge in (("trial", "", ""), ("landing", "", reason),
+                               ("full", reason, reason)):
+        assert pane.save(repo, "checks", value=name) is None
+        assert pane.read(repo)["checks"]["now"] == name
+        assert levels.stop("guard.stage", reason, repo) == stage
+        assert levels.stop("merge.tests", reason, repo) == merge
+    assert project_text(repo) == before
+    assert pane.save(repo, "checks", value="off")       # not one of the three
+    assert pane.read(repo)["checks"]["now"] == "full"
+
+
+@pytest.mark.sr("SR-711")
+def test_sr711_ex3_a_check_with_its_own_level_keeps_it(repo: Path, pane: Any) -> None:
+    path = levels_file("# mine", "preset: trial", "guard.main: block   # never", "snapshot: on")
+    assert pane.save(repo, "checks", value="landing") is None
+    assert path.read_text("utf-8").splitlines() == [
+        "preset: landing", "# mine", "guard.main: block   # never", "snapshot: on"]
+    assert levels.level("guard.main", repo) == "block"
+    assert levels.level("guard.stage", repo) == "warn"
+    got = pane.read(repo)["checks"]
+    assert (got["now"], got["own"]) == ("landing", 1)
+
+
+@pytest.mark.sr("SR-711")
+@pytest.mark.parametrize("line", ["*: silent", "preset: off"])
+def test_sr711_ex4_levels_that_fit_no_profile_mark_none(repo: Path, pane: Any, line: str) -> None:
+    levels_file(line)
+    assert pane.read(repo)["checks"]["now"] == ""
+    assert pane.save(repo, "checks", value="full") is None
+    assert pane.read(repo)["checks"]["now"] == "full"
+    assert {levels.level(name, repo) for name in levels.CHECKS} == {"block"}
+
+
+@pytest.mark.sr("SR-711")
+def test_sr711_ex5_an_unreadable_line_is_named_and_kept(repo: Path, pane: Any) -> None:
+    path = levels_file("preset: trial", "gaurd.stage: off")
+    before = path.read_text("utf-8")
+    got = pane.read(repo)["checks"]
+    assert got["now"] == "" and "gaurd.stage: off" in got["problem"]
+    assert "gaurd.stage: off" in pane.save(repo, "checks", value="trial")
+    assert path.read_text("utf-8") == before
+
+
+@pytest.mark.sr("SR-711")
+def test_sr711_ex6_no_change_without_the_owners_press(
+        repo: Path, pane: Any, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    run_mod(monkeypatch, capsys, repo, "hello", stdin={"key_digest": DIGEST})
+    change = {"tab": "checks", "value": "trial"}
+    for stdin in (change, {**change, "key": OTHER_KEY}):
+        code, _, err = run_mod(monkeypatch, capsys, repo, "settings", stdin=stdin)
+        assert code != 0 and "refused" in err and not levels_file().exists()
+    code, answer, _ = run_mod(monkeypatch, capsys, repo, "settings", stdin={**change, "key": KEY})
+    assert code == 0 and answer["checks"]["now"] == "trial"
+
+
+@pytest.mark.sr("SR-711")
+def test_sr711_ex7_a_loop_with_a_pick_keeps_it(
+        repo: Path, pane: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = repo / ".iaso" / "session" / "s1" / "intent" / "a.json"
+    loop.parent.mkdir(parents=True)
+    loop.write_text(json.dumps({"digest": "d", "opened_at": "2026", "stages": {},
+                                "profile": {"picked": "full"}, "levels": {"preset": "full"}}))
+    monkeypatch.setattr(levels, "SESSION", "s1")
+    assert pane.save(repo, "checks", value="trial") is None
+    assert levels.level("gate.findings", repo) == "block"
+    monkeypatch.setattr(levels, "SESSION", "s2")
+    assert levels.level("gate.findings", repo) == "warn"     # another session: the machine's

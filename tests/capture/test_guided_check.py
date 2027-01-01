@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shlex
 from pathlib import Path
 
 import pytest
@@ -53,7 +54,7 @@ def _owed(root: Path) -> tuple[list, list]:
 
 def test_the_owner_gets_one_command_and_three_answers(root: Path) -> None:
     asked = _offer(root)
-    assert f"bash {SCRIPT}" in asked["question"]
+    assert f"bash {shlex.quote(str(root / SCRIPT))}" in asked["question"]
     assert "it prints thing" in asked["question"] and "nothing prints" in asked["question"]
     assert [o["label"] for o in asked["options"]] == [proof.YES, proof.NO, proof.COULDNT_RUN]
 
@@ -136,7 +137,7 @@ def test_without_a_script_the_agent_writes_it_and_the_merge_waits(root: Path) ->
 
 def test_a_picked_evaluator_must_have_ended_on_could_not_check(root: Path) -> None:
     proof.set_plan(open_core(root), "SR-001", None, None, None, True)
-    with pytest.raises(CaptureError, match="has not ended on could not check"):
+    with pytest.raises(CaptureError, match="evaluator runs"):   # SR-472: it runs the script
         _offer(root)
     proof.record_verdict(open_core(root), "SR-001", "could not check", "no login", "checks")
     assert _offer(root)

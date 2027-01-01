@@ -61,6 +61,22 @@ def test_check_msg_requires_trailer_when_configured(repo: Path, write_record) ->
     assert check_msg(repo, "ok\n\nSR: SR-001\n")[0] == 0
 
 
+@pytest.mark.sr("SR-706")
+@pytest.mark.parametrize("message", ["no trailer here\n", "x\n\nSR: SR-999\n", "x\n\nSR: banana\n"])
+def test_where_the_check_only_warns_a_trailer_is_a_hint(repo: Path, write_record,
+                                                         message: str) -> None:
+    from iaso import levels
+
+    write_record(repo, SR_001)
+    _require(repo)
+    assert check_msg(repo, message)[0] == 1
+    levels.forget()
+    levels.machine_file().parent.mkdir(parents=True, exist_ok=True)
+    levels.machine_file().write_text("guard.trailer: warn\n", encoding="utf-8")
+    code, lines = check_msg(repo, message)
+    assert code == 0 and len(lines) == 1 and "only a hint" in lines[0]
+
+
 def test_check_msg_passes_without_iaso_dir(tmp_path: Path) -> None:
     code, lines = check_msg(tmp_path, "anything\n\nSR: SR-999\n")
     assert code == 0

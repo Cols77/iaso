@@ -52,7 +52,7 @@ def test_ex2_choice_form_asks_the_three_way_choice_and_reads_supported(
     assert question["type"] == "choice"
     assert list(question["criteria"]) == ["supported", "beyond", "contradicts"]
     assert judgment.verdict == "entailed" and judgment.probability == 0.9   # P(supported)
-    logged = [e.payload for e in core.events() if e.kind == "judgment"][-1]
+    logged = [e.payload for e in core.events_of(("judgment",))][-1]
     assert logged["form"] == "choice"                                      # the log names it
     stub.close()
 

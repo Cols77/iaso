@@ -69,23 +69,20 @@ def input_digest(premise: Mapping[str, Any]) -> str:
     """The digest a verdict and an approval carry for a job's ``premise`` object: the
     message's own digest when there is one message, else the digest of the sorted message
     digests; nothing on file is ''. The owner's answers count only when there are some, so a
-    premise without them keeps its digest; their dates never count (SR-613), so a verdict given
-    before they were shown keeps its own."""
+    premise without them keeps its digest; their dates (SR-613) and the option read in a typed
+    one never count, so a verdict given before they were shown keeps its own."""
     from iaso.understand import files
 
     digests = sorted(str(m.get("digest")) for m in premise.get("messages") or ()
                      if isinstance(m, Mapping) and m.get("digest"))
     base = digests[0] if len(digests) == 1 else files.digest_of(digests) if digests else ""
-    answers = [{k: v for k, v in a.items() if k != "date"} for a in premise.get("answers") or ()]
+    answers = [{k: v for k, v in a.items() if k not in ("date", "picked")}
+               for a in premise.get("answers") or ()]
     return files.digest_of([base, answers]) if answers else base
 
 
 def digest_of(premise: Premise) -> str:
     return input_digest(premise.as_input())
-
-
-def digests_of(premise: Premise) -> list[str]:
-    return sorted(m["digest"] for m in premise.messages)
 
 
 # --------------------------------------------------------------------------- the logs
@@ -183,13 +180,17 @@ def reply_text(core: Any, payload: Mapping[str, Any]) -> str:
 def said_on(core: Any, entry: Any) -> dict[str, str]:
     """``{"date": ...}``: when the owner gave this answer (SR-613), never when it was tied to a
     record or read; left out when that is not known, never a guess. With it (SR-468), the
-    ``note`` they wrote beside the option, and the ``reading`` of their words they confirmed."""
+    ``note`` they wrote beside the option, and the ``reading`` of their words they confirmed.
+    ``picked`` (SR-214): the option the reader found a typed answer to pick; "I accept all your
+    recommendations" names none, and the judge took it for the one marked recommended."""
     payload = entry.payload
     if payload.get("via") == "read":
         date = (message_for(core, payload.get("message_digest")) or {}).get("date")
     else:
         date = entry.at
     more = {k: payload[k] for k in ("note", "reading") if isinstance(payload.get(k), str)}
+    if entry.kind == "pre-intent" and payload.get("option"):
+        more["picked"] = str(payload["option"])
     return {**({"date": str(date)} if date else {}), **more}
 
 
@@ -294,6 +295,7 @@ class EvidenceHistory:
     def __init__(self) -> None:
         self.inactive: set[tuple[str, str]] = set()
         self.cutoffs: dict[tuple[str, str], str] = {}
+        self.reopened: dict[tuple[str, str], set[str]] = {}    # wordings linked after the cutoff
         self.targets: dict[str, set[str]] = {}
         self.by_key: dict[str, set[tuple[str, str]]] = {}
         self.renumbers: set[tuple[str, str]] = set()
@@ -321,6 +323,10 @@ class EvidenceHistory:
                     continue
                 rid = str(item.get("id"))
                 self.targets.setdefault(digest, set()).add(rid)
+                # a capture's own link (it names no question), after an approval used the answer
+                if event.kind == "answer-bound" and not asked.get("key") \
+                        and self.cutoffs.get((digest, rid), item.get("hash")) != item.get("hash"):
+                    self.reopened.setdefault((digest, rid), set()).add(str(item.get("hash")))
                 if item.get("supersedes"):
                     self.inactive.add((str(item["supersedes"]), rid))
                 keys = [item["key"]] if item.get("key") else asked.get("keys") or [asked.get("key")]
@@ -335,17 +341,25 @@ class EvidenceHistory:
                     source, rid = str(digest), str(item.get("id"))
                     targets = self.targets.get(source)
                     if targets is None or rid in targets:
-                        self.cutoffs.setdefault((source, rid), str(item.get("hash")))
+                        at = str(item.get("hash"))
+                        if self.cutoffs.setdefault((source, rid), at) != at \
+                                and self.reopened.pop((source, rid), None):
+                            self.cutoffs[source, rid] = at      # used again: closed again
 
     def applies(self, source: str, item: Mapping[str, Any], rid: str, version: str,
                 confirmed: Collection[str], *, branch: str = "") -> bool:
         origin = str(item.get("id")), str(item.get("hash"))
         alias = self.aliases.get((rid, version))
-        if (source, rid) in self.inactive or self.cutoffs.get((source, rid), version) != version:
+        if (source, rid) in self.inactive:
+            return False
+        if self.cutoffs.get((source, rid), version) != version \
+                and origin[1] not in self.reopened.get((source, rid), ()):
             return False
         if alias == origin:
-            return ((source, origin[0]) not in self.inactive
-                    and self.cutoffs.get((source, origin[0]), origin[1]) == origin[1])
+            before = source, origin[0]
+            return before not in self.inactive and (
+                self.cutoffs.get(before, origin[1]) == origin[1]
+                or origin[1] in self.reopened.get(before, ()))
         if origin[0] != rid or origin in self.renumbers and origin[1] != version:
             return False
         if origin[1] != version and item.get("branch") and item["branch"] != branch:
@@ -364,7 +378,8 @@ def only_attached(core: Any, record: Any) -> bool:
     attached: set[str] = set()      # by a capture: a wording registered later names a key
     asked: set[str] = set()
     events = core.events()
-    ids = {record.id, *(old for (new, _), (old, _) in _answer_data(events)[3].aliases.items()
+    history = _answer_data(events)[3]
+    ids = {record.id, *(old for (new, _), (old, _) in history.aliases.items()
                         if new == record.id)}      # a merge may have renumbered the record
     for e in events:
         if e.kind not in ("answer-bound", *ANSWER_VIA) \
@@ -375,7 +390,10 @@ def only_attached(core: Any, record: Any) -> bool:
         if about and e.kind == "answer-bound" and not e.payload["asked"].get("key"):
             attached.add(str(e.payload.get("answer")))
         elif about:
-            asked.add(str(e.payload.get("answer")) if e.kind == "answer-bound" else e.digest)
+            digest = str(e.payload.get("answer")) if e.kind == "answer-bound" else e.digest
+            # used by an approval of another wording: only a capture's later link carries it here
+            if all(history.cutoffs.get((digest, i), record.hash) == record.hash for i in ids):
+                asked.add(digest)
     cited = {e.digest for e in answer_entries(core, record, verified_only=True)}
     return bool(cited) and cited <= attached - asked
 

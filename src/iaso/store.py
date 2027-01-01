@@ -27,7 +27,7 @@ INDEX_CACHE_VERSION = 2
 _RACY_S = 2.0
 
 FIELD_ORDER: Mapping[str, tuple[str, ...]] = {
-    "intent": ("quote", "readback", "will", "wont", "assumptions", "mode", "source"),
+    "intent": ("quote", "readback", "problem", "will", "wont", "assumptions", "mode", "source"),
     "requirement": ("feature", "statement", "domain", "examples"),
     "decision": ("question", "chosen", "alternatives", "rationale", "matters"),
     "feature": ("description", "requirements"),
@@ -155,22 +155,18 @@ class Store:
 
         return ids.reserve(self.paths, kind, local=self.index())[0]
 
-    def prereserve(self, kind: str, count: int) -> None:
-        """Reserve ``count`` IDs of ``kind`` in one compare-and-swap for the next
-        ``next_id`` calls (a writer of several records reserves per prefix once, sp6 4.2).
+    def prereserve(self, counts: Mapping[str, int]) -> None:
+        """Reserve ``counts`` IDs per kind in one compare-and-swap for the next ``next_id``
+        calls (a writer of several records reserves once, before it writes, sp6 4.2).
         An ID reserved and never written leaves a gap; nothing relies on density."""
-        if count <= 0:
+        counts = {kind: n for kind, n in counts.items() if n > 0}
+        if not counts:
             return
         from iaso import ids
 
-        self._reserved.setdefault(kind, []).extend(
-            ids.reserve(self.paths, kind, count, local=self.index()))
+        for kind, got in ids.reserve_all(self.paths, counts, local=self.index()).items():
+            self._reserved.setdefault(kind, []).extend(got)
 
-    def peek_id(self, kind: str) -> str:
-        """The ID ``next_id`` would hand out, reserving nothing (previews, dry runs)."""
-        from iaso import ids
-
-        return ids.peek(self.paths, kind, local=self.index())
 
     def write_record(self, kind: str, fields: Mapping[str, Any], body: str = "",
                      *, record_id: str | None = None) -> Record:

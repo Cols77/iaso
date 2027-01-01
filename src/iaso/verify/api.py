@@ -162,7 +162,8 @@ class Verify:
             if self.map_missing is not None:
                 raise MapUnavailable(self.map_missing)
             try:
-                self._map = build_map(self.core,
+                # a hook leaves the text an agent greps to the next command that builds the map
+                self._map = build_map(self.core, write_text=not self.hook,
                                       max_parse=HOOK_PARSE_MAX if self.hook else None)
             except MapUnavailable as exc:
                 self.map_missing = str(exc)
@@ -397,9 +398,9 @@ class Verify:
     def expected_s(self, targets: Iterable[str]) -> float:
         """The unscaled estimate of ``targets`` (recorded durations, defaults otherwise)."""
         from iaso.verify.evidence import durations
-        from iaso.verify.select import expected_duration
+        from iaso.verify.select import expected_duration, with_families
 
-        known = durations(self.index())
+        known = with_families(durations(self.index()))
         default = float(self.core.config.verify.default_test_s)
         tmap = self.test_map()
         return round(sum(expected_duration(t, tmap.nodes_of, known, default)
@@ -846,9 +847,11 @@ class Verify:
         """git's output, or None when it fails."""
         import subprocess
 
+        from iaso import gitrun
+
         try:
-            done = subprocess.run(["git", *args], cwd=self.root, capture_output=True,
-                                  text=True, encoding="utf-8", errors="replace", timeout=60)
+            done = gitrun.run(["git", *args], cwd=self.root, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=60)
         except (OSError, subprocess.SubprocessError):
             return None
         return done.stdout if done.returncode == 0 else None
@@ -865,8 +868,7 @@ class Verify:
         reading that is not real carries ``work`` (``testchange.WORK``)."""
         from iaso.understand import testchange
 
-        key = testchange.key_of(self.core, str(item["node"]), item.get("failed_in"), head,
-                                deleted)
+        key = testchange.key_of(self.core, str(item["node"]), item.get("failed_in"), head)
         found = verdicts.get(tuple(key))
         start = None if found is None else testchange.again(self.core, item, found)
         if found is not None and start is None:

@@ -44,12 +44,15 @@ class EarlyConflict:
     ours_label: str = ""             # "" (this work) or, off both branches, the 2nd branch
     # (theirs, ours) as the question shows them when their words read the same: what differs
     differ: tuple[str, str] | None = None
+    session: str = ""                # whose change raised it; "" when nobody is known
 
 
 @dataclass
 class EarlyCheck:
     conflicts: list[EarlyConflict] = field(default_factory=list)
     lines: list[str] = field(default_factory=list)     # warnings and known conflicts
+    # claim entries of conflicts a decision here already asks, for a register that lacks them
+    held: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _clip(value: str, width: int = 160) -> str:
@@ -349,10 +352,12 @@ def check_records(core: Any, mine: Sequence[Any], *, ours: Mapping[str, str] | N
                 differ = (_differing(theirs_now, record)
                           if theirs_now and record.id not in planned
                           and same_start(theirs, our_text) else None)
-                result.conflicts.append(EarlyConflict(
+                conflict = EarlyConflict(
                     record=record.id, title=record.title, branch=str(claim["branch"]),
                     claim=str(claim.get("id")), theirs=theirs, ours=our_text,
-                    theirs_hash=str(entry.get("hash") or ""), differ=differ))
+                    theirs_hash=str(entry.get("hash") or ""), differ=differ)
+                if include_known or not _held(core, result, conflict, my_branch):
+                    result.conflicts.append(conflict)
                 continue
             if record.id in new_set and feature and feature in (claim.get("features") or []):
                 judge = judge if judge is not None else _backend(core, backend)
@@ -366,10 +371,12 @@ def check_records(core: Any, mine: Sequence[Any], *, ours: Mapping[str, str] | N
                     if known is not None:
                         result.lines.append(known_line(record.id, record.title, known))
                         continue
-                    result.conflicts.append(EarlyConflict(
+                    conflict = EarlyConflict(
                         record=record.id, title=record.title, branch=str(claim["branch"]),
                         claim=str(claim.get("id")), theirs=_clip(theirs, 240), ours=our_text,
-                        judgment=why))
+                        judgment=why)
+                    if not _held(core, result, conflict, my_branch):
+                        result.conflicts.append(conflict)
                 else:
                     if note and could_not_judge(why):
                         note_unjudged(core, record=record.id, title=record.title,
@@ -379,6 +386,30 @@ def check_records(core: Any, mine: Sequence[Any], *, ours: Mapping[str, str] | N
                         record.id, record.title, str(claim["branch"]),
                         str(claim.get("summary") or ""), theirs, our_text, why, sure))
     return result
+
+
+def _held(core: Any, result: EarlyCheck, conflict: EarlyConflict, my_branch: str | None) -> bool:
+    """Whether a decision in this checkout already asks ``conflict`` though no claim names it (a
+    capture that could not write git's register): its line and claim entry go to ``result``. An
+    answered one counts only while the other branch holds the version it was answered on."""
+    from iaso.awareness.answer import early_decisions
+
+    index = core.index()
+    for early in early_decisions(index, conflict.record):
+        status = core.status([early.dec])[early.dec]
+        answered = status.confirmation == "confirmed"
+        if {*early.branches} != {my_branch, conflict.branch} or status.superseded_by \
+                or answered and early.hashes.get(conflict.branch, "") != conflict.theirs_hash:
+            continue
+        entry = _entry(conflict, index[early.dec])
+        if answered:
+            entry.update(state="confirmed",
+                         chosen=inflight.neutral_chosen(early.chosen, early.raised_on))
+        result.held.append(entry)
+        result.lines.append(known_line(conflict.record, conflict.title,
+                                       {**entry, "raised_on": early.raised_on}))
+        return True
+    return False
 
 
 def _now(core: Any, claim: Mapping[str, Any], entry: Mapping[str, Any], record: Any
@@ -467,6 +498,30 @@ LIVE_OVERLAP = 1.5
 LIVE_LIMIT = 8   # judged per new requirement: a related pair can rank 4th by words alone
 
 
+def _example_of(index: Mapping[str, Any], record: Any) -> str:
+    """One example of ``record``, or of the first requirement derived from it (SR-569)."""
+    for rec in (record, *(r for r in index.values() if any(
+            link.kind == "derives_from" and link.target.record == record.id
+            for link in r.links))):
+        for e in rec.examples:
+            return f"given {e.given}, when {e.when}, then {e.then}"
+    return "none written"
+
+
+def settle_line(index: Mapping[str, Any], new_id: str, old: Any, kind: str, why: str) -> str:
+    """SR-569: one clash or overlap with ``old`` as the agent asks it, the same words at capture
+    and at the clarify gate: the earlier record's title, its example and the three answers."""
+    return (f"{new_id} {kind} {old.id} ({old.title}; {why}); its example: "
+            f"{_example_of(index, old)}. replace: capture \"supersedes\": [\"{old.id}\"] "
+            f"on the new {old.kind} (or iaso link <new {old.kind}> supersedes {old.id}); "
+            f'keep both: a decision of the new intent with "decides": ["{old.id}"]; merge: '
+            f"reword the new one to extend {old.id} and keep both")
+
+
+ASK_NOW = ("iaso: ask the owner now with the question tool, quoting the earlier record's title "
+           "and its example, with three options: replace, keep both and merge: ")
+
+
 def check_live(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (),
                backend: Any = None, limit: int = LIVE_LIMIT, note: bool = False) -> list[str]:
     """SR-165: the live requirements whose meaning the new requirements ``ids`` may change
@@ -480,7 +535,8 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
                     backend: Any = None, limit: int = LIVE_LIMIT,
                     note: bool = False) -> list[tuple[str, bool]]:
     """``check_live`` with, per line, whether the verdict is confident (judge above its bar).
-    ``note`` (capture): a pair the judge could not answer on is kept (``note_unjudged``)."""
+    ``note`` (capture): a pair the judge could not answer on is kept (``note_unjudged``), and a
+    clash or an overlap is given as the question to ask (SR-569)."""
     try:
         from iaso import query
 
@@ -500,7 +556,10 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
             judge = judge if judge is not None else _backend(core, backend)
             for rank, (_, old_id) in enumerate(hits):
                 verdict, why, sure = _judge(judge, query.record_text(index[old_id]), new)
-                if verdict == "contradicts":
+                if note and verdict in ("contradicts", "overlaps"):
+                    out.append((ASK_NOW + settle_line(index, new_id, index[old_id], verdict,
+                                                      why), sure))
+                elif verdict == "contradicts":
                     out.append((f"{new_id} contradicts {old_id} ({why}): supersede {old_id} "
                                 f"(supersedes: [{old_id}]) or reword it (updates), or bring "
                                 "it to the owner", sure))
@@ -522,6 +581,7 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
 
 def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
                      limit: int = LIVE_LIMIT, verdicts: list[dict[str, Any]] | None = None,
+                     earlier: Iterable[str] = (),
                      ) -> tuple[list[dict[str, str]], list[str]]:
     """report-0ac085dc: the live intents and requirements, confirmed or not, that ``intent_id``
     or a requirement deriving from it contradicts and that nothing settles yet, as
@@ -530,7 +590,9 @@ def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
     record is superseded, or a decision of this intent decides it (the owner was asked). The
     clarify gate refuses while one is left, so a contradicting intent never passes on the
     agent's own findings alone. SR-608: each verdict given is appended to ``verdicts``
-    with the judge's model and version, for the gate's check record."""
+    with the judge's model and version, for the gate's check record. ``earlier``: the
+    requirements there when the loop opened; a newer one added to the same intent is checked
+    against those of the intent too, or the agent would extend a live intent unasked."""
     from iaso import query
     from iaso.judgment.decider import DeciderBackend
 
@@ -553,18 +615,23 @@ def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
     skip = query.retired_ids(index) | own
     olds = [r for r in index.values()
             if r.kind in ("intent", "requirement") and r.id not in skip]
+    before = set(earlier)
+    extended = [index[i] for i in sorted((own & before) - query.retired_ids(index))
+                if index[i].kind == "requirement"]
     judge = None
     found: list[dict[str, str]] = []
     notes: list[str] = []
     for new in news:
         wanted = query.terms(query.record_text(new))
-        # an intent is the owner's whole request: any shared word makes a record a candidate
+        # an intent is the owner's whole request, and a requirement of the same intent is about
+        # the same thing: any shared word makes a record a candidate
         floor = 0.0 if new.kind == "intent" else LIVE_OVERLAP
         scored = sorted(((query.overlap(wanted, query.terms(query.record_text(r))), r.id)
-                         for r in olds), reverse=True)
+                         for r in (olds + extended if before and new.kind == "requirement"
+                                   and new.id not in before else olds)), reverse=True)
         unjudged: dict[str, list[str]] = {}
         for score, old_id in scored[:limit]:
-            if score <= floor or old_id in settled:
+            if score <= (0.0 if old_id in own else floor) or old_id in settled:
                 continue
             if judge is None:
                 judge = _backend(core, backend)
@@ -644,11 +711,18 @@ def check_text(core: Any, request: str, *, backend: Any = None) -> EarlyCheck:
     return result
 
 
-def notes(conflicts: Sequence[EarlyConflict]) -> list[str]:
+def notes(core: Any, conflicts: Sequence[EarlyConflict]) -> list[str]:
     """What the agent is told of conflicts: ask the owner now, in this turn, with iaso's own
-    question (SR-151, DEC-384, SR-259)."""
+    question (SR-151, DEC-384, SR-259), or, where the owner is not asked, decide."""
+    from iaso import levels
+    from iaso.awareness.answer import ask_now, early_hint
     from iaso.capture.clarify import INFLIGHT_NOTE
 
+    at = levels.level("ask.version", core.root)
+    if at != levels.BLOCK:
+        for c in conflicts:
+            levels.count_once("ask.version", ask_now(c), core.root, f"{c.record} {c.branch}")
+        return [f"iaso: {early_hint(c)}" for c in conflicts if at == levels.WARN]
     return [INFLIGHT_NOTE.format(title=c.title or c.record, branch=c.branch)
             for c in conflicts]
 
@@ -671,24 +745,33 @@ def card(conflict: EarlyConflict) -> list[str]:
 REQUESTED_FILE = "early-requested.json"
 
 
-def request_cards(core: Any, conflicts: Sequence[EarlyConflict]) -> None:
+def request_cards(core: Any, conflicts: Sequence[EarlyConflict], *,
+                  session: str | None = None) -> None:
     """Hand these conflicts to the stop hook, which gives each to the agent to ask the owner
     through the question tool (``stop.early_asks``; nothing is shown to the owner as a card,
     DEC-384), and put them in the stated set (``turn_conflicts``), so the owner's answer
     ("keep feat-x's") is relayed against the question asked, even when nothing is written yet
-    (the clarify read-back)."""
+    (the clarify read-back). ``session``: whose change raised them, by default the one that
+    runs this command, when it names itself; "" from the stop hook's claim, which cannot tell."""
     if not conflicts:
         return
     import json
     import os
 
     from iaso.normalize import utc_now
+    from iaso.stale import SESSION_ENV, current_session
 
     path = core.paths.session / REQUESTED_FILE
     now = utc_now()
+    if session is None:
+        named = any(os.environ.get(n) for n in SESSION_ENV)
+        session = current_session(core.root) if named else ""
+    before = {(c.get("record"), c.get("branch")): str(c.get("session") or "")
+              for c in requested(core.paths.session)}
     cards = [{"record": c.record, "title": c.title, "branch": c.branch, "claim": c.claim,
               "theirs": c.theirs, "ours": c.ours, "judgment": c.judgment,
-              "theirs_hash": c.theirs_hash, "ours_label": c.ours_label, "at": now}
+              "theirs_hash": c.theirs_hash, "ours_label": c.ours_label, "at": now,
+              "session": session or before.get((c.record, c.branch), "")}
              for c in conflicts]
     # several steps of one turn may ask (the clarify read-back, capture, the stop hook's
     # claim): each card keeps its own time, and a newer one of the same pair replaces it
@@ -728,7 +811,8 @@ def turn_conflicts(session_dir: Any, turn_start: str = "") -> list[EarlyConflict
             theirs=str(item.get("theirs") or ""), ours=str(item.get("ours") or ""),
             judgment=str(item.get("judgment") or ""),
             theirs_hash=str(item.get("theirs_hash") or ""),
-            ours_label=str(item.get("ours_label") or "")))
+            ours_label=str(item.get("ours_label") or ""),
+            session=str(item.get("session") or "")))
     return out
 
 
@@ -777,6 +861,22 @@ def question(conflict: EarlyConflict) -> str:
     return text.EARLY_QUESTION.format(branch=conflict.branch, theirs=theirs, ours=ours)
 
 
+def _entry(conflict: EarlyConflict, decision: Any) -> dict[str, Any]:
+    """The claim's entry of ``conflict``, asked by ``decision``."""
+    entry = {"record": conflict.record, "branch": conflict.branch,
+             "with": conflict.claim, "dec": decision.id,
+             "question": decision.fields.get("question", ""), "state": "proposed",
+             "chosen": ""}
+    block = decision.fields.get("early")
+    if block:
+        # each side's version as asked, so the side the owner turns down can tell
+        # whether it still holds that version (``answer.superseded``)
+        entry["versions"] = {branch: {"hash": block["hashes"].get(branch, ""),
+                                      "text": block["texts"].get(branch, "")}
+                             for branch in (block["raised_on"], block["other"])}
+    return entry
+
+
 def raise_conflicts(core: Any, conflicts: Sequence[EarlyConflict], *,
                     intent: str | None) -> list[dict[str, Any]]:
     """Record each conflict once as a proposed decision that matters (it decides the
@@ -818,18 +918,7 @@ def raise_conflicts(core: Any, conflicts: Sequence[EarlyConflict], *,
                         title=f"{conflict.record} {conflict.title}: which version holds",
                         extra=extra)
         index = core.index()
-        entry = {"record": conflict.record, "branch": conflict.branch,
-                 "with": conflict.claim, "dec": record.id,
-                 "question": record.fields.get("question", ""), "state": "proposed",
-                 "chosen": ""}
-        block = extra.get("early")
-        if block:
-            # each side's version as asked, so the side the owner turns down can tell
-            # whether it still holds that version (``answer.superseded``)
-            entry["versions"] = {branch: {"hash": block["hashes"].get(branch, ""),
-                                          "text": block["texts"].get(branch, "")}
-                                 for branch in (block["raised_on"], block["other"])}
-        entries.append(entry)
+        entries.append(_entry(conflict, record))
     return entries
 
 
@@ -846,7 +935,8 @@ class Claimed:
 
 
 def claim(core: Any, ids: Sequence[str], *, summary: str, intent: str | None,
-          new: Iterable[str] = (), backend: Any = None) -> Claimed:
+          new: Iterable[str] = (), backend: Any = None,
+          check: EarlyCheck | None = None, session: str | None = None) -> Claimed:
     """The ONE place a branch's claim on records is written (R17): ``iaso capture``
     (``after_capture``) and the stop hook (``turn.claim_changes``: a direct edit, ``iaso
     new``, an edit after the clarify read-back; ``iaso inflight sync`` too) both come here.
@@ -855,13 +945,14 @@ def claim(core: Any, ids: Sequence[str], *, summary: str, intent: str | None,
     conflict, caught deterministically; a new record in a feature another branch claims is
     judged (``backend``). Each conflict is raised ONCE as a proposed decision that matters
     and its card is drawn by the stop hook, so every card the owner sees has a decision the
-    owner's words answer. Raises ``inflight.InflightBusy`` when the register kept moving."""
+    owner's words answer. ``check``: that check, when the caller made it. Raises
+    ``inflight.InflightBusy`` when the register kept moving."""
     index = core.index()
     ids = [i for i in ids if i in index]
     mine = [index[i] for i in ids if index[i].kind != "decision"]
-    result = check_records(core, mine, new=new, backend=backend, note=True)
-    request_cards(core, result.conflicts)
-    entries = raise_conflicts(core, result.conflicts, intent=intent)
+    result = check or check_records(core, mine, new=new, backend=backend, note=True)
+    request_cards(core, result.conflicts, session=session)
+    entries = [*raise_conflicts(core, result.conflicts, intent=intent), *result.held]
     claimed = {i: inflight.record_entry(index[i]) for i in ids
                if index[i].kind in CLAIMED_KINDS}
     done = Claimed(check=result, entries=entries)
@@ -878,24 +969,36 @@ def after_capture(core: Any, *, written: Sequence[str], updated: Sequence[str],
     flight, show each conflict as an early card, record it once as a DEC and record this
     branch's claim (``claim``; nothing is recorded on a dry run). Returns the lines to
     print."""
+    from iaso.awareness.answer import EARLY_UNRAISED
+    from iaso.ids.ref import CannotWrite
+
     index = core.index()
     ids = [i for i in [*updated, *written] if i in index]
     if not ids:
         return []
+    mine = [index[i] for i in ids if index[i].kind != "decision"]
+    check = check_records(core, mine, new=written, backend=backend, note=not dry_run)
+    lines = notes(core, check.conflicts) + check.lines
     if dry_run:
-        mine = [index[i] for i in ids if index[i].kind != "decision"]
-        result = check_records(core, mine, new=written, backend=backend)
-        lines = notes(result.conflicts) + result.lines
         return [*lines, text.EARLY_DRY_RUN] if lines else []
     if not summary and intent and intent in index:
         summary = index[intent].title
     try:
-        done = claim(core, ids, summary=summary, intent=intent, new=written,
-                     backend=backend)
+        claim(core, ids, summary=summary, intent=intent, check=check)
     except inflight.InflightBusy:
-        return [text.INFLIGHT_BUSY]
-    lines = notes(done.check.conflicts)
-    return [*lines, *done.check.lines]
+        lines.append(text.INFLIGHT_BUSY)
+    except CannotWrite:
+        lines.append(EARLY_UNRAISED.format(asks=", then ".join(
+            f"`iaso conflict ask {c.record}`" for c in check.conflicts)))
+    return lines
+
+
+def foreseen(core: Any, updates: Iterable[tuple[str, Any]]) -> int:
+    """How many conflicts a capture of ``updates`` will raise, so that it holds their decisions'
+    IDs before it writes. A new requirement's conflict is judged only once it is written."""
+    index = core.index()
+    mine = [index[i] for i, _ in updates if i in index and index[i].kind != "decision"]
+    return len(check_records(core, mine, planned=[r.id for r in mine]).conflicts)
 
 
 def preview(core: Any, requirements: Sequence[Mapping[str, Any]],
@@ -923,7 +1026,7 @@ def preview(core: Any, requirements: Sequence[Mapping[str, Any]],
             mine[-1] = _with_feature(mine[-1], str(fields["feature"]))
         new.append(record_id)
     result = check_records(core, mine, ours=ours, new=new, planned=planned, backend=backend)
-    lines = notes(result.conflicts) + result.lines
+    lines = notes(core, result.conflicts) + result.lines
     return [*lines, text.EARLY_DRY_RUN] if lines else []
 
 

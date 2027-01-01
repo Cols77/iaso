@@ -284,7 +284,8 @@ class CoreAPI(Protocol):
                         at: float | None = None) -> list[LogEntry]: ...
     def log_read(self, stream: LogStream, kinds: Iterable[str] | None = None,
                  since_offset: int = 0, *,
-                 since: Collection[str] | None = None) -> Iterator[LogEntry]: ...
+                 since: Collection[str] | None = None,
+                 having: Collection[str] = ()) -> Iterator[LogEntry]: ...
 
 
 @runtime_checkable
@@ -366,8 +367,6 @@ class EscalationSuggestion:
 
 # --------------------------------------------------------------------------- sp5 PRESENT
 # The output contract every host renders (sp5 9): cards and plain-language resolution.
-
-CardMode = Literal["full", "compact", "off"]
 
 
 @dataclass(frozen=True)
@@ -550,7 +549,6 @@ class IntentConflict:
 # The model-backed understanding layer (docs/plans/sp8-plan.md 3.2): jobs a worker runs, the
 # questions the owner answers, the gate and the progress. Every field has a default.
 
-JobKindName = Literal["read", "judge", "clarify", "tidy", "question"]
 JOB_KINDS: tuple[str, ...] = ("read", "judge", "clarify")
 JOB_VERSION = 1
 GateStateName = Literal["closed", "open"]
@@ -720,6 +718,7 @@ def host_unavailable(text: object) -> bool:
 # no work copy.
 INFRA = re.compile(f"{OUT_OF_QUOTA.pattern}|{NOT_INSTALLED.pattern}|No response from API|"
                    r"No space left on device|Errno 28|"
+                   r"not logged in|please run /login|command is being updated|"
                    r"Can't reach the API server", re.I)
 
 

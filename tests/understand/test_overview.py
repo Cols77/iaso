@@ -83,6 +83,25 @@ def test_664_ex3_a_fixed_fault_is_gone_the_next_time(busy) -> None:
     assert shown(busy)["faults"]["rows"] == []
 
 
+def test_664_each_unfinished_fault_shows_the_state_every_other_list_shows(busy) -> None:
+    [row] = debug.all_cases(busy)
+    for fields, state in (({"waiting": "a usage limit"}, "waiting"),
+                          ({"question": {"question": "Which?"}}, "needs the owner"),
+                          ({"state": "resolved", "branch": "debug/f-1"}, "fix ready"),
+                          ({"state": "resolved", "landed": "abc"}, "landed, not proven")):
+        debug._write_case(busy, {**row, **fields})
+        assert [r["state"] for r in shown(busy)["faults"]["rows"]] == [state]
+
+
+def test_664_a_damaged_fault_file_of_a_work_copy_is_named(busy) -> None:
+    copy = busy.parent / "copy"
+    git(busy, "worktree", "add", "-q", "-b", "work", str(copy))
+    file = debug._folder(copy) / "f-2.json"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("{ damaged", "utf-8")
+    assert "1 fault files could not be read" in shown(busy)["faults"]["error"]
+
+
 def test_664_ex4_ideas_due_for_cleaning_are_listed_with_why_and_stay_open(busy) -> None:
     (busy / "calc.py").write_text("x = 1\n", "utf-8")
     run(busy, "link", "I-2", "calc.py")

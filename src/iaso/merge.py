@@ -42,7 +42,6 @@ if TYPE_CHECKING:
     from iaso.api import Core
 
 EXIT_MERGE_WAITS = 4
-EXIT_REGRESSION = 5  # verification holds the merge: a failing or unverified acceptance test
 CHANGED_TEST = "acceptance test changed"
 DIFF_LINES = 12
 
@@ -52,13 +51,13 @@ class GitError(RuntimeError):
 
 
 def _git(core: Core, *args: str, check: bool = True) -> str:
-    from iaso import timebox
+    from iaso import gitrun, timebox
 
     try:
         # under a hook's time limit (``timebox.until``) no git call outlasts the time left;
         # outside one there is no timeout, as before
-        result = subprocess.run(["git", *args], cwd=core.root, capture_output=True, text=True,
-                                encoding="utf-8", errors="replace", timeout=timebox.cap(None))
+        result = gitrun.run(["git", *args], cwd=core.root, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", timeout=timebox.cap(None))
     except subprocess.TimeoutExpired:
         if check:
             raise GitError(f"git {' '.join(args)} ran out of time") from None
@@ -170,11 +169,11 @@ def approved_ends(core: Core) -> dict[str, set[str]]:
     """``{SR: ends}``: the owning ends listed by valid approvals of each requirement at its
     current hash (what the owner confirmed it owns), an approval a renumber carried
     included (R17)."""
-    from iaso.confirm import checked_entries, pinned_through_renumbers
+    from iaso.confirm import checked, pinned_through_renumbers
 
     index = core.index()
     out: dict[str, set[str]] = {}
-    pairs = checked_entries(core.events(), core.config.approve.affirmations, core=core)
+    pairs = checked(core, ())
     for entry, problem, items in pinned_through_renumbers(core, pairs):
         if problem is not None or entry.kind != "approval":
             continue
@@ -255,7 +254,6 @@ def _base_lines(core: Core, commit: str, stream: str) -> list[str]:
             if line.strip()]
 
 
-_LOG_PREFIX = ".iaso/log/"
 def _digest_in(text: str | bytes) -> str | None:
     """The ``digest`` of one JSON entry, or None when it is not one."""
     try:
@@ -396,8 +394,8 @@ def changed_test_lines(core: Core, fork: str, record_id: str,
                                              f"then {example.then}")
                 lines.append(f"      {example_id} you confirmed: {text}")
         path = end.split("::", 1)[0]
-        diff = _git(core, "diff", fork, "--no-color", "--no-ext-diff", "--", path,
-                    check=False).splitlines()
+        diff = _git(core, "diff", fork, "--no-color", "--no-ext-diff", "--no-textconv",
+                    "--", path, check=False).splitlines()
         body = [d for d in diff if d[:1] in "+-" and not d.startswith(("+++", "---"))]
         for row in body[:DIFF_LINES]:
             lines.append(f"      {row}")

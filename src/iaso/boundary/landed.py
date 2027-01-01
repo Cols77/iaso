@@ -11,12 +11,13 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from iaso import levels
 from iaso.paths import state_dir
 
 
 @dataclass(frozen=True)
 class Coverage:
-    """``covered``: the first-parent commits of ``base..HEAD`` a landing's check covered;
+    """``covered``: the first-parent commits of ``base..tip`` a landing's check covered;
     ``unchecked``: the other first-parent commits, newest first; ``judged``: every commit of
     the range the push still judges (the unchecked ones and what an unchecked merge brought)."""
 
@@ -33,9 +34,11 @@ def _git(root: Path, *args: str) -> str | None:
 
 
 def markers(root: Path) -> dict[str, dict]:
-    """This checkout's landing markers, by the landed head."""
+    """This checkout's landing markers, by the landed head; for a landing whose job never
+    ended, the note its merge left (``landing.checked_note``)."""
     out: dict[str, dict] = {}
-    for path in (state_dir(root) / "cache" / "landed").glob("*.json"):
+    folder = state_dir(root) / "cache" / "landed"
+    for path in (*folder.glob("*.checked"), *folder.glob("*.json")):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -59,13 +62,33 @@ def _records_only(root: Path, sha: str, subject: str) -> bool:
     return bool(paths) and all(p.startswith(prefix) for p in paths)
 
 
-def landed(root: Path, base: str) -> Coverage:
-    """The coverage of ``base..HEAD`` by the landings this checkout recorded."""
+def only_records_since(root: Path, tip: str) -> bool:
+    """HEAD is ``tip``, or ``tip`` and iaso's own small commits: it saves its records at any
+    moment, during a push too."""
+    if _git(root, "merge-base", "--is-ancestor", tip, "HEAD") is None:
+        return False
+    rows = [line.split("\x1f") for line in
+            (_git(root, "log", "--format=%H%x1f%P%x1f%s", f"{tip}..HEAD") or "").splitlines()]
+    return all(len(parents.split()) == 1 and _records_only(root, sha, subject)
+               for sha, parents, subject in rows)
+
+
+def _let_through(root: Path, mark: dict) -> bool:
+    """Whether the landing's own check still speaks for it: a marker from before ``checked`` was
+    recorded says nothing about it and counts; a landing some checks could not hold (they only
+    warned, or were off) counts until one of them holds here."""
+    unheld = mark.get("unheld") or ()
+    return bool(mark.get("checked", True) or unheld) and not any(
+        c not in levels.CHECKS or levels.level(c, root) == levels.BLOCK for c in unheld)
+
+
+def landed(root: Path, base: str, tip: str = "HEAD") -> Coverage:
+    """The coverage of ``base..tip`` by the landings this checkout recorded."""
     from iaso.boundary.landing import tidy_subject
 
     root = Path(root)
     rows: list[tuple[str, list[str]]] = []   # the first-parent line, newest first
-    for line in (_git(root, "rev-list", "--first-parent", "--parents", f"{base}..HEAD")
+    for line in (_git(root, "rev-list", "--first-parent", "--parents", f"{base}..{tip}")
                  or "").splitlines():
         sha, *parents = line.split()
         rows.append((sha, parents))
@@ -76,7 +99,7 @@ def landed(root: Path, base: str) -> Coverage:
     if not start or _git(root, "merge-base", "--is-ancestor", start, resolved_base) is None:
         return Coverage(base=base)
     subjects: dict[str, str] = {}
-    for line in (_git(root, "log", "--first-parent", "--format=%H%x1f%s", f"{base}..HEAD")
+    for line in (_git(root, "log", "--first-parent", "--format=%H%x1f%s", f"{base}..{tip}")
                  or "").splitlines():
         sha, _sep, subject = line.partition("\x1f")
         subjects[sha] = subject
@@ -88,15 +111,14 @@ def landed(root: Path, base: str) -> Coverage:
     for i in reversed(range(len(rows))):
         sha, parents = rows[i]
         mark = marks.get(sha)
-        # a landing its check did not let through is judged here; a marker from before
-        # ``checked`` was recorded says nothing about it and still counts
-        if mark is not None and mark.get("checked", True):
+        # a landing its check did not let through is judged here
+        if mark is not None and _let_through(root, mark):
             before = mark.get("before")
             if before is None:
                 until = i + 1
             elif isinstance(before, str):
                 # ORIG_HEAD can be stale: a merge's own check covers it against its first parent
-                until = positions.get(before, i + 1 if mark.get("checked") else -1)
+                until = positions.get(before, i + 1)
             else:
                 until = -1
             if until > i:

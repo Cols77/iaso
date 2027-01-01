@@ -8,9 +8,10 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["point", "question", "options"],
+        "required": ["point", "important", "question", "options"],
         "properties": {
           "point": {"type": "string"},
+          "important": {"type": "boolean"},
           "question": {"type": "string"},
           "options": {"type": "array", "items": {"type": "string"}}
         }

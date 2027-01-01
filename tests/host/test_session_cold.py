@@ -46,10 +46,10 @@ def own_copy(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = tmp_path_factory.mktemp("cold") / "iaso"
     try:
         _git(REPO, "rev-parse", "--git-dir")
-        _git(root.parent, "clone", "-q", "--local", "-c", "core.autocrlf=false", str(REPO),
-             str(root))
     except (OSError, subprocess.CalledProcessError):
         pytest.skip("not a git checkout")
+    # no --local: with it git fails, instead of copying, when the temp folder is on another disk
+    _git(root.parent, "clone", "-q", "-c", "core.autocrlf=false", str(REPO), str(root))
     if not (root / ".iaso" / "requirements").is_dir():
         pytest.skip("no iaso records in this checkout")
     from iaso.verify.testmap import build_map
@@ -223,15 +223,16 @@ def test_git_called_once(repo: Path, hook_input, roomy, monkeypatch) -> None:
     """One git status pass for the whole start, however many steps want the tree."""
     from fakes import FakeVerify
 
-    real = subprocess.run
     seen: list[list[str]] = []
+
+    real = subprocess.Popen     # every git process, however it is started
 
     def spy(args, *a, **k):
         if isinstance(args, list) and args[:1] == ["git"]:
             seen.append(args)
         return real(args, *a, **k)
 
-    monkeypatch.setattr(subprocess, "run", spy)
+    monkeypatch.setattr(subprocess, "Popen", spy)
     _start(repo, hook_input, verify=FakeVerify())
     assert len([a for a in seen if a[1] == "status"]) == 1, seen
 

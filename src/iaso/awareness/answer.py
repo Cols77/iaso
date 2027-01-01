@@ -17,7 +17,8 @@ names the chosen option in place of an affirmation term). The answer then reache
 other branch at once (``inflight.sync_decisions``).
 
 ``settling`` and ``apply_settled`` are the merge side: a merge-time intent conflict whose two
-versions are the ones a confirmed early decision chose between is settled by that answer,
+versions are the ones a confirmed early decision chose between is settled by that answer, and so
+is one between the text a capture linked to a "both, combined" answer and a version it combines:
 never asked again (``premerge.check``, ``iaso conflicts``, the conflict card).
 
 ``superseded`` is the losing lane's side (R17: "both lanes build on it"): a record of this
@@ -34,6 +35,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -190,24 +192,6 @@ def relative_words(quote: str) -> bool:
     return bool(_pattern(_RELATIVE).search(quote) or _pattern(_OTHER).search(quote))
 
 
-def named_keys(early: Early, quote: str, current: str | None = None) -> set[str]:
-    """The options the owner's words name: a branch (its name; on one of the two branches
-    also "keep this one" for that branch and "theirs" for the other one) or ``both``."""
-    here = _here(early, current)
-    there = _there(early, here)
-    found: set[str] = set()
-    for branch in early.branches:
-        if branch and _pattern([branch]).search(quote):
-            found.add(branch)
-    if here is not None and _pattern(_RELATIVE).search(quote):
-        found.add(here)
-    if there is not None and _pattern(_OTHER).search(quote):
-        found.add(there)
-    if _pattern(_BOTH).search(quote):
-        found.add(BOTH)
-    return found
-
-
 def chosen_key(named: set[str]) -> str | None:
     """The one choice the words make: ``both`` when they say both (the branches they name
     then describe the combination), else exactly one branch."""
@@ -251,15 +235,6 @@ def normalize_take(early: Early, take: str, current: str | None = None) -> str:
     if other:
         return str(_there(early, here))
     raise AnswerError(f"iaso: --take is {early.raised_on}, {early.other} or both")
-
-
-def say_line(early: Early, current: str | None = None) -> str:
-    """The card's answer line from the session's point of view: on one of the two branches
-    "keep this one" names it; on any other branch both are named by branch."""
-    here = _here(early, current)
-    if here is None:
-        return text.EARLY_CARD_SAY_NAMED.format(a=early.raised_on, b=early.other).strip()
-    return text.EARLY_CARD_SAY.format(branch=_there(early, here)).strip()
 
 
 # --------------------------------------------------------------------------- finding it
@@ -507,6 +482,11 @@ EARLY_NOT_APPLIED = ('iaso: {dec}: the owner\'s answer "{answer}" is not one of 
 EARLY_UNBACKED = ("iaso: refused: {dec} asks the owner which version of {id} holds; only their "
                   "answer settles it: ask it as `iaso conflict ask {dec}` prints it, through the "
                   "question tool; choose nothing yourself")
+EARLY_COMBINE = ("iaso: write the combined text of {id} with `iaso capture` and name this answer "
+                 'in its `answer_links` ("source": "{answer}"); without that link the merge '
+                 "asks again")
+
+
 def ask_now(conflict: Any) -> str:
     """SR-259, DEC-742: what the agent is told the moment a write raises a conflict: ask the
     owner now, in this turn, with iaso's own question (``ask``)."""
@@ -515,9 +495,33 @@ def ask_now(conflict: Any) -> str:
     return f"{EARLY_ASK.format(id=conflict.record)} {question(conflict)}"
 
 
+def early_hint(conflict: Any) -> str:
+    """What the agent is told of ``conflict`` where the owner is not asked."""
+    theirs = conflict.theirs if len(conflict.theirs) <= 90 else conflict.theirs[:87] + "..."
+    return (f"{conflict.record} says something else on {conflict.branch}. Decide it yourself, "
+            "keeping what both ask for where you can, note your choice in one line of your reply "
+            f"and go on; the merge settles the two. There it says: \"{theirs}\"")
+
+
+MERGE_HINT = ("a merge left two versions of {titles}. Write one version that keeps what both ask "
+              "for (iaso conflict propose), and say in your reply what you chose")
+
+
+def version_asks(root: Any, asks: Sequence[str], hint: str) -> list[str]:
+    """``asks``, the lines that have the agent ask the owner which version to keep, where they
+    are asked at all (``levels``); else none, and the agent gets ``hint``."""
+    from iaso import levels
+
+    return [a for a in asks if levels.stop("ask.version", a, root, hint=hint)]
+
+
 EARLY_ASK = ("iaso: only the owner can settle this; run `iaso conflict ask {id}` and pass the "
              "question it prints to the question tool word for word (their pick is bound to "
              "that question); choose nothing yourself:")
+EARLY_UNRAISED = ("iaso: the records are written: do not run this capture again. git cannot write "
+                  "in this shell, so the decision that asks the owner which version holds is not "
+                  "written yet: run {asks}, which writes it and prints its question; what is "
+                  "left at the end of the turn iaso writes then")
 ASKED_FILE = "early_questions.json"   # per session: the early questions handed to the agent
 
 
@@ -532,6 +536,16 @@ def _shown(options: Any) -> list[list[str]]:
     return [[" ".join(str(o.get("label") or "").split()),
              " ".join(str(o.get("description") or "").split())]
             for o in options or [] if isinstance(o, Mapping)]
+
+
+def _shown_as(options: Any, filed: Any) -> bool:
+    """``options``, as a host's question tool showed them, are the ``filed`` ones. Hermes's
+    ``clarify`` shows labels alone: they must match in order, and the versions the owner chose
+    between are then in the question's own words, which its key binds."""
+    shown = _shown(options)
+    if any(description for _label, description in shown):
+        return shown == filed
+    return [label for label, _ in shown] == [label for label, _ in filed or ()]
 
 
 def filed_options(early: Early) -> list[dict[str, str]]:
@@ -568,7 +582,7 @@ def answer_problem(core: Any, payload: Mapping[str, Any],
         return "owner-answer approval is of no early decision"
     question = " ".join(str(record.fields.get("question") or "").split())
     if question_key(str(logged.get("question") or "")) != question_key(question) \
-            or _shown(logged.get("options")) != _shown(filed_options(early)):
+            or not _shown_as(logged.get("options"), _shown(filed_options(early))):
         return "owner-answer approval cites an answer to another question"
     take = (payload.get("choice") or {}).get("take")
     if take not in (early.raised_on, early.other, BOTH) or logged.get("answer") != option(take):
@@ -599,13 +613,27 @@ def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
     sides = [early.other, early.raised_on, BOTH]
     options = filed_options(early)
     path = files.session_dir(Path(core.root), session) / ASKED_FILE
-    kept = [q for q in _asked(path) if q.get("dec") != early.dec]
+    filed = _asked(path)
+    kept = [q for q in filed if q.get("dec") != early.dec]
+    before = next((q for q in filed if q.get("dec") == early.dec and not q.get("answered")
+                   and q.get("shown") == _shown(options)), None)
+    if before is not None and (picked := _picks(core, [before])):
+        files.write_json_atomic(path, [
+            {**q, "picked": True} if q is before else q for q in filed])
+        raise AnswerError(PICK_WAITS.format(
+            dec=early.dec, answer=next(iter(picked.values())).payload["answer"]))
+    at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if before is None \
+        else str(before.get("at") or "")
     files.write_json_atomic(path, [*kept, {
-        "key": question_key(question), "dec": early.dec, "hash": record.hash,
+        "key": question_key(question), "dec": early.dec, "hash": record.hash, "at": at,
         "versions": _hashes(core, early, _current(core)), "shown": _shown(options),
         "takes": {option(k): k for k in sides}}])
     return {"questions": [{"question": question, "header": "Which version",
                            "multiSelect": False, "options": options}]}
+
+
+PICK_WAITS = ('the owner already answered {dec} "{answer}": iaso applies it at their next '
+              "message; do not ask it again")
 
 
 def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
@@ -615,11 +643,12 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
     only while what was shown, the decision and both versions are as filed; the picked label
     takes its side (``record_answer``, by the owner) and the question is marked answered.
     Anything else records nothing and is said; a reply not among its options leaves it open.
+    Safe to repeat after a cut: a decision already rewritten to the pick only gets its missing
+    approval, and each question is marked as soon as it is applied.
     ``digests``: the log digest of each entry (same order); the approval cites it, since the
     hook runs under the agent session marker and an approval ``by="owner"`` there confirms
     nothing (SR-259 EX-5)."""
     from iaso.api import open_core
-    from iaso.understand import files
     from iaso.understand.judge import question_key
 
     lines: list[str] = []
@@ -640,20 +669,92 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
                 continue
             done.add(dec)
             where = where or (core if Path(root) == Path(core.root) else open_core(root))
-            early = early_of(where.index().get(dec))
-            if early is None or where.index()[dec].hash != hit.get("hash") \
-                    or _shown(entry.get("options")) != hit.get("shown") \
+            record = where.index().get(dec)
+            early = early_of(record)
+            if early is None \
+                    or (record.hash != hit.get("hash")
+                        and not _rewritten(record, early, str(take))) \
+                    or not _shown_as(entry.get("options"), hit.get("shown")) \
                     or _hashes(where, early, _current(where)) != hit.get("versions"):
                 lines.append(EARLY_NOT_APPLIED.format(dec=dec, answer=_short(answer, 60)))
                 continue
-            record_answer(where, early, str(take), by="owner-answer",
-                          note="the owner's answer through the question tool",
-                          answer={"digest": digests[n] if n < len(digests) else ""})
+            if early.chosen != option(str(take)) or not _settled(where, dec):
+                record_answer(where, early, str(take), by="owner-answer",
+                              note="the owner's answer through the question tool",
+                              answer={"digest": digests[n] if n < len(digests) else ""})
             lines.append(answer_line(where, early, str(take)))
-        if done:   # kept, marked: the stop's fallback reads that it was asked and answered
-            files.write_json_atomic(Path(path), [
-                {**q, "answered": True} if str(q.get("dec")) in done else q for q in filed])
+            if take == BOTH and n < len(digests):
+                lines.append(EARLY_COMBINE.format(id=early.record, answer=digests[n]))
+            _mark_answered(path, filed, done)      # at once: a cut keeps what was applied
+        if done:
+            _mark_answered(path, filed, done)
     return lines
+
+
+def _mark_answered(path: Any, filed: Sequence[Mapping[str, Any]], done: set[str]) -> None:
+    """Kept, marked: the stop's fallback reads that it was asked and answered."""
+    from iaso.understand import files
+
+    files.write_json_atomic(Path(path), [
+        {**q, "answered": True} if str(q.get("dec")) in done else q for q in filed])
+
+
+def mark_picked(filed_at: Sequence[tuple[Any, Any]], entries: Sequence[Mapping[str, Any]]
+                ) -> None:
+    """report-303ba497: note on each filed question that the owner picked, before the answer is
+    logged: a cut from here on is finished from the log (``apply_logged``), which is read for
+    a noted question only (it takes a second on a long log)."""
+    from iaso.understand import files
+    from iaso.understand.judge import question_key
+
+    said = {(question_key(str(e.get("question") or "")), e.get("answer")) for e in entries}
+    for _root, path in filed_at:
+        filed = _asked(path)
+        now = [{**q, "picked": True} if not q.get("answered") and any(
+            (q.get("key"), label) in said for label in q.get("takes") or {}) else q
+            for q in filed]
+        if now != filed:
+            files.write_json_atomic(Path(path), now)
+
+
+def _picks(core: Any, waiting: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The owner's latest logged pick of each ``waiting`` question, by its key: a label it
+    offers, shown as it was filed, answered since it was filed."""
+    from iaso.understand.judge import question_key
+
+    picks: dict[str, Any] = {}
+    for e in core.events_of(("question-answer",)) if waiting else ():
+        said = e.payload
+        key = question_key(str(said.get("question") or ""))
+        if not said.get("non_answer") and not said.get("unassigned") and any(
+                q.get("key") == key and said.get("answer") in (q.get("takes") or {})
+                and _shown_as(said.get("options"), q.get("shown"))
+                and e.at >= str(q.get("at") or "") for q in waiting):
+            picks[key] = e
+    return picks
+
+
+def apply_logged(core: Any, filed_at: Sequence[tuple[Any, Any]]) -> list[str]:
+    """Apply the owner's logged picks that a cut hook never applied (``mark_picked``), so they
+    are not asked again. A question noted with no such pick in the log is left open."""
+    from iaso.understand import files
+
+    picks = _picks(core, [q for _root, path in filed_at for q in _asked(path)
+                          if q.get("picked") and not q.get("answered")])
+    lines = apply_asked(core, filed_at, [e.payload for e in picks.values()],
+                        [e.digest for e in picks.values()]) if picks else []
+    for _root, path in filed_at:
+        filed = _asked(path)
+        if any("picked" in q for q in filed):
+            files.write_json_atomic(Path(path), [
+                {k: v for k, v in q.items() if k != "picked"} for q in filed])
+    return lines
+
+
+def _rewritten(record: Any, early: Early, take: str) -> bool:
+    """``record_answer`` already wrote ``take`` into the decision (it was cut after that)."""
+    others = [option(k) for k in (early.raised_on, early.other, BOTH) if k != take]
+    return early.chosen == option(take) and record.fields.get("alternatives") == others
 
 
 def unbacked_choice(core: Any, decides: Sequence[str], chosen: str,
@@ -661,7 +762,8 @@ def unbacked_choice(core: Any, decides: Sequence[str], chosen: str,
     """SR-259: an agent's write that would pick a side of an OPEN early conflict, on decision
     ``dec`` itself (any choice but the one on file) or on a record in ``decides`` (a choice
     naming a side, "theirs" or "both"): the refusal, else None. Only the owner's answer
-    settles it (``apply_asked``, ``choose_owner``)."""
+    settles it (``apply_asked``, ``choose_owner``). Where the owner is not asked
+    (``levels``, ask.version) the agent decides and nothing is refused: None."""
     index = core.index()
     own = [e for e in ([early_of(index.get(dec))] if dec else []) if e is not None]
     found = own + [e for r in decides for e in early_decisions(index, r)]
@@ -674,15 +776,24 @@ def unbacked_choice(core: Any, decides: Sequence[str], chosen: str,
             continue
         if early in own:   # the decision itself: no other choice, nor a superseding one
             if dec and (supersede or chosen != early.chosen):
-                return EARLY_UNBACKED.format(dec=early.dec, id=early.record)
+                return _unbacked(core, early)
             continue
         # another decision on the record: refused only when it picks a side of this one
         key = early.key_of(chosen)
         if key == BOTH and chosen.lower() not in _BOTH:
             key = None   # "both the name and the id": not this conflict's "both"
         if key is not None or (relative_words(chosen) and len(chosen.split()) <= 3):
-            return EARLY_UNBACKED.format(dec=early.dec, id=early.record)
+            return _unbacked(core, early)
     return None
+
+
+def _unbacked(core: Any, early: Early) -> str | None:
+    from iaso import levels
+
+    return levels.stop("ask.version", EARLY_UNBACKED.format(dec=early.dec, id=early.record),
+                       core.root, about=early.dec,
+                       hint=f"{early.dec}: your choice is written as a proposal, not as the "
+                            "owner's answer; say it in your reply and go on") or None
 
 
 def choose_owner(core: Any, ref: str, take: str) -> tuple[Early, dict[str, Any]]:
@@ -759,17 +870,19 @@ def superseded(core: Any) -> dict[str, Superseded]:
         return {}
 
     out: dict[str, Superseded] = {}
-    earlies = early_decisions(index)
-    statuses = core.status([e.dec for e in earlies]) if earlies else {}
-    for early in earlies:
-        status = statuses.get(early.dec)
+    held = []       # first what the records say: the approvals take seconds to work out
+    for early in early_decisions(index):
         key = early.chosen_key
         record = index.get(early.record)
-        if (status is None or status.confirmation != "confirmed" or key in (None, BOTH)
-                or key == current or record is None):
+        if key in (None, BOTH) or key == current or record is None:
             continue
         loser = early.other if key == early.raised_on else early.raised_on
-        if not _holds(record, early.hashes.get(loser, ""), early.texts.get(loser, "")):
+        if _holds(record, early.hashes.get(loser, ""), early.texts.get(loser, "")):
+            held.append((early, key, record))
+    statuses = core.status([early.dec for early, _, _ in held]) if held else {}
+    for early, key, record in held:
+        status = statuses.get(early.dec)
+        if status is None or status.confirmation != "confirmed":
             continue
         entry = claimed(key, early.record)
         winner_text = str(entry.get("text") or early.texts.get(key) or "")
@@ -825,11 +938,37 @@ class Settled:
     chosen: str          # the decision's words
 
 
+def _combined(core: Any, early: Early) -> set[str]:
+    """The versions of the record a capture linked (``answer_links``) to the owner's
+    "both, combined" answer of ``early``: any other edit made since carries no such link.
+    A version the answer was about is never its combined text, linked or not."""
+    from iaso.confirm import checked
+    from iaso.understand.premise import _answer_data
+
+    pin = (early.dec, core.index()[early.dec].hash)
+    answers = {str(entry.payload["answer"].get("digest")) for entry, problem in checked(core)
+               if entry.kind == "approval" and problem is None and entry.payload.get("answer")
+               and pin in {(r.get("id"), r.get("hash")) for r in entry.payload["records"]}}
+    events = core.events()
+    withdrawn = _answer_data(events)[3].inactive
+    found: set[str] = set()
+    for entry in events:
+        if entry.kind != "answer-bound" or entry.payload.get("answer") not in answers \
+                or (entry.payload["answer"], early.record) in withdrawn:
+            continue
+        asked = entry.payload.get("asked") or {}
+        if not asked.get("key"):    # a key: tied to a question, not by a capture
+            found |= {str(r.get("hash")) for r in asked.get("records") or ()
+                      if r.get("id") == early.record}
+    return found - set(early.hashes.values())
+
+
 def settling(core: Any, conflict: Any, *, statuses: Mapping[str, Any] | None = None
              ) -> Settled | None:
     """The confirmed early decision that already chose between exactly these two versions
-    (by hash) of the conflicting record, as the merge-time side it picks; None when no
-    decision, or decisions that disagree."""
+    (by hash) of the conflicting record, or whose "both, combined" text (``_combined``) meets
+    a version it combines, as the merge-time side it picks; None when no decision, or
+    decisions that disagree."""
     index = core.index()
     candidates = early_decisions(index, conflict.record)
     if not candidates:
@@ -842,14 +981,13 @@ def settling(core: Any, conflict: Any, *, statuses: Mapping[str, Any] | None = N
         if status is None or status.confirmation != "confirmed":
             continue
         key = early.chosen_key
-        if key in (None, BOTH):
+        if key is None:
             continue
         loser = early.other if key == early.raised_on else early.raised_on
-        win, lose = early.hashes.get(key), early.hashes.get(loser)
-        if not win or not lose:
-            continue
+        wins, loses = (_combined(core, early), set(early.hashes.values())) if key == BOTH \
+            else ({early.hashes.get(key)}, {early.hashes.get(loser)})
         for side, other in (("ours", "theirs"), ("theirs", "ours")):
-            if sides[side] == win and sides[other] == lose:
+            if sides[side] and sides[other] and sides[side] in wins and sides[other] in loses:
                 found.append(Settled(dec=early.dec, take=side, chosen=early.chosen))
     takes = {s.take for s in found}
     return found[0] if len(takes) == 1 else None

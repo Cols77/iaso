@@ -147,8 +147,8 @@ def test_intent_change_flag_on_confirmed_record_with_change_words(records: Path,
     backend = FakeBackend()
     out = _run(records, hook_input, "approvals should now stay after an edit, SR-004",
                backend=backend)
-    assert ("iaso: this may change SR-004 (confirmed). If it does, read back the change and "
-            "ask before editing; if not, proceed.") in out
+    assert ("iaso: this may change SR-004 (confirmed). If it does, ask the owner about it "
+            "now, naming the record and the change; edits go on meanwhile. If not, proceed.") in out
     assert backend.calls and backend.calls[0][1] == ("SR-004",)
     flags = (records / ".iaso" / "session" / "intent_flags.jsonl").read_text("utf-8")
     assert json.loads(flags.splitlines()[0])["subject"] == "SR-004"
@@ -166,7 +166,8 @@ def test_compare_line_when_confirmed_records_injected(records: Path, hook_input)
     _confirm(records, "SR-003")
     out = _run(records, hook_input, "SR-003 links are fine as they are")
     assert ("iaso: compare this request with the confirmed examples of SR-003; if it "
-            "contradicts or extends them, read back the change and ask before editing.") in out
+            "contradicts or extends them, ask the owner about it now; edits go on "
+            "meanwhile.") in out
     assert "this may change" not in out
 
 
@@ -384,6 +385,30 @@ def test_confirmation_change_is_injected_again(records: Path, hook_input) -> Non
     assert "iaso: compare this request with the confirmed examples of SR-004" in out
     # the compare line comes with the record, not on every prompt
     assert "compare this request" not in _run(records, hook_input, "SR-004 approvals")
+
+
+@pytest.mark.sr("SR-277")
+@pytest.mark.parametrize("level", ["warn", "off"])
+def test_the_state_is_worked_out_only_while_a_confirmed_record_is_checked(
+        level: str, records: Path, hook_input, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso import api, levels
+
+    levels.forget()
+    levels.machine_file().parent.mkdir(parents=True, exist_ok=True)
+    levels.machine_file().write_text(f"ask.change: {level}\n", encoding="utf-8")
+    worked_out, real = [], api.Core.status
+    monkeypatch.setattr(api.Core, "status", lambda self, ids=None: (
+        worked_out.append(ids) or real(self, ids)))
+    header, *lines = _run(records, hook_input, "SR-003 stale links").splitlines()
+    state = "" if level == "off" else " [proposed]"
+    assert f"SR-003{state} Links pin both ends" in lines
+    assert ("iaso show <ID> for its state" in header) is (level == "off")
+    assert bool(worked_out) is (level == "warn")
+    # given once all the same, and again after an edit
+    assert "SR-003" not in _run(records, hook_input, "again SR-003 stale links")
+    path = records / ".iaso" / "requirements" / "SR-003.md"
+    path.write_text(path.read_text("utf-8").replace("a moved end", "any moved end"), "utf-8")
+    assert f"SR-003{state} Links pin both ends" in _run(records, hook_input, "SR-003 stale links")
 
 
 @pytest.mark.sr("SR-277")

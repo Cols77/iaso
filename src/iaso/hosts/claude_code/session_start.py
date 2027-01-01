@@ -29,7 +29,6 @@ from iaso.hosts.claude_code.providers import LAZY, verify_api
 from iaso.paths import state_dir
 
 HARD_CAP = 40
-NOT_CHECKED = "tests: not checked (budget)"
 
 
 class StepTimer:
@@ -65,11 +64,6 @@ class StepTimer:
             pass
 
 
-def _clip_list(items: list[str], shown: int = 2) -> str:
-    head = ", ".join(items[:shown])
-    return head + (f", +{len(items) - shown} more" if len(items) > shown else "")
-
-
 def tests_summary(core: Any, verify: Any) -> dict[str, Any]:
     """The brief's test evidence, as plain JSON (cached by the verify fingerprint)."""
     from iaso.hosts.claude_code.snapshot import tests_state
@@ -87,9 +81,6 @@ def tests_summary(core: Any, verify: Any) -> dict[str, Any]:
         "not_yet": sorted(n for n, e in evidence.items()
                           if e.state == "fresh-fail" and not e.regression),
         "pending": bool(pending.pending), "reasons": list(pending.reasons)}
-
-
-BACKGROUND = "tests: not checked (checking in the background)"
 
 
 def cached_summary(core: Any, verify: Any) -> dict[str, Any]:
@@ -134,8 +125,11 @@ def conflicts_line(core: Any) -> str | None:
         from iaso.present.owner_text import CONFLICTS_BRIEF
     except ImportError:
         return None
-    count = open_conflict_count(core)
-    return CONFLICTS_BRIEF.format(n=count) if count else None
+    from iaso import levels
+
+    count = 0 if levels.off("ask.version", core.root) else open_conflict_count(core)
+    return CONFLICTS_BRIEF.format(n=count) if count and levels.held(
+        "ask.version", f"{count} open conflicts", core.root) else None  # /iaso conflicts lists
 
 
 def handle(ctx: HookContext, *, verify: Any = LAZY) -> HookOutput:
@@ -228,8 +222,12 @@ def _handle(ctx: HookContext, verify: Any, timer: StepTimer) -> HookOutput:
         del lines[HARD_CAP - 1:]  # the cap holds: at worst the brief's last line makes room
         lines += emitter.add([Line(leftover)])
         ctx.keep(lines)
+    from iaso import levels
     from iaso.hosts.claude_code.hookio import hard_limit_note
 
+    if told := levels.notice(ctx.root):
+        lines += emitter.add([Line(told, must=True)])
+        ctx.keep(lines)
     clamped = hard_limit_note(ctx.root)  # SR-310 EX-7: a limit asked above the host's is said
     if clamped:  # SR-277, SR-374: through the emitter, once per session; never cut by the budget
         lines += emitter.add([Line(clamped, must=True)])
@@ -253,6 +251,10 @@ def _handle(ctx: HookContext, verify: Any, timer: StepTimer) -> HookOutput:
         from iaso.understand import backlog
 
         backlog.spawn(core, ctx.session_id)
+        if scan is not None:        # SR-661: a new session, not one that goes on
+            from iaso.understand import issues
+
+            issues.queue_look(core, ctx.session_id)
     timer.mark("awareness")
     emitter.close()
     return HookOutput(text="\n".join(lines))

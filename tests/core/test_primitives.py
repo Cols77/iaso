@@ -69,6 +69,21 @@ def test_find_root_prefers_iaso_dir(tmp_path: Path) -> None:
 
 
 
+def test_a_folder_with_a_sessions_leftovers_alone_is_no_repository(tmp_path: Path) -> None:
+    """report-3074fcc7: a stray /tmp/.iaso/session made every folder below /tmp part of it."""
+    work = tmp_path / "x"
+    work.mkdir()
+    (tmp_path / ".iaso" / "session" / "s1").mkdir(parents=True)
+    assert find_root(work) == work.resolve()
+    # a session opened there also leaves a log and a cache: `iaso init` refused in each new
+    # project below, and other commands wrote to the folder above
+    (tmp_path / ".iaso" / "log" / "mod-hello").mkdir(parents=True)
+    (tmp_path / ".iaso" / "cache").mkdir()
+    assert find_root(work) == work.resolve()
+    (tmp_path / ".iaso" / "requirements").mkdir()
+    assert find_root(work) == tmp_path.resolve()
+
+
 def test_config_yaml_overrides_and_cache(tmp_path: Path) -> None:
     (tmp_path / ".iaso").mkdir()
     (tmp_path / ".iaso" / "config.yaml").write_text(
@@ -173,7 +188,9 @@ def test_every_route_names_a_module_path() -> None:
                 # SR-646: `iaso ideas`, the ledger of draft ideas
                 "ideas",
                     # SR-664: `iaso overview`, where the project stands
-                    "overview"}
+                    "overview",
+                    # SR-706: `iaso levels`, how hard each check bites here
+                    "levels"}
     assert set(cli.ROUTES) == expected
     for module in cli.ROUTES.values():
         assert re.fullmatch(r"iaso(\.[a-z_]+)+", module)

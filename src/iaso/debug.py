@@ -17,7 +17,6 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import time
@@ -26,16 +25,13 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from iaso import casestate
 from iaso.paths import state_dir
 
 LINE = "iaso: debug: {n} cases, {resolved} resolved, {open} still in debugging"
 STORE = ("cache", "debug")  # under the records folder
 DANGLING = "its target no longer exists, so there is nothing to repin to: relink it"
 OWN_KINDS = frozenset({"landing-step", "validate"})   # DEC-316: iaso's own, at a landing
-READY_REPIN = ("iaso: the repins of {branch} ({detail}) are committed, tests passed: ready to "
-               "land; merge it like any branch, through the merge check")
-READY = ("iaso: self-fix {branch} ({kind}: {detail}) is committed and reviewed: ready to "
-         "land; merge it like any branch, through the merge check")
 FIXED = ("iaso: the iaso defect you hit is fixed in main ({kind}: {detail}); retry {retry}: "
          "until that works the case reads landed, not proven (then iaso debug done {id})")
 RELOAD = ("iaso: the iaso defect you hit ({kind}: {detail}) is fixed in main, reload plugins: "
@@ -48,7 +44,7 @@ PROVEN = ("iaso: the iaso defect you hit is proven fixed ({kind}: {detail}): not
 BACK_ELSEWHERE = ("iaso: the iaso defect you hit came back in another session ({kind}: "
                   "{detail}): the case is reopened there with its history ({n} earlier); "
                   "iaso debug lists it")
-LANDED = "landed, not proven"
+LANDED = casestate.LANDED
 LOCK_STALE_S = 30   # a case file is written in milliseconds
 REGISTER = ("known-issues.json",)  # under the records folder
 RECENT_DAYS = 14
@@ -56,13 +52,60 @@ RETRY = {"hook-error": "what ran the {target} hook", "landing-step": "the landin
          "validate": "iaso validate", "report": "what you flagged", "job-failed": "the job"}
 
 
+def _written(root: Path | str) -> dict[str, float]:
+    """When each case file was last written, by file name, in one scan of every checkout."""
+    out: dict[str, float] = {}
+    for home in _homes(root):
+        for path in _folder(home).glob("*.json"):
+            with contextlib.suppress(OSError):
+                out.setdefault(path.name, path.stat().st_mtime)
+    return out
+
+
+def opened(row: dict[str, Any], written: dict[str, float]) -> float:
+    """When a case was filed: stored since then; an older case falls back to its file's time."""
+    return float(row.get("opened") or written.get(_name(str(row["id"])), 0.0))
+
+
+def _name(case_id: str) -> str:
+    return re.sub(r"[^\w.-]", "_", case_id) + ".json"
+
+
+def _folder(root: Path | str) -> Path:
+    return state_dir(Path(root)).joinpath(*STORE)
+
+
+def _homes(root: Path | str) -> list[Path]:
+    """SR-658: the repository's checkouts that may hold case files, the main one first: new
+    cases are written there, so removing a work copy loses none; a copy's older ones are read
+    beside them. Git's own files are read, no process runs."""
+    from iaso import log
+    from iaso.paths import IasoPaths
+
+    def is_main(path: Path) -> bool:
+        top = next((d for d in (path, *path.parents) if (d / ".git").exists()), None)
+        return top is not None and (top / ".git").is_dir() and state_dir(path).is_dir()
+
+    here = Path(root)
+    every = [here, *log.sibling_roots(IasoPaths(here))]
+    return sorted(every, key=lambda r: not is_main(r))      # stable: ``root`` is next
+
+
 def _case_path(root: Path | str, case_id: str) -> Path:
-    return state_dir(Path(root)).joinpath(*STORE, re.sub(r"[^\w.-]", "_", case_id) + ".json")
+    """The file of a case: where it already is, else in the main checkout."""
+    paths = [_folder(home) / _name(case_id) for home in _homes(root)]
+    return next((p for p in paths if p.exists()), paths[0])
+
+
+# a whole session id or digest, never a shorter run of letters and digits
+_WHOLE_ID = re.compile(r"\b(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+                       r"|(?:sha256:)?[0-9a-f]{64}|[0-9a-f]{40})\b")
 
 
 def _same(text: str) -> str:
-    """One cause, one id: the digest ignores the numbers (a pid, a line number)."""
-    return hashlib.sha1(re.sub(r"\d+", "", text).encode()).hexdigest()[:8]
+    """One cause, one id: the digest ignores the numbers (a pid, a line number) and whole ids
+    (the session a message names: one failure was 18 cases, one per session that met it)."""
+    return hashlib.sha1(re.sub(r"\d+", "", _WHOLE_ID.sub("", text)).encode()).hexdigest()[:8]
 
 
 def _symptom(kind: Any, target: Any, detail: Any) -> str:
@@ -101,7 +144,9 @@ def open_case(root: Path | str, *, id: str, kind: str, target: str, detail: str,
         rows = all_cases(root)
         old = next((r for r in rows if r["id"] == id), None) or next(
             (r for r in rows if r.get("symptom") == symptom), None) or next(
-            (r for r in rows if kind == "job-failed" and _symptom_of(r) == symptom), None)
+            (r for r in rows if _symptom_of(r) == symptom), None)
+        if old is not None:
+            old = _met_again(root, old, where, detail)
         fixed = bool(issue) and issue.get("state") == "fixed"
         row = old or {"id": id, "kind": kind, "target": target, "detail": detail,
                       "state": "open", "log": log, "session": where, "symptom": symptom,
@@ -111,24 +156,58 @@ def open_case(root: Path | str, *, id: str, kind: str, target: str, detail: str,
             return _write_case(root, row, queue=True)
         if old is not None and (old.get("state") == "open"
                                 or (old.get("branch") and not old.get("landed"))):
+            _seen_again(root, old, detail, log)
             return str(old["id"])  # still open, or its fix waits to land: nothing new
         landed = (old or {}).get("landed") or (issue or {}).get("fix")
         if landed and build.outdated(root)[0]:   # SR-357 EX-2: fixed in main, not loaded here
             return _write_case(root, {**row, "state": "resolved", "landed": str(landed),
                                       "session": where})
         prior = old or {"state": "fixed"}   # a known issue fixed before any case of it here
-        was = {**{k: prior.get(k) for k in ("state", "proven", "closed", "session", "detail",
-                                            "report")},
-               "landed": landed}
-        was = {k: str(v) for k, v in was.items() if v}
-        kept = {k: v for k, v in row.items() if k not in (
-            "branch", "landed", "proven", "closed", "report", "stage", "round", "pid")}
-        return _write_case(root, {**kept, "state": "open", "session": where, "detail": detail,
-                                  "came_back": where,
-                                  "history": [*prior.get("history", []), was]},
+        return _write_case(root, _opened_again({**row, "detail": detail}, prior, landed, where),
                            queue=True)
     except Exception:  # noqa: BLE001 - recording a case never fails the step that failed
         return None
+
+
+def _met_again(root: Path | str, row: dict[str, Any], session: str, detail: str
+               ) -> dict[str, Any]:
+    """``row`` with this occurrence in ``seen``: the session that met it and the ids its message
+    names, each pair once."""
+    ids = _WHOLE_ID.findall(detail)
+    seen = list(row.get("seen") or ())
+    if (session, ids) in [(row.get("session"), _WHOLE_ID.findall(str(row.get("detail")))),
+                          *((s["session"], s["ids"]) for s in seen)]:
+        return row
+    seen.append({"session": session, "ids": ids, "at": round(time.time(), 3)})
+    _update(root, [row["id"]], seen=seen)
+    return {**row, "seen": seen}
+
+
+# what a case keeps when it opens again: what it is, how to try it, and its history
+KEPT = ("id", "kind", "target", "detail", "log", "symptom", "filed_by", "opened", "issue", "retry",
+        "screen", "where", "duplicates", "origin", "seen")
+
+
+def _opened_again(row: dict[str, Any], prior: dict[str, Any], landed: Any,
+                  session: str) -> dict[str, Any]:
+    was = {**{k: prior.get(k) for k in ("state", "proven", "closed", "session", "detail",
+                                        "report")},
+           "landed": landed}
+    return {**{k: row[k] for k in KEPT if k in row}, "state": "open", "session": session,
+            "came_back": session, "since": round(time.time(), 3),
+            "history": [*prior.get("history", []), {k: str(v) for k, v in was.items() if v}]}
+
+
+def reopen(root: Path | str, case_id: str, why: str) -> None:
+    """SR-657 EX-7: what first failed fails again on the landed build: the same case is open
+    again, with its history, and is taken up."""
+    row = next(r for r in all_cases(root) if r["id"] == case_id)
+    new = _opened_again(row, {**row, "report": why}, row.get("landed"), str(row.get("session")))
+    path = _case_path(root, case_id)
+    with _locked(path):
+        _save(path, new)
+    _touch(root)
+    _queue_fix(root, case_id, again=True)
 
 
 def _save(path: Path, row: dict[str, Any]) -> None:
@@ -146,7 +225,7 @@ def _save(path: Path, row: dict[str, Any]) -> None:
 
 
 @contextlib.contextmanager
-def _locked(path: Path) -> Iterator[None]:
+def _locked(path: Path, pause: float = 0.005) -> Iterator[None]:
     """One writer at a time per case file: a sidecar made exclusively, holding its owner's
     token, removed only by its owner; one with an mtime older than LOCK_STALE_S is a dead
     holder's and is broken.
@@ -165,7 +244,7 @@ def _locked(path: Path) -> Iterator[None]:
                 if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
                     lock.unlink()
                     continue
-            time.sleep(0.005)
+            time.sleep(pause)
     try:
         yield
     finally:
@@ -183,6 +262,46 @@ def _write_case(root: Path | str, row: dict[str, Any], queue: bool = False) -> s
     if queue and (row.get("kind") != "report" or _triaged(root, row)):
         _queue_fix(root, row["id"])
     return str(row["id"])
+
+
+def _seen_again(root: Path | str, row: dict[str, Any], detail: str, log: str) -> None:
+    """A failure seen again takes up the case that waited for it: one with too little evidence
+    is diagnosed again with the new one (SR-654 EX-4), a parked one goes back to the owner's
+    next question, saying so (SR-656 EX-4)."""
+    if (row.get("on") or {}).get("kind") in ("evidence", "tool"):
+        release(root, str(row["id"]), detail=detail, log=log or row.get("log", ""))
+    elif row.get("parked"):
+        _update(root, [str(row["id"])], parked=False, again=True, waiting="", stopped=True)
+
+
+def release(root: Path | str, case_id: str, **fields: Any) -> None:
+    """What the case waited on is there: it is taken up again."""
+    _update(root, [case_id], **{"on": None, "waiting": "", "stage": "", "check": None,
+                                "cause": None, **fields})
+    _queue_fix(root, case_id, again=True)
+
+
+def finish(root: Path | str, case_id: str, **how: str) -> int:
+    """SR-653 EX-2, SR-654: end a case (``closed`` with the reason, or ``proven`` with the date)
+    and, with it, the cases that are the same defect and the report all of whose parts have
+    ended; a case that waited on it is taken up again. Returns how many cases changed (0 or
+    1)."""
+    done = _update(root, [case_id], state="resolved", waiting="", question=None, asked=None,
+                   on=None, stage="", stopped=False, parked=False, **how)
+    rows = {str(r["id"]): r for r in all_cases(root)}
+    said = how.get("closed") or "its fix is confirmed"
+    for other, row in rows.items():
+        if state(row) in casestate.DONE:
+            continue
+        on = row.get("on") or {}
+        if row.get("duplicate_of") == case_id:
+            finish(root, other, closed=f"the same defect as {case_id}: {said}")
+        elif on.get("kind") == "parts" and case_id in on["what"] and all(
+                p not in rows or state(rows[p]) in casestate.DONE for p in on["what"]):
+            finish(root, other, closed="each of its parts has ended")
+        elif on.get("kind") == "case" and on.get("what") == case_id:
+            release(root, other)
+    return done
 
 
 TRIAGE_SCHEMA = {"type": "object", "required": ["verdict"], "additionalProperties": False,
@@ -215,14 +334,11 @@ def _triaged(root: Path | str, row: dict[str, Any]) -> bool:
     verdict = classify_report(root, str(row.get("detail")))
     if verdict == "fault":
         return True
-    from iaso import stale
-    from iaso.api import open_core
-    from iaso.understand import judge
-
-    core = open_core(Path(root))
     if verdict is None:
+        from iaso.api import open_core
         from iaso.understand.dispatch import providers
 
+        core = open_core(Path(root))
         said = f"{row['id']}: waits for the judge"
         if not providers.said_before(core, "triage-said", said):
             providers.remember_said(core, "triage-said", said)
@@ -231,18 +347,18 @@ def _triaged(root: Path | str, row: dict[str, Any]) -> bool:
         return False
     text = (f'You asked for something new: "{row.get("detail")}". It is not a fault, so it is '
             "not sent to the fixer. Open an intent loop on it, or drop it?")
-    judge.add_question(core, str(row.get("session") or stale.current_session(root)), {
-        "key": judge.question_key(text), "job": f"debug:{row['id']}", "records": [],
-        "principle": "", "blocking": False, "diagram": False, "reword": False,
-        "question": text, "header": "Report",
+    from iaso import caseflow
+
+    asked = {
+        "question": text,
         "options": [{"label": "Open an intent loop (Recommended)",
                      "description": "Does: starts an intent loop on this request. Leaves undone: "
                                     "nothing is fixed in the background. Recommended: the "
                                     "request adds behaviour, which an intent loop builds."},
                     {"label": "Drop it",
                      "description": "Does: the report is set aside. Leaves undone: the "
-                                    "behaviour is not built."}]})
-    _update(root, [row["id"]], stage="owner")
+                                    "behaviour is not built."}]}
+    _update(root, [row["id"]], stage="owner", asked=caseflow.ask_of(asked, "drop"))
     return False
 
 
@@ -319,21 +435,38 @@ def known_pane(root: Path | str) -> dict[str, Any]:
     return {"open": sum(r["state"] == "open" for r in rows), "issues": rows}
 
 
-def _queue_fix(root: Path | str, case_id: str) -> None:
-    """SR-326: in iaso's own repository the case also becomes a background self-debug job."""
-    from iaso import selfdebug, stale
+def _queue_fix(root: Path | str, case_id: str, again: bool = False) -> None:
+    """SR-326: in iaso's own repository the case also becomes a background self-debug job. A
+    case taken up ``again``, or filed inside a job (a job queues none, SR-104), is marked and
+    queued at the next turn of a session, under a job of its own; one passed on by another
+    project waits for that turn too: nothing runs here on behalf of a session there. In another
+    project the case is passed on (SR-660)."""
+    from iaso import elsewhere, selfdebug, stale
     from iaso.api import open_core
     from iaso.understand import queue
     from iaso.understand import selfdebug as kind
 
     core = open_core(Path(root))
-    if selfdebug.applies(core) is None:
-        queue.enqueue(core, kind.build(core, stale.current_session(core.root), case=case_id))
+    row = next((r for r in all_cases(root) if r["id"] == case_id), {})
+    if selfdebug.applies(core) is not None:
+        elsewhere.pass_on(root, row)
+        return
+    if row.get("filed_by") == elsewhere.BY and not again:
+        _update(root, [case_id], take_up=str(time.time_ns()))
+        return
+    session = stale.current_session(core.root)
+    if again or os.environ.get("IASO_JOB"):
+        _update(root, [case_id], take_up=str(time.time_ns()))
+        if not os.environ.get("IASO_JOB"):
+            kind.take_up(core, session)
+    else:
+        queue.enqueue(core, kind.build(core, session, case=case_id))
 
 
-def all_cases(root: Path | str) -> list[dict[str, Any]]:
+def cases_in(root: Path | str) -> list[dict[str, Any]]:
+    """The cases whose file is in this one checkout."""
     out: list[dict[str, Any]] = []
-    for path in sorted(state_dir(Path(root)).joinpath(*STORE).glob("*.json")):
+    for path in sorted(_folder(root).glob("*.json")):
         try:
             row = json.loads(path.read_text("utf-8"))
         except (OSError, ValueError):
@@ -343,18 +476,23 @@ def all_cases(root: Path | str) -> list[dict[str, Any]]:
     return out
 
 
+def all_cases(root: Path | str) -> list[dict[str, Any]]:
+    """Every case of the repository once, whichever checkout holds it (SR-658); the main
+    checkout's file wins over an older one in a work copy."""
+    out: dict[str, dict[str, Any]] = {}
+    for home in _homes(root):
+        for row in cases_in(home):
+            out.setdefault(str(row["id"]), row)
+    return list(out.values())
+
+
 def open_cases(root: Path | str) -> list[dict[str, Any]]:
     return [r for r in all_cases(root) if r.get("state") == "open"]
 
 
 def state(row: dict[str, Any]) -> str:
-    """SR-356: ``open``, ``landed, not proven`` (its fix is in main, not yet checked live in a
-    session running that build) or ``resolved``; SR-520: a closed one is resolved, never proven."""
-    if row.get("state") == "open":
-        return "open"
-    if row.get("closed"):
-        return "resolved"
-    return LANDED if row.get("landed") and not row.get("proven") else "resolved"
+    """SR-657: the case's one state (``casestate``), the same wherever a case is shown."""
+    return casestate.state(row)
 
 
 def _update(root: Path | str, ids: list[str], **fields: Any) -> int:
@@ -369,7 +507,10 @@ def _update(root: Path | str, ids: list[str], **fields: Any) -> int:
             except (OSError, ValueError):
                 continue
             if any(row.get(k) != v for k, v in fields.items()):
-                _save(path, {**row, **fields})
+                new = {**row, **fields}
+                if state(new) != state(row):    # SR-658: since when it is in this state
+                    new["since"] = round(time.time(), 3)
+                _save(path, new)
                 changed += 1
     if changed:
         _touch(root)
@@ -385,35 +526,34 @@ def _touch(root: Path | str) -> None:
 def loop_rows(root: Path | str) -> list[dict[str, Any]]:
     """SR-391: one loop-list row per case iaso is fixing and not done with (a resolved,
     proven one is not listed); read only."""
-    from iaso.progress import _alive
-
     titles = {r["id"]: str(r.get("title") or "") for r in known_issues(root)}
     out: list[dict[str, Any]] = []
     plain: dict[str, dict[str, Any]] = {}     # symptom -> its one "fix not started" row
+    written = _written(root)
     for row in all_cases(root):
         stage, live = str(row.get("stage") or ""), False
         left = ["the fix", "tests", "landing", "the live check"]
         waits, words = "", "open, fix not started"
-        if row.get("state") == "open" and (row.get("report") or stage == "owner"):
-            words, left, waits = "waits for the owner", ["the owner's answer"], "the owner"
-        elif row.get("state") == "open" and stage == "held":
-            words, left, waits = "held: no judge model", left, "a judge model"
-        elif row.get("branch") and not row.get("landed"):
-            words, left = "fix committed, waits to land", ["landing", "the live check"]
-        elif state(row) == LANDED:
-            words, left = "landed, not checked live", ["the live check"]
-        elif state(row) == "resolved":
+        now = state(row)
+        if now in casestate.DONE:
             continue
-        elif stage in ("fix", "tests") and _alive(row.get("pid")):
+        if now == casestate.OWNER:
+            words, left, waits = "waits for the owner", ["the owner's answer"], "the owner"
+        elif now == casestate.WAITING:
+            waits = casestate.waits_on(row)
+            words = {"held": "held: no judge model", "turn": "waits its turn: one fix at a time"
+                     }.get(stage) or f"waits on {waits}"[:200]
+        elif now == casestate.READY:
+            words, left = "fix committed, waits to land", ["landing", "the live check"]
+        elif now == LANDED:
+            words, left = "landed, not checked live", ["the live check"]
+        elif now == casestate.FIXING:
             live = True
             words, left = (f"fix being written (round {row.get('round')})", left[1:]) \
                 if stage == "fix" else ("fix written, tests running", left[2:])
         goal = titles.get(str(row.get("issue"))) or (str(row.get("detail") or "").splitlines()
                                                      or [""])[0]
-        try:
-            mtime = _case_path(root, row["id"]).stat().st_mtime
-        except OSError:
-            mtime = 0
+        mtime = written.get(_name(str(row["id"])), 0)
         last = datetime.datetime.fromtimestamp(mtime, datetime.UTC).strftime(
             "%Y-%m-%dT%H:%M:%SZ")
         if words == "open, fix not started":
@@ -466,29 +606,42 @@ def hook_error(root: Path | None, name: str, detail: str) -> None:
 def from_landing(root: Path | str, found: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """DEC-316: where self-debug runs, iaso's own defects a landing found (a failed step, a
     validate error) open real cases, queued for the background fix like hook errors; the
-    cases left (stale links, judge questions, tests) stay with the agent (SR-300)."""
-    from iaso import selfdebug
+    cases left (stale links, judge questions, tests) stay with the agent (SR-300). In another
+    project whose owner named iaso's checkout, a failed step of the landing is passed on."""
+    from iaso import elsewhere, selfdebug
     from iaso.api import open_core
 
     try:
-        if selfdebug.applies(open_core(Path(root))) is not None:
-            return found
+        own = OWN_KINDS if selfdebug.applies(open_core(Path(root))) is None else \
+            OWN_KINDS & set(elsewhere.KINDS) if elsewhere.source() else frozenset()
     except Exception:  # noqa: BLE001 - the landing's cases are never lost
         return found
     for c in found:
-        if c["kind"] in OWN_KINDS:
+        if c["kind"] in own:
             open_case(root, id=f"{c['id']}-{_same(str(c['detail']))}", kind=c["kind"],
                       target=str(c["target"]), detail=str(c["detail"]), by="hook")
-    return [c for c in found if c["kind"] not in OWN_KINDS]
+    return [c for c in found if c["kind"] not in own]
 
 
 def landed(root: Path | str, head: str) -> None:
-    """DEC-318: at a landing, a fixed case whose branch is now in main is marked landed."""
+    """DEC-318, SR-657: at a landing, a fixed case whose fix is now in main is marked landed,
+    naming main's commit, and tried again there in the background."""
+    from iaso import caseflow
+
     for row in all_cases(root):
-        if row.get("branch") and not row.get("landed") and subprocess.run(
-                ["git", "merge-base", "--is-ancestor", str(row["branch"]), head], cwd=root,
-                capture_output=True).returncode == 0:
-            _update(root, [row["id"]], landed=head)
+        if row.get("branch") and not row.get("landed") and (
+                at := caseflow.landed_as(Path(root), str(row["branch"]), head)):
+            _update(root, [row["id"]], landed=at)
+            if row.get("kind") != "repin":
+                _queue_fix(root, str(row["id"]), again=True)
+    caseflow.landed_since(Path(root))       # SR-654 EX-1: a cause that has landed
+
+
+def in_main(root: Path | str, branch: str) -> bool:
+    """The branch has work of its own and its tip is in the main checkout's head."""
+    from iaso import selfdebug, workcopy
+
+    return selfdebug.landed(workcopy.main_root(Path(root)), branch)
 
 
 def merge_duplicates(root: Path | str) -> list[str]:
@@ -496,17 +649,11 @@ def merge_duplicates(root: Path | str) -> list[str]:
     linked to the oldest one (``duplicate_of``; the oldest lists them in ``duplicates``).
     Nothing is closed: closing is ``iaso debug done --reason``. Resolved cases are never
     linked. Returns the ids newly linked."""
-    def age(row: dict[str, Any]) -> float:
-        if row.get("opened"):   # stored at filing; older cases fall back to the file time
-            return float(row["opened"])
-        try:
-            return _case_path(root, row["id"]).stat().st_mtime
-        except OSError:
-            return 0.0
+    written = _written(root)
 
     keepers: dict[str, dict[str, Any]] = {}
     linked: list[str] = []
-    for row in sorted(open_cases(root), key=age):
+    for row in sorted(open_cases(root), key=lambda r: opened(r, written)):
         symptom = _symptom_of(row)
         keeper = keepers.setdefault(symptom, row) if symptom else row
         if keeper is row:
@@ -523,18 +670,73 @@ def merge_duplicates(root: Path | str) -> list[str]:
     return linked
 
 
-def lines(root: Path | str, session: str) -> list[tuple[str, str]]:
-    """``(key, text)`` for the agent's next prompt: each committed, reviewed self-fix not yet
-    in main is ready to land (DEC-317: iaso never merges it); a case this session detected
+def _ago(at: float) -> str:
+    s = max(time.time() - at, 0)
+    return (f"{int(s // 86400)} d" if s >= 86400 else f"{int(s // 3600)} h" if s >= 3600
+            else f"{int(s // 60)} min") if at > 0 else "an unknown time"
+
+
+def next_steps(rows: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """SR-658: every unfinished case in order, each with its state, next step, who acts and
+    since when. Read from the case files alone: no test, no model, no git."""
+    out = []
+    for row in casestate.order(rows):
+        step, who = casestate.next_step(row)
+        out.append({"case": str(row["id"]), "state": state(row), "next": step, "who": who,
+                    "since": _ago(casestate.since(row)),
+                    "what": (str(row.get("detail") or row.get("kind")).splitlines() or [""])[0]})
+    return out
+
+
+def _step_line(n: int, c: dict[str, str]) -> str:
+    return (f"{n}. {c['case']}: {c['state']} for {c['since']}; next: {c['next'][:110]} "
+            f"({c['who']}); {c['what'][:80]}")
+
+
+def _next(root: Path | str, as_json: bool) -> int:
+    todo = next_steps(all_cases(root))
+    if as_json:
+        from iaso.cliutil import emit
+
+        emit({"cases": todo}, True)
+        return 0
+    print(f"iaso: debug: {len(todo)} unfinished cases")
+    for n, case in enumerate(todo, 1):
+        print("  " + _step_line(n, case))
+    return 0
+
+
+def _for_coordinator(rows: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """The coordinator's list at every turn; what the owner has to answer is asked apart."""
+    from iaso.coordinator import SHOWN
+
+    todo = next_steps(rows)
+    if not todo:
+        return []
+    more = f"\n  and {len(todo) - SHOWN} more: iaso debug next" if len(todo) > SHOWN else ""
+    return [("coordinator", f"iaso: you coordinate: {len(todo)} unfinished iaso cases, in order; "
+             "get each next step moving. iaso debug land <case> lands a fix that is ready "
+             "without asking the owner, or says what holds it; any other branch lands as "
+             "before:\n" + "\n".join("  " + _step_line(n, c) for n, c in
+                                    enumerate(todo[:SHOWN], 1)) + more)]
+
+
+def lines(root: Path | str, session: str,
+          rows: list[dict[str, Any]] | None = None) -> list[tuple[str, str]]:
+    """``(key, text)`` for the agent's next prompt. SR-658: the session the owner named
+    coordinator gets the list of every unfinished case, a fix ready to land among them
+    (DEC-317: iaso never merges it); any other hears of its own cases only. A case it detected
     whose fix is in main is fixed, with what to retry (DEC-318: nothing held it). SR-356: it
     reads landed, not proven, or says to reload plugins when this session runs an older build;
     a case that came back in this session says so, with its history. SR-367: the session that
     owns a case is told when it is proven, or when it came back in another session."""
-    from iaso import build
+    from iaso import build, coordinator
 
-    out: list[tuple[str, str]] = []
+    rows = all_cases(root) if rows is None else rows
+    leads = bool(session) and coordinator.named(root) == session
+    out = _for_coordinator(rows) if leads else []
     late: tuple[bool, str] | None = None
-    for row in all_cases(root):
+    for row in rows:
         what = {k: str(row.get(k) or "") for k in ("id", "branch", "kind", "detail", "target")}
         n = len(row.get("history") or [])
         before = (row.get("history") or [{}])[-1]
@@ -544,13 +746,16 @@ def lines(root: Path | str, session: str) -> list[tuple[str, str]]:
                 before, dict) and before.get("session") == session:
             out.append((f"back:{row['id']}:{n}", BACK_ELSEWHERE.format(n=n, **what)))
         elif row.get("branch") and not row.get("landed"):
-            out.append((f"ready:{row['id']}",
-                        (READY_REPIN if what["kind"] == "repin" else READY).format(**what)))
+            continue                    # its next step is the coordinator's: the list names it
         elif state(row) == LANDED and row.get("session") == session:
             retry = RETRY.get(what["kind"], "what failed ({target})").format(**what)
             late = late or build.outdated(root)
             out.append((f"reload:{row['id']}", RELOAD.format(retry=retry, built=late[1], **what))
                        if late[0] else (f"fixed:{row['id']}", FIXED.format(retry=retry, **what)))
+        elif row.get("kind") == "github-issue" and row.get("session") == session \
+                and row.get("closed") and not row.get("consumed"):
+            out.append((f"issue:{row['id']}", f"iaso: issue {what['target']} on GitHub needs no "
+                        f"fix: {row['closed']}. Tell the owner in one line."))
         elif row.get("proven") and row.get("session") == session:
             out.append((f"proven:{row['id']}", PROVEN.format(**what)))
     return out
@@ -615,7 +820,9 @@ def _store_cases(root: Path | str, found: list[dict[str, str]],
                 row["state"] = "resolved"
             if mine:
                 continue  # listed with the links
-        out.append({"case": row["id"], "state": state(row), "what": what(row),
+        # SR-519 EX-3: a rerun lists a case as resolved or open
+        out.append({"case": row["id"], "what": what(row),
+                    "state": "resolved" if state(row) in casestate.DONE else "open",
                     "filed_by": str(row.get("filed_by") or "unknown")})  # SR-507: old cases
     return out
 
@@ -639,8 +846,8 @@ def _list(root: Path | str, as_json: bool) -> int:
     found = [{"case": r["id"], "state": state(r),
               "what": what(r), "filed_by": str(r.get("filed_by") or "unknown")}  # SR-507
              for r in all_cases(root)]
-    still = sum(c["state"] == "open" for c in found)
-    resolved = sum(c["state"] == "resolved" for c in found)
+    resolved = sum(c["state"] in casestate.DONE for c in found)
+    still = len(found) - resolved
     if as_json:
         from iaso.cliutil import emit
 
@@ -663,13 +870,13 @@ def _done(root: Path | str, ids: list[str], reason: str = "") -> int:
     if reason:
         from iaso.progress import _alive
 
-        busy = [str(r["id"]) for r in all_cases(root) if r["id"] in ids and state(r) == "open"
+        busy = [str(r["id"]) for r in all_cases(root) if r["id"] in ids and r.get("state") == "open"
                 and _alive(r.get("pid"))]
         for case_id in busy:
             print(f"iaso: debug: {case_id} is not closed: its fixer is running (pid "
                   f"{next(r['pid'] for r in all_cases(root) if r['id'] == case_id)}); "
                   "close it after it ends")
-        done = _update(root, [i for i in ids if i not in busy], state="resolved", closed=reason)
+        done = sum(finish(root, i, closed=reason) for i in ids if i not in busy)
         print(f"iaso: debug: {done} cases closed: {reason}")
         return 0
 
@@ -677,10 +884,11 @@ def _done(root: Path | str, ids: list[str], reason: str = "") -> int:
     held = [r["id"] for r in all_cases(root)
             if late and r["id"] in ids and state(r) == LANDED]
     for case_id in held:
-        print(f"iaso: debug: {case_id} stays {LANDED}: this session runs another build "
-              f"({built}); check it again once it runs the fix, then iaso debug done {case_id}")
-    done = _update(root, [i for i in ids if i not in held], state="resolved",
-                   proven=datetime.date.today().isoformat())
+        print(f"iaso: debug: {case_id} stays {LANDED}: this session runs another "
+              f"build ({built}); check it again once it runs the fix, then iaso debug done "
+              f"{case_id}")
+    done = sum(finish(root, i, proven=datetime.date.today().isoformat())
+               for i in ids if i not in held)
     print(f"iaso: debug: {done} cases marked resolved")
     return 1 if held else 0
 
@@ -727,8 +935,13 @@ def _fix(core: Any, ids: list[str], proof_evaluator: bool = False) -> int:
     from iaso import selfdebug
 
     if (why := selfdebug.applies(core)) is not None:
-        print(f"iaso: debug fix: {why}: no fix runs here; {selfdebug.route(core)}")
-        return 1
+        ended = [selfdebug.handle(core, c) for c in open_cases(core.root)
+                 if not ids or c["id"] in ids]
+        if passed := [o.line for o in ended if o.state == "passed"]:
+            print("\n".join(passed))
+        else:
+            print(f"iaso: debug fix: {why}: no fix runs here; {selfdebug.route(core)}")
+        return 0 if ended and len(passed) == len(ended) else 1
     todo = [c for c in open_cases(core.root) if not ids or c["id"] in ids]
     outcomes = [(c["id"], selfdebug.fix(core, c)) for c in todo]
     unverified = 0
@@ -748,7 +961,7 @@ def _fix(core: Any, ids: list[str], proof_evaluator: bool = False) -> int:
                 report(core.root, case_id, text)
                 unverified += 1
     return 0 if outcomes and not unverified and all(
-        o.state == "fixed" for _, o in outcomes) else 1
+        o.state in ("fixed", "closed") for _, o in outcomes) else 1
 
 
 def on_branch(core: Any, work: Any, *, dry_run: bool = False) -> tuple[Any, str]:
@@ -770,6 +983,7 @@ def on_branch(core: Any, work: Any, *, dry_run: bool = False) -> tuple[Any, str]
         wt, branch = selfdebug._worktree(root, "repin")
         prev = selfdebug._git(wt, "rev-parse", "HEAD").strip()
         head = selfdebug._git(root, "rev-parse", "HEAD").strip()
+        selfdebug.keep(wt)
         selfdebug._git(wt, "reset", "-q", "--hard", head)
         wt_core = open_core(wt)
         result = work(wt_core)
@@ -794,8 +1008,9 @@ def on_branch(core: Any, work: Any, *, dry_run: bool = False) -> tuple[Any, str]
             Path(f.name).unlink(missing_ok=True)
     except Exception as exc:  # noqa: BLE001 - the case is reported open with the reason
         if wt is not None:
-            selfdebug._git(wt, "reset", "-q", "--hard", *([prev] if prev else []), check=False)
-            selfdebug._git(wt, "clean", "-fdq", check=False)
+            with contextlib.suppress(Exception):    # what cannot be kept is not taken out either
+                selfdebug.keep(wt)
+                selfdebug._git(wt, "reset", "-q", "--hard", *([prev] if prev else []))
         why = str(getattr(exc, "stderr", None) or exc).strip()
         return result, f"the repin pass failed: {why}"
     for row in all_cases(root):   # one announcement: an unlanded earlier pass is replaced
@@ -806,7 +1021,7 @@ def on_branch(core: Any, work: Any, *, dry_run: bool = False) -> tuple[Any, str]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"id": f"repin-{sha}", "kind": "repin", "target": branch,
                                 "detail": f"repinned {', '.join(names)}", "state": "resolved",
-                                "branch": branch}, indent=1), encoding="utf-8")
+                                "branch": branch, "reviewed": ""}, indent=1), encoding="utf-8")
     return result, ""
 
 
@@ -833,14 +1048,21 @@ def run(command: str, argv: list[str]) -> int:
                     "iaso debug run [<ID>...] reruns the cases once (stale links through "
                     "tests and the meaning cascade) and says what each did and what it still "
                     "needs. Never confirms.",
-        epilog="also: iaso debug fix [<case id>...] runs the self-debug workflow on open "
-               "cases; iaso debug usage totals the tokens of the model calls; iaso debug prune "
-               "removes the unused work copies; iaso debug done <case id>... "
+        epilog="also: iaso debug next lists every unfinished case in order, with its next step, "
+               "who acts and since when; iaso debug land <case id> lands a reviewed fix when every "
+               "check is green and no requirement changed, or says what holds it; iaso debug "
+               "backlog checks every older case on today's main and shows its new state; "
+               "iaso debug fix [<case id>...] runs the self-debug workflow on open cases; "
+               "iaso debug usage totals the tokens of the model calls; iaso debug prune removes "
+               "the unused work copies; iaso debug done <case id>... "
                "[--reason <words>] closes cases settled by hand (with a reason: stale or "
                "duplicate, never proven); iaso debug "
                "report <words> opens a case from a description")
     add_common(parser)
     parser.add_argument("selector", nargs="*", help="record IDs or link ids; default: all")
+    parser.add_argument("--apply", action="store_true",
+                        help="iaso debug backlog: do what the pass showed (without it, the pass "
+                             "only shows each old case's new state and why)")
     parser.add_argument("--dry-run", action="store_true",
                         help="iaso debug run: ask the models only: no tests, no repin, "
                              "no owner question")
@@ -860,6 +1082,18 @@ def run(command: str, argv: list[str]) -> int:
         return _verify(core, args.selector[1:], args.worktree, args.test)
     if args.selector[:1] == ["done"]:
         return _done(core.root, args.selector[1:], args.reason.strip())
+    if args.selector == ["next"]:
+        return _next(core.root, args.as_json)
+    if args.selector == ["backlog"]:
+        from iaso import backlog
+
+        return backlog.apply(core) if args.apply else backlog.show(core)
+    if args.selector[:1] == ["land"] and len(args.selector) == 2:
+        from iaso import caseflow, stale
+
+        ok, said = caseflow.land(core.root, args.selector[1], stale.current_session(core.root))
+        print(f"iaso: debug: {said}")
+        return 0 if ok else 1
     if args.selector[:1] == ["prune"]:
         return _prune(core.root)
     if args.selector[:1] == ["usage"]:
@@ -879,7 +1113,7 @@ def run(command: str, argv: list[str]) -> int:
         # SR-357: a known issue's symptom is that issue; SR-507: who filed it
         case_id = flag(core.root, words, by="owner" if args.owner else "agent")
         said = [text for key, text in lines(core.root, stale.current_session(core.root))
-                if key.split(":")[1] == case_id]
+                if f"{key}:".partition(":")[2].startswith(f"{case_id}:")]
         if said:
             print("\n".join(said))
         elif (why := selfdebug.applies(core)) is None:
@@ -903,7 +1137,7 @@ def run(command: str, argv: list[str]) -> int:
         found += _store_cases(core.root, found, args.dry_run)
         if not args.dry_run:
             _elsewhere(core, {c["case"] for c in found if c["state"] == "open"})
-    resolved = sum(c["state"] not in ("open", LANDED) for c in found)
+    resolved = sum(c["state"] != "open" for c in found)
     if args.as_json:
         emit({"cases": found, "resolved": resolved}, True)
     else:

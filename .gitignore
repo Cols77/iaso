@@ -40,6 +40,8 @@ plugin/.claude-plugin/types/
 .iaso/log/relink/
 .iaso/log/repin/
 .iaso/log/study-choice/
+.iaso/log/loop-setup/
+.iaso/log/room-comment/
 .iaso/log/triage/
 .iaso/log/trial/
 .iaso/log/unlink/
@@ -61,3 +63,4 @@ plugin/.claude-plugin/types/
 *.key
 credentials*
 .claude/
+.iaso/log/link-refresh/

@@ -42,16 +42,19 @@ from iaso.hosts.common import (
     read_text,
     remove_file,
     remove_shared_block,
+    shared_argv,
     shell_command,
     upsert_block,
     write_file,
 )
+from iaso.hosts.neutral import STAND_IN_TOOL
 
 HOST = "codex"
 EVENTS = (("SessionStart", "session-start"), ("UserPromptSubmit", "prompt"),
           ("PreToolUse", "pre-tool"), ("PostToolUse", "question-answer"),
           ("Stop", "stop"))
 MATCHERS = {"PreToolUse": "^(Bash|apply_patch)$", "PostToolUse": "^request_user_input$"}
+STAND_IN_MATCHER = f"^{STAND_IN_TOOL}$"
 TOML_BEGIN = "# >>> iaso (iaso hosts install codex) >>>"
 TOML_END = "# <<< iaso <<<"
 # SR-310: above the watchdog's hard limit (90 s) plus the stop grace, as the Claude plugin's hooks;
@@ -87,10 +90,14 @@ def _paths(root: Path) -> tuple[Path, Path]:
 # --------------------------------------------------------------------------- hooks.json
 
 
-def _without_iaso(groups: Any) -> list[Any]:
-    """The event's matcher groups with iaso's handlers removed (empty groups dropped)."""
+def _without_iaso(groups: Any, keep_stand_in: bool = False) -> list[Any]:
+    """The event's matcher groups with iaso's handlers removed (empty groups dropped);
+    ``keep_stand_in``: not ``hear_stand_in``'s, which ``refresh`` must leave in place."""
     out: list[Any] = []
     for group in groups if isinstance(groups, list) else []:
+        if keep_stand_in and isinstance(group, dict) and group.get("matcher") == STAND_IN_MATCHER:
+            out.append(group)
+            continue
         if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
             out.append(group)
             continue
@@ -110,7 +117,7 @@ def _hooks_data(path: Path, argv: Sequence[str] | None) -> dict[str, Any]:
         raise InstallError(f"{path}: 'hooks' is not an object; fix it first")
     hooks = dict(hooks)
     for event, name in EVENTS:
-        groups = _without_iaso(hooks.get(event, []))
+        groups = _without_iaso(hooks.get(event, []), keep_stand_in=argv is not None)
         if argv is not None:
             group = {"hooks": [{"type": "command", "command": hook_command(argv, name),
                                 "timeout": HOOK_TIMEOUT_S}]}
@@ -126,6 +133,20 @@ def _hooks_data(path: Path, argv: Sequence[str] | None) -> dict[str, Any]:
     else:
         data.pop("hooks", None)
     return data
+
+
+def hear_stand_in(root: Path) -> None:
+    """DEC-407: a headless run's repository also logs the stand-in question tool's answers.
+    Never part of ``install``: a changed hook would ask every owner to trust the hooks again."""
+    hooks_path, _ = _paths(root)
+    data = read_json_object(hooks_path)
+    argv = _installed_argv(root) or host_argv(root, launcher_argv(root, "auto"))
+    groups = data["hooks"]["PostToolUse"]
+    if not any(g.get("matcher") == STAND_IN_MATCHER for g in groups if isinstance(g, dict)):
+        groups.insert(0, {"matcher": STAND_IN_MATCHER, "hooks": [   # first: refresh appends its own
+            {"type": "command", "command": hook_command(argv, "question-answer"),
+             "timeout": HOOK_TIMEOUT_S}]})
+        hooks_path.write_text(json_text(data), encoding="utf-8")
 
 
 def installed_events(root: Path) -> list[str]:
@@ -204,8 +225,9 @@ def install(root: Path, *, launcher: str = "auto", dry_run: bool = False,
     hooks_path, config_path = _paths(root)
     hooks_data = _hooks_data(hooks_path, host_argv(root, argv))
     config_text, lines = _config_text(read_text(config_path) or "")
-    upsert_block(root, context_file(root, HOST), instruction_block(argv, HOST, hooks=True),
-                 report, dry_run)
+    context = context_file(root, HOST)
+    block = instruction_block(shared_argv(root, context, argv), HOST, hooks=True)
+    upsert_block(root, context, block, report, dry_run)
     write_file(root, hooks_path, json_text(hooks_data), report, dry_run)
     if config_text.strip():
         write_file(root, config_path, config_text, report, dry_run)

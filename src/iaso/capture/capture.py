@@ -11,20 +11,24 @@ queues the judge job; judge and the fast track run there (SR-242, SR-248).
 from __future__ import annotations
 
 import contextlib
+import re
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from iaso.capture.records import (
     ANSWER_NEEDS_QUESTION,
+    OWNER_AGAIN,
     CaptureError,
     example_entry,
     intent_fields,
     is_short_answer,
     new_record,
+    owner_next,
     record_fields,
     rewrite,
     short_title,
     supersede_decision,
+    title_or,
 )
 from iaso.contracts import CaptureResult, Target
 from iaso.links import kind_allowed, live_examples
@@ -32,9 +36,10 @@ from iaso.links import kind_allowed, live_examples
 if TYPE_CHECKING:
     from iaso.api import Core
 
-UPDATABLE = {"intent": ("readback", "will", "wont", "assumptions", "title"),
-             "requirement": ("statement", "title", "examples", "add_examples", "proof"),
-             "decision": ("chosen", "alternatives", "rationale", "title")}
+UPDATABLE = {"intent": ("readback", "will", "wont", "assumptions", "title", "problem"),
+             "requirement": ("statement", "title", "examples", "add_examples", "proof",
+                             "guards"),
+             "decision": ("chosen", "alternatives", "rationale", "title", "recommended")}
 
 
 def check_quote(core: Core, prompt: str, quote: str) -> Mapping[str, Any]:
@@ -70,6 +75,16 @@ def _examples(raw: Any, name: str, start: int = 1) -> list[dict[str, Any]]:
                                  str(item.get("when") or ""), str(item.get("then") or ""),
                                  item.get("quote")))
     return out
+
+
+def _guards(raw: Any, name: str) -> dict[str, str]:
+    """SR-496: the guard table of a path outside a normal session (``iaso.guards.entry``)."""
+    from iaso import guards
+
+    try:
+        return guards.entry(raw, name)
+    except ValueError as exc:
+        raise CaptureError(str(exc)) from exc
 
 
 def _inflight_check(core: Core, written: Sequence[str], updated: Sequence[str],
@@ -124,7 +139,7 @@ class _Plan:
                 assumptions=raw_intent.get("assumptions"),
                 mode=str(raw_intent.get("mode") or "incremental"),
                 title=str(raw_intent.get("title") or ""),
-                question=raw_intent.get("question"))
+                question=raw_intent.get("question"), problem=raw_intent.get("problem"))
             # report-0ac085dc: a new intent replaces an earlier one by naming it
             self.intent_supersedes = [str(o) for o in _as_list(raw_intent.get("supersedes"),
                                                               "intent.supersedes")]
@@ -150,7 +165,7 @@ class _Plan:
         for n, item in enumerate(_as_list(doc.get("requirements"), "requirements")):
             if not isinstance(item, Mapping):
                 raise CaptureError(f"requirements[{n}] must be a mapping")
-            title = short_title(str(item.get("title") or item.get("statement") or ""))
+            title = title_or(item.get("title"), item.get("statement"))
             if not title:
                 raise CaptureError(f"requirements[{n}] needs a title or a statement")
             feature = item.get("feature")
@@ -173,6 +188,8 @@ class _Plan:
                 from iaso.capture.proof import proof_entry
 
                 fields["proof"] = proof_entry(item["proof"], f"requirements[{n}].proof")
+            if item.get("guards") is not None:  # SR-496: a new path says what becomes of each
+                fields["guards"] = _guards(item["guards"], f"requirements[{n}].guards")
             olds = [str(o) for o in _as_list(item.get("supersedes"), "supersedes")]
             for old in olds:
                 if old not in index or index[old].kind != "requirement":
@@ -208,7 +225,7 @@ class _Plan:
                                        "not allowed: a decision decides an intent or a "
                                        "requirement")
                 decides.append(ref)
-            fields = {"title": short_title(str(item.get("title") or question)),
+            fields = {"title": title_or(item.get("title"), question),
                       "question": question, "chosen": chosen, "alternatives": alternatives,
                       "matters": bool(item.get("matters"))}
             if item.get("rationale"):
@@ -235,7 +252,7 @@ class _Plan:
             allowed = UPDATABLE.get(record.kind, ())
             changes = {k: v for k, v in item.items() if k != "id"}
             bad = set(changes) - set(allowed)
-            if bad or not changes:
+            if bad or not changes and not doc.get("answer_links"):   # an answer alone is news
                 raise CaptureError(f"updates[{n}]: {record.id} ({record.kind}) takes "
                                    + ", ".join(allowed))
             self.updates.append((record.id, self._changes(record, changes)))
@@ -250,16 +267,23 @@ class _Plan:
 
         def closest(kind: str, text: str, taken: set[str]) -> str | None:
             mine, best, found = terms(text), COVER_MIN, None
+            apart = []
             for rid, rec in index.items():
                 if rec.kind != kind or rid in gone or rid in taken:
                     continue
                 body = rec.fields.get("statement") or rec.fields.get("question") or ""
                 other = terms(f"{rec.title} {body}")
-                if (mine ^ other) & NEGATORS:  # opposites stay apart (contradiction check)
-                    continue
                 score = len(mine & other) / len(mine | other) if mine | other else 0.0
-                if score >= best:
+                if score < COVER_MIN:
+                    continue
+                if turning(text) != turning(f"{rec.title} {body}"):
+                    apart.append(rid)       # the opposite, or another amount: never replaced
+                elif score >= best:
                     best, found = score, rid
+            if found is None and apart:
+                self.merged.append(
+                    f"{', '.join(apart)} says nearly the same with another negation, direction or "
+                    "number: both are kept; if the new one replaces it, name it in supersedes")
             return found
 
         taken: set[str] = {o for r in [*self.requirements, *self.decisions]
@@ -301,18 +325,66 @@ class _Plan:
                 out["examples"] = raw + _examples(value, f"{record.id}.add_examples", start)
             elif key in ("will", "wont", "assumptions", "alternatives"):
                 out[key] = [" ".join(str(v).split()) for v in _as_list(value, key)]
+            elif key == "problem":     # one answer corrected leaves the others as they are
+                from iaso.capture.records import problem_answers
+
+                out[key] = {**(record.fields.get("problem") or {}), **problem_answers(value)}
             elif key == "title":
                 out[key] = short_title(str(value))
             elif key == "proof":
                 from iaso.capture.proof import proof_entry
 
                 out[key] = proof_entry(value, f"{record.id}.proof")
+            elif key == "guards":
+                out[key] = _guards(value, f"{record.id}.guards")
             else:
                 out[key] = " ".join(str(value).split())
+        if "chosen" in out and "alternatives" not in out:
+            from iaso.awareness.answer import early_of
+
+            if early_of(record):   # the versions not chosen stay the alternatives
+                was = [record.fields.get("chosen"), *(record.fields.get("alternatives") or [])]
+                out["alternatives"] = [o for o in dict.fromkeys(was) if o and o != out["chosen"]]
+        now = {**record.fields, **out}
+        if "recommended" in out and out["recommended"] not in [now.get("chosen"),
+                                                               *(now.get("alternatives") or [])]:
+            raise CaptureError(f"{record.id}: recommended must be an option")
         return out
 
 
-NEGATORS = frozenset({"never", "not", "without", "cannot", "neither", "nor"})
+# the words that turn a sentence round or change its amount. ``terms`` drops most of them and
+# every number, so they are read from the text itself
+TURNING = frozenset("""
+no not never none nor neither without cannot except unless
+above below over under before after until since off out inside outside
+more less most least fewer min max minimum maximum first last higher lower earlier later
+enable disable allow deny refuse block accept reject show hide open close start stop
+include exclude add remove keep delete increase decrease newest oldest ascending descending
+second minute hour day week month year
+""".split())
+_NUMBERS = {w: str(n) for w, n in zip(
+    "two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty sixty "
+    "seventy eighty ninety hundred thousand".split(),
+    [*range(2, 13), *range(20, 101, 10), 1000], strict=True)}
+
+
+def turning(text: str) -> tuple[str, ...]:
+    """The negations, directions, numbers and units of ``text``, each once, in its order: two
+    texts that differ here do not say the same, however many words they share. The order
+    counts, or "above 50 and below 30" would be "above 30 and below 50"."""
+    found: dict[str, None] = {}
+    for word in re.findall(r"\d+(?:[.,:]\d+)*|[a-z]+(?:['\u2019]t\b)?", text.lower()):
+        if word[-2:] in ("'t", "\u2019t"):     # doesn't, can't
+            word = "not"
+        word = _NUMBERS.get(word, word)
+        if word not in TURNING and len(word) > 3 and word[-1] in "sd":      # allows, closed
+            word = word[:-2] if word.endswith("ed") and word[:-2] in TURNING and len(word) > 5 \
+                else word[:-1]
+        if word in TURNING or word[0].isdigit():
+            found[word] = None
+    return tuple(found)
+
+
 COVER_MIN = 0.8  # shortcut: word overlap, not meaning; upgrade to the judge's verdict
 
 UNCHECKED_NOTE = ("quote not checked (no --prompt): it is kept as the agent's quote, not as "
@@ -322,13 +394,14 @@ UNCHECKED_NOTE = ("quote not checked (no --prompt): it is kept as the agent's qu
 
 def _check_quotes(core: Core, plan: _Plan, prompt: str | None) -> bool:
     """Check every quote the document stores as the owner's words against the logged
-    prompt (before anything is written), and pin each example quote to that prompt
-    (``prompt`` on the example; R8 A: triage counts only verified words). Returns whether
+    prompt (before anything is written), and pin each example or decision quote to that
+    prompt (``prompt`` on it; R8 A: triage counts only verified words). Returns whether
     a quote was left unchecked: no ``--prompt`` was given."""
     examples = [e for item in plan.requirements for e in item["fields"]["examples"]
                 if e.get("quote")]
     added = [e for _, changes in plan.updates for e in changes.get("examples") or []
              if e.get("quote") and not e.get("prompt")]
+    decisions = [d["fields"] for d in plan.decisions if d["fields"].get("quote")]
     if not prompt:
         return plan.intent is not None or bool(examples) or bool(added)
     from iaso.approvals import quote_in_prompt
@@ -347,6 +420,9 @@ def _check_quotes(core: Core, plan: _Plan, prompt: str | None) -> bool:
     for example in added:  # an update keeps earlier examples' quotes as they were
         if quote_in_prompt(normalize_text(str(example["quote"])), text):
             example["prompt"] = prefix
+    for fields in decisions:  # report-a707e125: so the judge is shown the message; a quote of an
+        if quote_in_prompt(normalize_text(fields["quote"]), text):  # answer stays unpinned
+            fields["prompt"] = prefix
     return False
 
 
@@ -375,13 +451,17 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             dry_run: bool = False, backend: Any = None) -> CaptureResult:
     """Write the read-back ``doc`` as proposed records; see the module docstring."""
     plan = _Plan(core, doc)
-    from iaso import access, stages
+    from iaso import access, levels, stages
 
     got = stages.active(core.root)   # SR-593/DEC-876: capture writes records at clarify and plan
     allowed = next(r for r in access.ROWS if r.name == "records").stages
     if got and got[1] not in allowed and not dry_run:
-        raise CaptureError(f"{got[0] or 'the loop'} is at {got[1]}, which freezes the intent "
-                           f"records; run iaso intent reopen --to plan --reason <why> first.")
+        frozen = levels.stop("guard.stage", (
+            f"{got[0] or 'the loop'} is at {got[1]}, which freezes the intent records; run iaso "
+            "intent reopen --to plan --reason <why> first."), core.root, about=got[1])
+        if frozen:
+            raise CaptureError(frozen)
+        stages.let_through(core.root)
     from iaso.approvals import Refused
     from iaso.awareness.answer import unbacked_choice
 
@@ -431,10 +511,16 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         lines += _inflight_preview(core, plan, backend)
         return CaptureResult(lines=tuple(lines), dry_run=True)
 
-    # one reservation per prefix for the whole read-back (sp6 4.2)
-    core.store.prereserve("intent", 1 if plan.intent is not None else 0)
-    core.store.prereserve("requirement", len(plan.requirements))
-    core.store.prereserve("decision", len(plan.decisions))
+    # one reservation for the whole read-back (sp6 4.2), the early conflicts' decisions included
+    foreseen = 0
+    if plan.updates:
+        with contextlib.suppress(Exception):   # advisory: after the write the check says it
+            from iaso.awareness.early import foreseen as conflicts_of
+
+            foreseen = conflicts_of(core, plan.updates)
+    core.store.prereserve({"intent": int(plan.intent is not None),
+                           "requirement": len(plan.requirements),
+                           "decision": len(plan.decisions) + foreseen})
     statuses_before = core.status([rid for rid, _ in plan.updates]) if plan.updates else {}
     written: list[str] = []
     links: list[str] = []
@@ -469,7 +555,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             for ex, test in live_examples(core, old, record.id):  # SR-164
                 superseded_lines.append(
                     f"iaso: {old}/{ex} is still verified by {test}: retire the test too "
-                    f"(iaso unlink; drop it when it covers nothing else), DEC-065")
+                    f"(iaso unlink; drop it when it covers nothing else)")
     decision_ids = []
     for item in plan.decisions:
         record = new_record(core, "decision", item["fields"])
@@ -508,7 +594,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
     statuses = core.status(written + updated)
     lines = [f"{rid} {statuses[rid].confirmation}" for rid in written + updated]
     lines += [f"iaso: {m}" for m in plan.merged]
-    lines += [f"{rid} was confirmed; this edit needs the owner again" for rid in again]
+    lines += [OWNER_AGAIN.format(id=rid) + owner_next(core.root, rid) for rid in again]
     if updated:  # SR-111 EX-2: the records that derive from a reworded one may disagree now
         from iaso.stale import derived_lines
 
@@ -547,6 +633,11 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             lines += ideas.put_off(core.root, plan.later, str(intent_id), plan.intent_supersedes)
         except (OSError, ValueError) as exc:   # the records are written: say it, undo nothing
             lines.append(f"iaso: the parts put off are not in the ideas: {exc}")
+    if written or updated:
+        from iaso.understand.lineage import unlinked_lines
+
+        lines += unlinked_lines(core, prompt_digest)
+    lines += levels.hints(core.root)
     result = CaptureResult(written=tuple(written), updated=tuple(updated),
                            needs_owner_again=tuple(again), links=tuple(links),
                            answered=tuple(answered), lines=tuple(lines))
@@ -622,5 +713,3 @@ def result_lines(result: CaptureResult) -> list[str]:
     return list(result.lines)
 
 
-def capture_ids(result: CaptureResult) -> Sequence[str]:
-    return list(result.written) + list(result.updated)

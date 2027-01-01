@@ -30,7 +30,7 @@ owner's answers, and the strict floor and the minimum confidence label still app
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from iaso.contracts import AutoApproveState, LogEntry
@@ -64,8 +64,7 @@ def _last_model_version(core: Core) -> str | None:
     def decider(entry: LogEntry) -> bool:
         return str(entry.payload.get("backend") or "").startswith("judge:")
 
-    last = log.last_of(core.paths, "events", ("judgment",), decider,
-                       order=getattr(core, "_order", None))
+    last = log.last_of(core.paths, "events", ("judgment",), decider)
     return (str(last.payload["backend"]).split(":", 1)[1] or None) if last else None
 
 
@@ -217,11 +216,16 @@ def after_round(core: Core, record: Any, decider: Mapping[str, Any]) -> dict[str
     return _decider_auto(record, decider, auto_approve_state(core))
 
 
+# the one refusal that rests on ``escalated`` (``confirm.checked`` looks for it)
+SET_ONLY = "belongs to an escalated spec set (only the owner's set approval confirms it)"
+
+
 def recheck(entry: LogEntry, config: Mapping[str, Any] | None,
             calibrations: Mapping[str, LogEntry], prompts: set[str],
             approved: set[str], escalated: Collection[str] = (),
             answers: Mapping[str, Mapping[str, Any]] | None = None, *,
-            confirmed: Collection[tuple[str, str]] = (), history: Any = None) -> str | None:
+            confirmed: Collection[tuple[str, str]] = (), history: Any = None,
+            landed: Callable[[], bool] = lambda: False) -> str | None:
     """Why an ``auto-judge`` approval fails its re-check, or None (sp2 8.2): the calibration it
     cites, if any, passing for the same model version (DEC-143: none is needed), a score
     strictly above the recorded thresholds and 0.9, the owner's minimum confidence label and
@@ -259,7 +263,8 @@ def recheck(entry: LogEntry, config: Mapping[str, Any] | None,
             return f"auto-judge approval of claim kind {kind} without a passing calibration"
     if after_answers:
         versions = confirmed if payload.get("answer_lineage") else ()
-        why = cited_answers_problem(payload, answers or {}, "auto-judge", versions, history=history)
+        why = cited_answers_problem(payload, answers or {}, "auto-judge", versions,
+                                    history=history, landed=landed)
         if why:
             return why
     elif payload.get("prompt_digest") not in prompts:
@@ -288,6 +293,5 @@ def recheck(entry: LogEntry, config: Mapping[str, Any] | None,
         if record_id in approved:
             return f"auto-judge approval of {record_id}, which had an approval before"
         if record_id in escalated:
-            return (f"auto-judge approval of {record_id}, which belongs to an escalated spec "
-                    "set (only the owner's set approval confirms it)")
+            return f"auto-judge approval of {record_id}, which {SET_ONLY}"
     return None

@@ -118,7 +118,7 @@ def test_a_long_status_is_bounded_and_json_keeps_every_row(
     found = tuple(Overlap(record=f"SR-{r:03d}", title="t", branch=f"b{b:03d}", how="edited")
                   for r in range(50) for b in range(20))
     loose = [{"branch": f"u{n}", "worktree": "", "paths": ["x.py"]} for n in range(300)]
-    monkeypatch.setattr("iaso.awareness.scan.status_scan", lambda core: {
+    monkeypatch.setattr("iaso.awareness.scan.status_scan", lambda core, asked=None: {
         "overlaps": found, "unlinked": loose, "unread": [{"branch": f"r{n}", "worktree": ""}
                                                          for n in range(300)]})
     lines = status_section(open_core(main))
@@ -128,6 +128,24 @@ def test_a_long_status_is_bounded_and_json_keeps_every_row(
     assert sum("+290 more branches" in line and "--json" in line for line in lines) == 2
     data = status_data(open_core(main))
     assert (len(data["overlaps"]), len(data["unlinked"]), len(data["unread"])) == (1000, 300, 300)
+
+
+def test_what_a_head_committed_is_asked_once_until_it_moves(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.awareness import scan
+
+    main, other = setup(tmp_path)
+    _cli_tests(other)
+    commit_all(other, "cli tests")
+    asked: list[str] = []
+    real = scan._diff
+    monkeypatch.setattr(scan, "_diff",
+                        lambda root, default, tip: asked.append(tip) or real(root, default, tip))
+    first = status_section(open_core(main))
+    assert len(asked) == 1 and status_section(open_core(main)) == first and len(asked) == 1
+    (other / "more.py").write_text("x = 1\n", encoding="utf-8")
+    commit_all(other, "more")
+    assert "more.py" in "\n".join(status_section(open_core(main))) and len(asked) == 2
 
 
 def test_the_merged_check_is_not_one_git_process_per_branch(
@@ -142,14 +160,14 @@ def test_the_merged_check_is_not_one_git_process_per_branch(
         run_git(main, "checkout", "-q", "main")
         run_git(main, "merge", "-q", "--no-ff", "--no-verify", "--no-edit", f"old-{n}")
     ran: list[str] = []
-    real = subprocess.run
+    real = subprocess.Popen     # every git process, however it is started
 
     def run(args, *a, **k):
         if args[0] == "git":
             ran.append(args[1])
         return real(args, *a, **k)
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "Popen", run)
     lines = status_section(open_core(main))
     assert not any("old-" in line for line in lines), lines
     assert "merge-base" not in ran, ran

@@ -73,12 +73,13 @@ class AlignResult:
 
 
 def _changed_since(core: Any) -> list[str]:
+    from iaso import gitrun
     from iaso.boundary.cli import merge_settings
 
     base = str(merge_settings(core)["default_base"])
     try:
-        out = subprocess.run(["git", "diff", "--name-only", f"{base}...HEAD"], cwd=core.root,
-                             capture_output=True, text=True, timeout=5, check=False)
+        out = gitrun.run(["git", "diff", "--name-only", f"{base}...HEAD"], cwd=core.root,
+                         capture_output=True, text=True, timeout=5, check=False)
     except (OSError, subprocess.SubprocessError):
         return []
     return [line.strip() for line in out.stdout.splitlines() if line.strip()] \

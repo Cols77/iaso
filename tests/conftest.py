@@ -42,6 +42,16 @@ def git(root: Path, *args: str) -> str:
     return result.stdout
 
 
+def shared_remote(root: Path, holds: str = "") -> str:
+    """The address of a remote for ``root`` whose main holds the commit ``holds``, or nothing."""
+    at = root.parent / f"{root.name}-shared.git"
+    if not at.exists():
+        git(root.parent, "init", "-q", "--bare", "-b", "main", str(at))
+    if holds:
+        git(root, "push", "-q", "--force", "--no-verify", str(at), f"{holds}:refs/heads/main")
+    return str(at)
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--browser", action="store_true",
                      help="also collect tests/browser, the browser workspace lane")
@@ -53,6 +63,16 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
     if collection_path.name == "browser" and collection_path.parent.name == "tests":
         return not config.getoption("--browser")
     return None
+
+
+@pytest.fixture(autouse=True)
+def sketch_settled(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The clarify gate's wait for a design sketch (SR-631) is tested where a module says
+    ``ASKS_SKETCH``; every other loop here goes on as one whose sketch is settled."""
+    if not getattr(request.module, "ASKS_SKETCH", False):
+        from iaso.understand import sketch
+
+        monkeypatch.setattr(sketch, "holds", lambda *args: False)
 
 
 @pytest.fixture(autouse=True)
@@ -89,6 +109,10 @@ def isolated_environment(request: pytest.FixtureRequest, tmp_path_factory: pytes
     for name in list(os.environ):
         if name.upper().startswith(prefixes):
             monkeypatch.delenv(name)
+    # a test starts as a new call of iaso does: the loop an earlier one named is not its own
+    from iaso import levels
+
+    levels.forget()
     # report-dadc31d7: the heavy-job space floor is tested on its own, not on this disk
     monkeypatch.setenv("IASO_SKIP_SPACE_CHECK", "1")
     # report-1619d3a3: a detached worker a test starts waits for its session's next work; no

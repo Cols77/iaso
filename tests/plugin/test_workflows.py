@@ -133,6 +133,21 @@ def test_ex2_run_each_phase_follows_its_passed_gate() -> None:
                                                    "Prove"]
 
 
+def test_the_band_follows_the_build_and_says_where_it_stopped() -> None:
+    """report-aa221fad: it stayed at "plan gate passed" through a build of hours, and after a
+    build that stopped."""
+    gate = {"exitCode": 0, "finding": "passed"}
+    two = {**PLAN, "plan": [*PLAN["plan"], {"id": "2", "sr": "SR-2", "summary": "y"}]}
+    ran = run("intent-build", two, {
+        "plan tests": [OK], "plan gate": [gate], "acceptance tests": [OK], "build 1": [OK],
+        "check 1": [OK], "build 2": [OK], "check 2": [{"ok": False, "finding": "red"}]})
+    said = {c["label"]: c["prompt"] for c in ran["calls"]}
+    assert "building, 0 of 2 items checked" in said["acceptance tests"]
+    assert "building, 1 of 2 items checked" in said["check 1"]
+    assert "building, 2 of 2 items checked" in said["check 2"]
+    assert '--task "build stopped at 2" --done 1 --total 3 --session s' in said["report the stop"]
+
+
 def test_ex3_run_a_failed_full_run_stops_the_landing() -> None:
     ran = run("land", {"branch": "b", "worktree": "/w"},
               {"Merge main in": [OK], "Full run": [{"ok": False, "finding": "a test fails"}]})

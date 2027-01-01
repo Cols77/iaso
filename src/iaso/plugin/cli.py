@@ -64,11 +64,6 @@ def unignore(root: Path) -> None:
                         newline="\n")
 
 
-def is_ignored(root: Path) -> bool:
-    lines = set(_ignored_lines())
-    return any(form in lines for form in _forms(root))
-
-
 # --------------------------------------------------------------------------- migrate
 
 

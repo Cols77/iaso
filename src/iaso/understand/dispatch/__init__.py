@@ -210,7 +210,8 @@ def configured(core: Any, *, model: str | None = None, session: str | None = Non
     choices, notice = providers.resolve(core, session, role)
     from iaso.understand import modelmenu
 
-    named = modelmenu.pick(role)            # SR-481: the owner's model for this part
+    # SR-481: the owner's model for this part
+    named = modelmenu.pick(role, getattr(core, "root", None))
     # SR-465: the pick's model runs on the pick's provider; a fallback runs the level's model
     hosts = [_host(core, config, choice, named[1] if named and choice == named[0] else level,
                    timeout_s) for choice in choices]

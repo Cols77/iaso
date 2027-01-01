@@ -12,10 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.contracts import (
-    CHOICE_ANSWERS,
     Choice,
-    ClarifyAnswer,
-    ClarifyQuestion,
     GateState,
     Job,
     JobError,
@@ -142,7 +139,10 @@ def gate_to_json(gate: GateState) -> dict[str, Any]:
 def gate_from_json(data: Any) -> GateState:
     if not isinstance(data, Mapping):
         return GateState()
-    return GateState(state="closed" if data.get("state") == "closed" else "open",
+    # an "intent change:" closure is an older iaso's: that stop is gone (SR-225)
+    closed = data.get("state") == "closed" \
+        and not str(data.get("reason", "")).startswith("intent change:")
+    return GateState(state="closed" if closed else "open",
                      message_digest=str(data.get("message_digest", "")),
                      reason=str(data.get("reason", "")), since=str(data.get("since", "")))
 
@@ -169,19 +169,3 @@ def choice_to_json(c: Choice) -> dict[str, Any]:
             "consequence": c.consequence}
 
 
-def choice_from_json(data: Mapping[str, Any]) -> Choice:
-    answer = data.get("answer")
-    change = data.get("change")
-    return Choice(label=str(data.get("label", "")),
-                  answer=answer if answer in CHOICE_ANSWERS else "open",
-                  change=None if change is None else str(change),
-                  consequence=str(data.get("consequence") or ""))
-
-
-def question_to_json(q: ClarifyQuestion) -> dict[str, Any]:
-    return {"id": q.id, "text": q.text, "resolutions": list(q.resolutions), "record": q.record,
-            "hash": q.hash, "choices": [choice_to_json(c) for c in q.choices]}
-
-
-def answer_to_json(a: ClarifyAnswer) -> dict[str, Any]:
-    return {"question": a.question, "answer": a.answer, "message_digest": a.message_digest}

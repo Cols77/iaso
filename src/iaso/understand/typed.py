@@ -7,7 +7,7 @@ prose; ``legacy_ids`` reads a past typed approval only to re-check it. A typed a
 switches automatic confirmation at once (``switch_now``, SR-115), logged as the owner's config event
 exactly as the owner's terminal writes it; the same words inside a sentence switch nothing.
 An undo of a record the judge or the owner's words confirmed is written at once (``undo_now``);
-a typed go releases a failed check in ``clarify.on_prompt``. No command is run for any of
+a typed go lets the loop's waiting step pass (``cmd_intent``). No command is run for any of
 them and none carries a ``--prompt`` digest."""
 
 from __future__ import annotations
@@ -42,7 +42,8 @@ _PASTE = re.compile(r"^<pasted_content\b[^>]*>(.*?)</pasted_content\b[^>]*>(.*)$
 class Typed:
     """A parsed typed command."""
 
-    command: str          # undo | auto-approve | evaluator | go | settle | clarify | intent | idea
+    # undo | auto-approve | evaluator | coordinator | go | settle | clarify | intent | idea
+    command: str
     ids: tuple[str, ...] = ()          # undo: the ID it names
     words: str = ""                    # clarify/intent: the request; idea: as typed
     state: str = ""                    # auto-approve: on | off
@@ -86,8 +87,8 @@ def parse(text: Any) -> Typed | None:
         return Typed("auto-approve", state=tokens[0])
     if verb == "evaluator" and len(tokens) == 1 and tokens[0] in ("always", "ask"):
         return Typed("evaluator", state=tokens[0])    # SR-434
-    if verb == "go" and not tokens:
-        return Typed("go")
+    if verb in ("go", "coordinator") and not tokens:    # SR-658: this session coordinates
+        return Typed(verb)
     if verb in ("clarify", "intent") and rest:
         # SR-171, SR-193: the words are the request (intent also opens the loop)
         return Typed(verb, words=" ".join(rest.split()))
@@ -174,8 +175,7 @@ def take_back(core: Any, record_id: str, digest: str = "", logged: Mapping[str, 
 
     index = core.index()
     state = core.status([record_id]).get(record_id) if record_id in index else None
-    if state is None or state.confirmation != "confirmed" or state.approved_by not in (
-            "auto-judge", "owner-words", "auto-model"):
+    if not _undoable(state):
         return TypedResult(lines=(f"iaso: {record_id} was not confirmed by iaso reading your "
                                   "words; nothing changed.",))
     cited: dict[str, Any] = {}
@@ -190,6 +190,28 @@ def take_back(core: Any, record_id: str, digest: str = "", logged: Mapping[str, 
         "via": "typed", **cited})
     return TypedResult(confirmed=(record_id,), lines=(
         f"iaso: {index[record_id].title} is proposed again and waits for you.",))
+
+
+def _undoable(state: Any) -> bool:
+    return state is not None and state.confirmation == "confirmed" and state.approved_by in (
+        "auto-judge", "owner-words", "auto-model")
+
+
+def _undo_which(core: Any) -> list[str]:
+    """What an undo that names nothing could take back: the five confirmed last."""
+    index, found = core.index(), {}
+    for entry in reversed(core.events()):
+        for row in entry.payload.get("records") or () if entry.kind == "approval" else ():
+            record_id = str(row.get("id") if isinstance(row, Mapping) else "")
+            if record_id in index and record_id not in found:
+                found[record_id] = _undoable(core.status([record_id]).get(record_id))
+        if sum(found.values()) >= 5:
+            break
+    ids = [record_id for record_id, can in found.items() if can][:5]
+    if not ids:
+        return [owner_text.UNDO_NOTHING]
+    return [owner_text.UNDO_WHICH.format(id=ids[0]),
+            *(f"- {record_id}: {index[record_id].title}" for record_id in ids)]
 
 
 def problem(entry: Any, core: Any) -> str | None:
@@ -232,11 +254,18 @@ def unknown_spelling(text: Any) -> str | None:
 
 def on_prompt(core: Any, entry: Any, session: str = "") -> list[str]:
     """What the prompt hook does for the typed commands that need no reading: an undo is done
-    here; a spelling iaso does not know gets one warning and nothing else."""
+    here; a spelling iaso does not know, an undo that names nothing and a command typed without
+    /iaso (report-da006188) get one answer and nothing else."""
     if not isinstance(entry, Mapping):
         return []
     parsed = parse(entry.get("text"))
     if parsed is None:
+        words = canonical(str(entry.get("text") or "")).strip()
+        if words == "/iaso undo":
+            return _undo_which(core)
+        bare = parse(f"/iaso {words}")
+        if bare is not None and bare.command in ("undo", "auto-approve", "evaluator"):
+            return [owner_text.TYPED_WITHOUT_IASO.format(words=words)]
         word = unknown_spelling(entry.get("text"))
         return [owner_text.UNKNOWN_SPELLING.format(word=word)] if word else []
     if parsed.command == "settle":

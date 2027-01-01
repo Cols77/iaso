@@ -1,5 +1,6 @@
-"""SR-376: judgment entries are telemetry (moved whole into the segment at a landing, live files
-ignored by git), the offer kind is gone, and the chain still validates through the segments."""
+"""SR-376: judgment entries are telemetry (a landing moves those of replaced records into the
+segment and leaves the others live; live files ignored by git), the offer kind is gone, and the
+chain still validates through the segments."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 from loadbound import assert_within
 from logutil import legacy_entry
+from mergedriver.mdhelpers import ex, record, write_record
 
 from iaso import log
 from iaso.api import open_core
@@ -22,14 +24,22 @@ pytestmark = pytest.mark.sr("SR-376")
 OLD, LANDING = "2026-10-01T10:00:00Z", "2026-10-20T00:00:00Z"
 
 
-def _put_judgments(root: Path, n: int, prev: str | None = None, at: str = OLD) -> str | None:
+def _put_judgments(root: Path, n: int, prev: str | None = None, at: str = OLD,
+                   subject: str = "SR-001") -> str | None:
     folder = root / ".iaso" / "log" / "judgment"
     folder.mkdir(parents=True, exist_ok=True)
     for i in range(n):
-        raw = legacy_entry("judgment", {"subject": "SR-001", "n": i}, prev, at=at)
+        raw = legacy_entry("judgment", {"subject": subject, "n": i}, prev, at=at)
         (folder / log.migrated_name(raw)).write_bytes(canonical_json(raw) + b"\n")
         prev = raw["digest"]
     return prev
+
+
+def _repo_in_use(tmp_path: Path) -> Path:
+    """A repository whose SR-001 is a live record."""
+    root = make_repo(tmp_path / "r")
+    write_record(root, record("SR-001", "a rule in use", statement="s", examples=[ex(1)]))
+    return root
 
 
 def _compact(root: Path) -> list[str]:
@@ -38,15 +48,27 @@ def _compact(root: Path) -> list[str]:
 
 
 def test_judgment_compacts_whole_at_landing(tmp_path: Path) -> None:
-    """EX-1: every judgment older than the landing moves, though nothing tracks it and its
-    record is live; a newer one stays."""
-    root = make_repo(tmp_path / "r")
-    _put_judgments(root, 30)
-    _put_judgments(root, 2, at="2026-10-25T10:00:00Z")
+    """EX-1: judgments of a replaced record move, and old ones naming no record; those of a
+    record in use stay live however old, and so does a newer one naming none."""
+    root = _repo_in_use(tmp_path)
+    _put_judgments(root, 30, subject="SR-999")          # no longer in the records
+    _put_judgments(root, 4, subject="")
+    _put_judgments(root, 3)
+    _put_judgments(root, 2, at="2026-10-25T10:00:00Z", subject="")
     _compact(root)
     folder = root / ".iaso" / "log" / "judgment"
-    assert len(list(folder.glob("*.json"))) == 2
-    assert len((folder / log.SEGMENT).read_bytes().splitlines()) == 30
+    assert len(list(folder.glob("*.json"))) == 5
+    assert len((folder / log.SEGMENT).read_bytes().splitlines()) == 34
+
+
+def test_a_landing_measures_the_live_judgments(tmp_path: Path) -> None:
+    """The landing's own measure counts the live entries only, never the archived ones."""
+    root = _repo_in_use(tmp_path)
+    _put_judgments(root, 5, subject="SR-999")
+    _put_judgments(root, 3)
+    _compact(root)
+    found = landing.judge_notes(open_core(root))
+    assert found["live"] == 3 and found["read_s"] >= 0
 
 
 def test_live_judgment_files_are_ignored_by_git(tmp_path: Path) -> None:
@@ -68,7 +90,7 @@ def test_no_offer_kind() -> None:
 def test_validate_chains_through_segments(tmp_path: Path) -> None:
     """EX-5: a chain broken across live files and the segment checks clean."""
     root = make_repo(tmp_path / "r")
-    last = _put_judgments(root, 5)
+    last = _put_judgments(root, 5, subject="SR-999")
     _put_judgments(root, 2, prev=last, at="2026-10-25T10:00:00Z")
     _compact(root)
     assert log.verify_chain(open_core(root).paths, "events") == []

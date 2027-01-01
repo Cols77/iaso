@@ -271,7 +271,7 @@ def _bounded(lines: list[str], cap: int, what: str) -> list[str]:
     return [*lines[:cap], text.STATUS_MORE.format(n=len(lines) - cap, what=what)]
 
 
-def status_section(core: Any) -> list[str]:
+def status_section(core: Any, asked: Any = None) -> list[str]:
     """``iaso status``: what every other worktree and branch is changing (the records this
     worktree also changes first), with worktree paths, and other branches' intent in
     flight. Bounded: what is left out is counted, and ``--json`` lists every row."""
@@ -280,7 +280,7 @@ def status_section(core: Any) -> list[str]:
     mine = changing_ids(core)
     # report-6b5d0287: "nothing" only when every other worktree and branch was read and
     # holds nothing; work linked to no record, and what could not be read, are named
-    scan = status_scan(core)
+    scan = status_scan(core, asked)
     found = scan["overlaps"]
     unlinked = [text.STATUS_UNLINKED.format(
                  branch=item["branch"], n=len(item["paths"]),

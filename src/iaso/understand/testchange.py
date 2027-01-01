@@ -31,6 +31,7 @@ SCHEMA_ID = "testchange.v1"
 VERDICT_KIND = "test-change-verdict"
 CONFIDENT = 0.8
 DIFF_LIMIT = 12000
+LEAD_LINES = 5            # kept above a test's own line in a cut hunk: its decorators
 COMMITS_LIMIT = 12       # commits that changed the test, newest first
 NAMED_LIMIT = 12         # records those commits name
 RECORD_LIMIT = 1500      # characters of one named record
@@ -62,19 +63,21 @@ def __getattr__(name: str) -> Any:
 def _git_text(root: Path, *args: str) -> str:
     import subprocess
 
+    from iaso import gitrun
+
     try:
-        done = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=20)
+        done = gitrun.run(["git", *args], cwd=root, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=20)
     except (OSError, subprocess.SubprocessError):
         return ""
     return done.stdout if done.returncode == 0 else ""
 
 
-def key_of(core: Any, node: str, failed_in: Any, head: Any, deleted: bool) -> list[str]:
+def key_of(core: Any, node: str, failed_in: Any, head: Any) -> list[str]:
     """What a verdict is about: the test, the failing run, the passing run's commit and the
-    test file's current body (a new edit is a new question)."""
-    test_file = node.split("::", 1)[0]
-    current = "deleted" if deleted else core.hash_target(Target(path=test_file))
+    test file's current body (a new edit is a new question, for a deleted test too: the
+    restored check may now sit in the file)."""
+    current = core.hash_target(Target(path=node.split("::", 1)[0]))
     return [node, str(failed_in or ""), str(head or ""), str(current or "")]
 
 
@@ -95,6 +98,27 @@ def commits_of(root: Path, test_file: str, head: str | None) -> list[dict[str, A
         found.append({"commit": commit, "message": message[:400],
                       "records": list(dict.fromkeys(_RECORD_ID.findall(body)))})
     return found
+
+
+def _cut(diff: str, node: str) -> str:
+    """``diff`` within ``DIFF_LIMIT``, the hunks that name the judged test first. When those
+    alone are too long (a whole file deleted or rewritten is one hunk), the parts that start at
+    the test's own lines, the removed and the added one each with a share of the limit."""
+    if len(diff) <= DIFF_LIMIT:
+        return diff
+    name = rf"\b{re.escape(node.split('[', 1)[0].rsplit('::', 1)[-1])}\b"
+    head, *hunks = re.split(r"(?m)^(?=@@ )", diff)
+    own = "".join(hunk for hunk in hunks if re.search(name, hunk))
+    rest = "".join(hunk for hunk in hunks if not re.search(name, hunk))
+    if own and len(head) + len(own) > DIFF_LIMIT:
+        lines = own.splitlines(keepends=True)
+        at = [n for n, line in enumerate(lines) if re.search(rf"\bdef {name}", line)] \
+            or [n for n, line in enumerate(lines) if re.search(name, line)][:1]
+        starts = [max(0, n - LEAD_LINES) for n in at]
+        room = (DIFF_LIMIT - len(head)) // len(at)
+        own = "".join(("[...]\n" + "".join(lines[start:end]))[:room]
+                      for start, end in zip(starts, [*starts[1:], None], strict=True))
+    return (head + own + rest)[:DIFF_LIMIT]
 
 
 def context_of(core: Any, item: Mapping[str, Any], head: str | None) -> str:
@@ -122,14 +146,14 @@ def context_of(core: Any, item: Mapping[str, Any], head: str | None) -> str:
             parts.append(f"  {example.id}{mark}: {text}")
     base = head or "HEAD"
     root = Path(core.root)
-    diff = _git_text(root, "diff", base, "--", test_file)
+    diff = _git_text(root, "diff", "--no-ext-diff", "--no-textconv", base, "--", test_file)
     if not diff.strip():
         old = _git_text(root, "show", f"{base}:{test_file}")
         diff = f"(no diff from {base}; the earlier body)\n{old}" if old else \
             "(the earlier body is not available)"
     since = f"commit {head}" if head else "its commit is not recorded; diff from HEAD"
     parts.append(f"\nChange to {test_file} since the passing run ({since}):"
-                 f"\n{diff[:DIFF_LIMIT]}")
+                 f"\n{_cut(diff, node)}")
     commits = commits_of(root, test_file, head)
     if commits:
         parts.append(f"\nCommits that changed {test_file} since the passing run, newest first:")
@@ -263,7 +287,7 @@ def build(core: Any, session: str, **context: Any) -> Job | None:
     start = context.get("start")
     return files.make_job(kind, session, SCHEMA_ID, {
         "item": dict(item), "head": head, "deleted": deleted,
-        "key": key_of(core, str(item["node"]), item.get("failed_in"), head, deleted),
+        "key": key_of(core, str(item["node"]), item.get("failed_in"), head),
         "state": state_of(core, item), **({"start": str(start)} if start else {}),
         "context": context_of(core, item, head)})
 
@@ -272,8 +296,7 @@ def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
     """Nothing left to read once the test file changed again (a new job asks about that)."""
     inputs = job.inputs
     item, head = inputs.get("item") or {}, inputs.get("head")
-    now = key_of(core, str(item.get("node")), item.get("failed_in"), head,
-                 bool(inputs.get("deleted")))
+    now = key_of(core, str(item.get("node")), item.get("failed_in"), head)
     if now != list(inputs.get("key") or []):
         return None
     return {**inputs, "state": state_of(core, item), "context": context_of(core, item, head)}

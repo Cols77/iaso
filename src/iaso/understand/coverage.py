@@ -44,7 +44,8 @@ def _inputs(core: Any, session: str, intent: str, requirements: list[str], since
     def show(rid: str) -> dict[str, Any]:
         rec = index[rid]
         # SR-634: the intent's will, won't and assumptions hold the problem answers and scope
-        lists = {k: rec.fields[k] for k in ("will", "wont", "assumptions") if rec.fields.get(k)}
+        lists = {k: rec.fields[k] for k in ("problem", "will", "wont", "assumptions")
+                 if rec.fields.get(k)}
         return {"id": rid, "title": rec.title, "statement": rec.fields.get("statement"),
                 "body": rec.body, **lists, "examples": [
                     {"id": e.id, "given": e.given, "when": e.when, "then": e.then}
@@ -57,7 +58,32 @@ def _inputs(core: Any, session: str, intent: str, requirements: list[str], since
                  for d in index.values() if d.kind == "decision"
                  and any(link.target.record in mine for link in d.links)]
     return {"owner_words": words, "owner_answers": answers, "intent": show(intent),
-            "requirements": [show(r) for r in requirements], "decisions": decisions}
+            "requirements": [show(r) for r in requirements], "decisions": decisions,
+            **_design(core, session, intent)}
+
+
+def _design(core: Any, session: str, intent: str) -> dict[str, Any]:
+    """SR-634: the loop's design page, the owner's answers to its sketches and comments on it,
+    and the project's words (SR-637); only the words when the loop has none."""
+    from iaso import concepts, study
+    from iaso.study import comments, living
+    from iaso.understand.cmd_intent import loops
+
+    root = Path(core.root)
+    page = next((d["preview_loop"] for _, d in reversed(loops(root, session))
+                 if d.get("intent") == intent and d.get("preview_loop")), None)
+    try:
+        drawn = study.get(root, living.draft(page)) if page else None
+    except LookupError:
+        drawn = None
+    notes = [concepts.read(root, s) for s in concepts.slugs(root)]
+    words = {"vocabulary": [{"term": n["title"], "also": n["names"], "meaning": n["summary"]}
+                            for n in notes]}
+    if drawn is None:
+        return words
+    return {"design": drawn["body"], "design_answers": drawn.get("answers") or [],
+            "design_comments": [{"part": c["part"], "comment": c["text"]}
+                                for c in comments.of(root, page)], **words}
 
 
 def _answers(core: Any, session: str, since: str) -> list[dict[str, str]]:

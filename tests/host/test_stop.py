@@ -109,6 +109,21 @@ def test_blocks_once_when_covering_tests_not_fresh(project: Path, hook_input) ->
     assert verify.select_calls == [("src/calc.py",)]
 
 
+def test_as_a_hint_the_tests_line_names_the_command_and_no_reply_to_finish(
+        project: Path, hook_input, monkeypatch) -> None:
+    from iaso import levels
+
+    hints = {}
+    monkeypatch.setattr(levels, "stop", lambda name, *_, hint="", **__: hints.update(
+        {name: hint}) or "")
+    start_turn(project)
+    edit(project, "src/calc.py", "def add(a, b):\n    return b + a\n")
+    run_stop(project, hook_input, verify=FakeVerify(
+        nodes=(NODE, NODE2), evidence_map=fresh(NODE)))
+    assert hints["turn.tests"] == ("the covering tests of your last changes have not run: "
+                                   "iaso tests run --paths src/calc.py")
+
+
 def test_block_falls_back_to_changed_for_many_paths(project: Path, hook_input) -> None:
     start_turn(project)
     for i in range(9):
@@ -438,7 +453,7 @@ def test_a_slow_git_status_is_reported_not_read_as_no_changes(project: Path, hoo
     def slow_run(*args, **kwargs):
         raise subprocess.TimeoutExpired(cmd="git status", timeout=kwargs.get("timeout", 0))
 
-    monkeypatch.setattr(stop.subprocess, "run", slow_run)
+    monkeypatch.setattr(stop.gitrun, "run", slow_run)
     summary = _summary(run_stop(project, hook_input, verify=FakeVerify()))
     assert summary == ""                                 # cards only: the status line says it
     assert _status(project)["skipped"] == "change detection (git status)"
@@ -519,3 +534,46 @@ def test_warnings_are_queued_for_the_agent_and_the_owner_text_stays_cards(
     assert _note(project)["paths"] == ["src/mul.py"]          # untraced, queued
     notes = project / ".iaso" / "session" / "s1" / "agent_notes.json"
     assert json.loads(notes.read_text("utf-8")) == [warning]   # the warning, queued
+
+
+@pytest.mark.sr("SR-706")
+def test_the_landing_jobs_files_are_no_sessions_turn(repo: Path, tmp_path: Path) -> None:
+    from iaso.background import landing_job
+    from iaso.hosts.claude_code.stop import GitStatusJob, changed_paths
+
+    (repo / "built.txt").write_text("by the landing\n", encoding="utf-8")
+    touched = tmp_path / "touched.txt"
+    touched.write_text("mine.txt\n", encoding="utf-8")
+    with landing_job(repo):
+        job = GitStatusJob(repo)
+        assert changed_paths(repo, touched, 1.0) == ["mine.txt"]
+        job.wait()
+    assert changed_paths(repo, touched, 1.0, job=job) == ["mine.txt"]
+    assert changed_paths(repo, touched, 1.0) == ["mine.txt", "built.txt"]
+    mark = repo / ".iaso" / "cache" / "landing.pid"     # a job killed before it could tidy up
+    mark.write_text("999999999", encoding="utf-8")
+    assert "built.txt" in changed_paths(repo, touched, 1.0)
+
+
+@pytest.mark.sr("SR-706")
+def test_a_message_from_another_session_that_wakes_this_one_starts_its_own_files(
+        repo: Path, hook_input) -> None:
+    """One that arrives while the session works leaves what it wrote in its turn."""
+    from types import SimpleNamespace
+
+    from iaso.hosts.claude_code import prompt, stop
+
+    folder = repo / ".iaso" / "session"
+    ctx = SimpleNamespace(session_dir=folder, session_id="s1", extra={}, root=repo)
+    turn = folder / "s1" / "turn.json"
+    prompt.log_prompt(ctx, "build it", "owner")
+    prompt.log_prompt(ctx, "a word from another session", "peer")
+    assert "files_since" not in json.loads(turn.read_text("utf-8"))
+    out = io.StringIO()
+    assert stop.main(stdin=io.StringIO(hook_input("Stop", session_id="s1")), stdout=out,
+                     root=repo) == 0
+    before = json.loads(turn.read_text("utf-8"))
+    prompt.log_prompt(ctx, "a word from another session", "peer")
+    after = json.loads(turn.read_text("utf-8"))
+    assert after.pop("files_since") > before["turn_start"]
+    assert before.pop("ended") and after == before      # still the owner's turn in all else

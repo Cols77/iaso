@@ -15,8 +15,12 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+from iaso.launcher import repo_hooks_env
 
 NO_WINDOW = 0x08000000           # subprocess.CREATE_NO_WINDOW
 NEW_PROCESS_GROUP = 0x00000200   # subprocess.CREATE_NEW_PROCESS_GROUP
@@ -30,8 +34,8 @@ GIT_HOOK_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
 
 def child_env(drop: tuple[str, ...] = ()) -> dict[str, str]:
     """This process's environment without the git hook variables nor ``drop``: git in the child
-    finds its repository from its own working directory."""
-    return {k: v for k, v in os.environ.items() if k not in GIT_HOOK_VARS and k not in drop}
+    finds its repository from its own working directory, and runs the repository's hooks."""
+    return {k: v for k, v in repo_hooks_env().items() if k not in GIT_HOOK_VARS and k not in drop}
 
 
 def popen_options(cwd: Path | str, drop: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -101,6 +105,29 @@ def _alive(pid: int) -> bool:
     except OSError:
         return False
     return True
+
+
+@contextmanager
+def landing_job(root: Path) -> Iterator[None]:
+    """While the landing job runs, its files in this checkout are nobody's turn."""
+    from iaso.paths import state_dir
+
+    mark = state_dir(Path(root)) / "cache" / "landing.pid"
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.write_text(str(os.getpid()), encoding="utf-8")
+    try:
+        yield
+    finally:
+        mark.unlink(missing_ok=True)
+
+
+def landing_runs(root: Path) -> bool:
+    from iaso.paths import state_dir
+
+    try:    # a killed job's mark counts for nothing
+        return _alive(int((state_dir(Path(root)) / "cache" / "landing.pid").read_text("utf-8")))
+    except (OSError, ValueError):
+        return False
 
 
 def _held_by_other(path: Path, own: tuple[int, ...] = ()) -> bool:

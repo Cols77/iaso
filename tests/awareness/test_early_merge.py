@@ -69,7 +69,8 @@ def _commit_lanes(main: Path, other: Path) -> None:
     from iaso.capture import proof
 
     # reworded on feat-x, so it owes a proof; agreed as post-merge, it does not hold the merge
-    proof.set_plan(open_core(other), "SR-005", "see it", "live-session", True)
+    proof.set_plan(open_core(other), "SR-005", "see it", "live-session", True,
+                    post_reason="only main loads it")
     approve(open_core(other), ["SR-005"])
     # no SR trailer: SR-005 is touched by its record, and delivers nothing to prove (DEC-256)
     commit_all(other, "feat-x's relay")
@@ -206,3 +207,94 @@ def test_a_later_pick_never_rewrites_an_answered_decision(tmp_path: Path) -> Non
     _pick(main, "feat-x")
     assert _decision(main).hash == before.hash
     assert _decision(main).fields["chosen"] == "main's version"
+
+
+COMBINED = ("A relay pins only the records the owner's words affirm, in the stated group "
+            "named by its title.")
+LATER = "A relay pins the records of the stated group, named by its title or its id."
+REQUEST = "relay the ok of the group"
+
+
+def _both(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, str]:
+    """main and feat-x as ``_lanes`` leaves them, and the owner's logged answer "both, combined"
+    to the question iaso asked on main (its digest)."""
+    from capture.capture_helpers import log_prompt
+
+    from awareness.test_conflict_ask import _asked, _owner_picks
+
+    monkeypatch.setenv("IASO_SESSION_ID", "s1")
+    main, other = _lanes(tmp_path)
+    log_prompt(main, REQUEST, session="s1")
+    [question] = _asked(main)["questions"]
+    said = _owner_picks(main, question, "both, combined")
+    [answer] = [e.digest for e in open_core(main).events() if e.kind == "question-answer"]
+    assert "answer_links" in said and answer in said    # the agent is told how to tie the text
+    return main, other, answer
+
+
+def _reword(root: Path, statement: str, answer: str = "") -> None:
+    """A capture rewords SR-005; with ``answer`` it says that the words carry out that answer."""
+    from iaso.capture.capture import capture as run
+    from iaso.normalize import sha256_text
+
+    links = {"answer_links": [{"source": answer, "target": "SR-005", "point": "both"}]}
+    run(open_core(root), {"intent": "INT-001",
+                          "updates": [{"id": "SR-005", "statement": statement}],
+                          **(links if answer else {})}, prompt_digest=sha256_text(REQUEST))
+
+
+def _merge(main: Path, other: Path) -> tuple[list[str], str]:
+    """feat-x is merged into main: the records the merge check asks about, and what SR-005 says."""
+    from iaso.approvals import approve
+    from iaso.boundary.premerge import check
+
+    approve(open_core(main), ["INT-001", "SR-005"])
+    _commit_lanes(main, other)
+    run_git(main, "merge", "--no-edit", "--no-verify", "--no-commit", "feat-x", check=False)
+    report = check(open_core(main), "merge")
+    return ([c["record"] for c in report.intent_conflicts],
+            parse((main / SR).read_text(encoding="utf-8"))[0]["statement"])
+
+
+@pytest.mark.parametrize("writer", ["main", "feat-x"])
+def test_the_combined_text_settles_the_merge(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writer: str) -> None:
+    """report-9144ab96: the owner answered "both, combined" and either branch wrote that text;
+    the other one still holds the words they answered about: nothing is asked again."""
+    main, other, answer = _both(tmp_path, monkeypatch)
+    _reword(main if writer == "main" else other, COMBINED, answer)
+    assert _merge(main, other) == ([], COMBINED)
+    [done] = open_core(main).log_read("events", ["conflict-resolution"])
+    assert (done.payload["by"], done.payload["decision"]) == ("owner-decision",
+                                                              _decision(main).id)
+
+
+def test_an_edit_that_is_not_the_combined_text_is_still_asked(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    main, other, _answer = _both(tmp_path, monkeypatch)
+    _reword(main, LATER)
+    assert _merge(main, other)[0] == ["SR-005"]
+
+
+def test_a_later_edit_of_the_combined_text_is_still_asked(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    main, other, answer = _both(tmp_path, monkeypatch)
+    _reword(main, COMBINED, answer)
+    _reword(main, LATER)
+    assert _merge(main, other)[0] == ["SR-005"]
+
+
+def test_the_other_side_changed_after_the_answer_is_still_asked(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    main, other, answer = _both(tmp_path, monkeypatch)
+    _reword(main, COMBINED, answer)
+    _reword(other, LATER)
+    assert _merge(main, other)[0] == ["SR-005"]
+
+
+def test_one_sides_own_words_are_never_the_combined_text(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The answer linked to a version it was about combines nothing: still asked."""
+    main, other, answer = _both(tmp_path, monkeypatch)
+    _reword(main, OURS, answer)
+    assert _merge(main, other)[0] == ["SR-005"]

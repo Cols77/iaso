@@ -22,7 +22,7 @@ def test_codex_lets_a_scratch_write_through_and_refuses_a_commit(installed: Path
     assert _denied(ok) == ""
     why = _denied(_installed_hook(installed, "PreToolUse", "Bash",
                                   {"command": "git commit -m x"})).lower()
-    assert "question" in why and "commit" in why and "tests" in why
+    assert "on hold" in why and "commit" in why and "tests" in why
 
 
 def test_hermes_lets_a_scratch_write_through_and_refuses_a_commit(project: Path,
@@ -34,4 +34,4 @@ def test_hermes_lets_a_scratch_write_through_and_refuses_a_commit(project: Path,
     refused = real_plugin.pre_tool_call(session_id="h-s", tool_name="terminal",
                                         args={"command": "git commit -m x"})
     why = (refused or {}).get("message", "").lower()
-    assert "question" in why and "commit" in why and "tests" in why
+    assert "on hold" in why and "commit" in why and "tests" in why

@@ -73,18 +73,22 @@ def _fixed_branch(root: Path, case: str = "hook-stop-1") -> str:
     return "debug/hook-stop-1"
 
 
-def test_dec317_a_committed_reviewed_self_fix_is_named_ready_to_land(own: Path) -> None:
+def test_dec317_a_committed_reviewed_self_fix_is_ready_to_land_in_the_coordinators_list(
+        own: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     branch = _fixed_branch(own)
-    ((key, text),) = debug.lines(own, "another session")
-    assert key == "ready:hook-stop-1" and branch in text and "ready to land" in text
-    assert "merge check" in text
+    assert debug.lines(own, "another session") == []        # SR-658: nobody was named
+    monkeypatch.setattr("iaso.coordinator.named", lambda root: "lead")
+    assert debug.lines(own, "another session") == []
+    ((key, text),) = debug.lines(own, "lead")
+    assert key == "coordinator" and f"land {branch}" in text and "fix ready" in text
+    assert "iaso debug land" in text
     assert run_git(own, "rev-list", "--count", f"main..{branch}").stdout.strip() == "1"
 
 
 def test_dec318_once_the_fix_is_in_main_the_detecting_session_is_told_what_to_retry(
         own: Path) -> None:
     branch = _fixed_branch(own)
-    assert [k for k, _ in debug.lines(own, "s1")] == ["ready:hook-stop-1"]
+    assert debug.lines(own, "s1") == []
     before = run_git(own, "rev-parse", "HEAD").stdout.strip()
     run_git(own, "merge", "-q", "--no-ff", "--no-verify", "-m", "land", branch)
     landing.land(own, run_git(own, "rev-parse", "HEAD").stdout.strip(), before)
@@ -125,6 +129,6 @@ def test_dec317_dec318_the_lines_reach_the_agent_at_its_next_prompt(repo: Path) 
                                       unjudged=None).agent_context)
 
     first = prompt()
-    assert "debug/a" in first and "ready to land" in first
+    assert "debug/a" not in first           # SR-658: only the coordinator hears what is to land
     assert "fixed in main (hook-error: boom); retry what ran the stop hook" in first
-    assert "debug/a" not in prompt()
+    assert "fixed in main" not in prompt()

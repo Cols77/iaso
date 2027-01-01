@@ -26,13 +26,18 @@ class ForeignHookError(RuntimeError):
 
 
 def hook_path(root: Path) -> Path:
+    from iaso.launcher import repo_hooks_env
+
     out = subprocess.run(["git", "rev-parse", "--git-path", "hooks/pre-push"], cwd=root,
-                         capture_output=True, text=True, check=True, encoding="utf-8")
+                         env=repo_hooks_env(), capture_output=True, text=True, check=True,
+                         encoding="utf-8")
     path = Path(out.stdout.strip())
     return path if path.is_absolute() else Path(root) / path
 
 
 TO_URL = ' --push-url "$2"'       # git gives the hook the remote's name and its address
+NO_URL = (f"  end the iaso line of your pre-push hook with{TO_URL}: without it iaso cannot ask the "
+          "remote whether it already holds what is named here")
 
 
 def hook_text(interpreter: str) -> str:
@@ -55,7 +60,7 @@ def install_pre_push_hook(root: Path, interpreter: str) -> Path:
     path = hook_path(Path(root))
     if path.exists() and not _is_iaso(path):
         raise ForeignHookError(f"a foreign pre-push hook exists at {path}; left untouched "
-                               "(call `iaso merge-check --hook pre-push` from it)")
+                               f"(call `iaso merge-check --hook pre-push{TO_URL}` from it)")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(hook_text(interpreter).encode("utf-8"))
     try:
@@ -131,7 +136,7 @@ def hook_bases(root: Path, lines: Iterable[str], default_base: str) -> list[tupl
     return out
 
 
-def owner_bases(root: Path, lines: Iterable[str], default_base: str, tip: str | None = None
+def owner_bases(root: Path, lines: Iterable[str], default_base: str, tip: str | None
                 ) -> list[tuple[str, str, str, tuple[str, ...], tuple[str, ...]]]:
     """``[(local ref, base, pushed sha, starts, landed)]`` to look for owner entries from
     (SR-539): what the remote has, up to what git pushes, whatever the ref names by now. A new
@@ -140,11 +145,11 @@ def owner_bases(root: Path, lines: Iterable[str], default_base: str, tip: str | 
     default branch the push builds on, whose entries it may not take away; the project's file
     names that branch, so git's own and the usual names count too, at every remote.
     ``landed``: those that may vouch for an entry the push adds. ``tip``: the commit that branch
-    holds (``remote_main``), "" for none; with None, from an older hook, this clone's copy of
-    ``origin`` alone says so, since an agent can add a remote that holds anything. A push
-    ``hook_bases`` refuses is left out. shortcut: a default branch of another name is known here
-    only from ``origin/HEAD`` or the project's file; read that file at the remote's commit if a
-    project has neither."""
+    holds (``remote_main``), "" for none; None when the hook does not say which remote it is: this
+    clone's picture of ``origin`` then vouches, but at a push to the default branch, where git's
+    report of it is known (SR-710). A push ``hook_bases`` refuses is left out. shortcut: a
+    default branch of another name is known here only from ``origin/HEAD`` or the project's file;
+    read that file at the remote's commit if a project has neither."""
     out: list[tuple[str, str, str, tuple[str, ...], tuple[str, ...]]] = []
     remotes = [f"refs/remotes/{r}/" for r in (_git(root, "remote") or "").split("\n") if r]
     named = [(_git(root, "symbolic-ref", "-q", f"{r}HEAD") or "").removeprefix(r) for r in remotes]
@@ -156,16 +161,18 @@ def owner_bases(root: Path, lines: Iterable[str], default_base: str, tip: str | 
         local_ref, local_sha, remote_ref, remote_sha = parts[:4]
         left = {r: [sha for d in defaults for sha in _merge_bases(root, r + d, local_sha)]
                 for r in remotes}
-        landed = tuple(dict.fromkeys(left.get("refs/remotes/origin/", ()))) if tip is None \
-            else _merge_bases(root, tip, local_sha)
+        to_default = remote_ref.removeprefix("refs/heads/") in defaults
+        if tip is None:
+            landed = () if to_default else tuple(left.get("refs/remotes/origin/", ()))
+        else:
+            landed = _merge_bases(root, tip, local_sha)
         starts = tuple(dict.fromkeys((*landed, *(sha for shas in left.values() for sha in shas))))
         if not remote_sha.strip("0"):
-            remote_sha = (next(iter(landed), tip) if tip is not None else _git(
-                root, "merge-base", f"refs/remotes/origin/{default_base}", local_sha)) or _git(
-                    root, "hash-object", "-t", "tree", os.devnull) or ""
+            remote_sha = next(iter(landed), tip) or _git(
+                root, "hash-object", "-t", "tree", os.devnull) or ""
         elif _git(root, "cat-file", "-e", f"{remote_sha}^{{commit}}") is None:
             continue
-        elif remote_ref.removeprefix("refs/heads/") in defaults:
+        elif to_default:
             starts = tuple(dict.fromkeys((remote_sha, *starts)))    # any branch may be called so
         out.append((local_ref, remote_sha, local_sha, starts, landed))
     return out

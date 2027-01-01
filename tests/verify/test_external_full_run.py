@@ -38,6 +38,15 @@ def test_ex1_a_green_github_run_of_the_commit_counts_with_no_local_full_run(buil
     assert counted is not None and counted["run_id"] == "github-7"
 
 
+@pytest.mark.sr("SR-627")
+def test_a_file_git_left_behind_does_not_hide_the_full_run(built) -> None:
+    fullrun.record_external(open_core(built), "HEAD", source="github", run="7", passed=True)
+    write(built, ".merge_file_a1B2c3", "left by a killed git merge-tree\n")
+    assert _counted(built) is not None
+    write(built, "stray.py", "x = 1\n")   # any other uncommitted file still does
+    assert _counted(built) is None
+
+
 def _fake_runner(monkeypatch, root: Path, head: str, output: str) -> list[list[str]]:
     """The runner, faked: git config names it; its answer is the run's script and output."""
     subprocess.run(["git", "config", "iaso.runner", "ssh runner --command"], cwd=root,
@@ -78,6 +87,20 @@ def test_a_runner_run_of_another_commit_is_refused(built, monkeypatch, capsys) -
     assert cmd_external("iaso tests external", ["HEAD", "--runner", "vm-run.AbCd",
                                                  "--root", str(built)]) == 2
     assert "not HEAD" in capsys.readouterr().err and _counted(built) is None
+
+
+def test_a_runner_that_is_off_is_said_in_plain_words(built, monkeypatch, capsys) -> None:
+    """report-7173351b: only ssh's own error was shown."""
+    real = subprocess.run
+    off = [lambda argv: SimpleNamespace(returncode=255, stdout="", stderr="ssh: port 22: refused"),
+           lambda argv: (_ for _ in ()).throw(subprocess.TimeoutExpired(argv, 300))]
+    subprocess.run(["git", "config", "iaso.runner", "reach-the-runner"], cwd=built, check=True)
+    for answer in off:
+        monkeypatch.setattr(subprocess, "run", lambda argv, *a, _answer=answer, **k: _answer(argv)
+                            if argv[0] == "reach-the-runner" else real(argv, *a, **k))
+        assert cmd_external("iaso tests external", ["--runner", "vm-run.AbCd",
+                                                    "--root", str(built)]) == 2
+        assert "switched o" in capsys.readouterr().err and _counted(built) is None
 
 
 def test_a_run_id_that_is_not_one_is_refused(built) -> None:

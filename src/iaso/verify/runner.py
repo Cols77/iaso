@@ -37,7 +37,6 @@ from iaso.verify.envid import (
 PLUGIN = "iaso.verify.pytest_plugin"
 COV_PLUGIN = "iaso.verify.cov_plugin"  # SR-110: coverage contexts, one per test node
 STREAM_SUFFIX = ".stream"  # the plugin's phase stream, next to its report
-_FAIL_RANK = {"setup": 0, "call": 1, "teardown": 2}
 # SR-108: what a run says it is doing, and how it says it ended
 STEP_FULL = "running the full suite"
 STEP_COVERING = "running the covering tests"
@@ -305,11 +304,13 @@ class StreamWatch:
 
 
 def _sweep_leftovers(root: Any) -> None:
-    """The day-old scratch folders no live process uses (the landing's sweep, SR-301), at the
-    start of each run; advisory, never fails the run."""
+    """The scratch folders no live process uses, at the start of each run: iaso's own test and
+    proof folders after an hour (a killed run's gigabytes sit in memory where the temp folder
+    does), the others after a day (the landing's sweep, SR-301); advisory, never fails the run."""
     try:
         from iaso.boundary.landing import sweep_eval_scratch
 
+        sweep_eval_scratch(Path(root), 3600, ("iaso-pytest-*", "iaso-cov-*", "iaso-proof-*"))
         sweep_eval_scratch(Path(root))
     except Exception:  # noqa: BLE001 - housekeeping, not the run
         pass
@@ -400,9 +401,10 @@ def run_pytest(root: Path, args: Sequence[str], *, timeout_s: float | None = Non
         except subprocess.TimeoutExpired:
             proc.kill()
             out, _ = proc.communicate()
-    if watch is not None:
-        watch.finish()
-    shutil.rmtree(basetemp, ignore_errors=True)
+    finally:
+        if watch is not None:
+            watch.finish()
+        shutil.rmtree(basetemp, ignore_errors=True)
     result.elapsed_s = round(time.monotonic() - start, 3)
     if cov is not None:
         result.cov_files = sorted(f for f in glob.glob(glob.escape(cov.data_base) + ".*")

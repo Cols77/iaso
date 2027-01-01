@@ -36,7 +36,7 @@ from functools import cache, cached_property, partial
 from pathlib import Path
 from typing import Any
 
-from iaso import guards
+from iaso import guards, levels
 from iaso.approvals import approval_items
 from iaso.contracts import Applied, Job
 from iaso.guards import NORMAL_GUARDS
@@ -97,6 +97,7 @@ def record_text(record: Any) -> str:
     fields = record.fields
     if record.kind == "intent":
         lines = [_flat(fields.get("readback") or record.title)]
+        lines += [f"{topic}: {said}" for topic, said in (fields.get("problem") or {}).items()]
         lines += [f"will: {w}" for w in _items(fields.get("will"))]
         lines += [f"won't: {w}" for w in _items(fields.get("wont"))]
         return "\n".join(lines)
@@ -119,14 +120,19 @@ def _clip(text: str, width: int = TEXT_WIDTH) -> str:
 
 def _related(core: Any, record: Any, index: Mapping[str, Any],
              statuses: Mapping[str, Any]) -> list[dict[str, str]]:
-    """The owner's confirmed records ``record`` relates to: those it links to,
-    those linking to it, and the requirements of its feature."""
+    """The owner's confirmed records ``record`` relates to: those its text names (its claims
+    rest on them, so they come before the limit), those it links to, those linking to it, and
+    the requirements of its feature."""
+    from iaso.capture.escalation import RECORD_IDS
+
     near: list[str] = []
 
     def add(record_id: str) -> None:
         if record_id != record.id and record_id in index and record_id not in near:
             near.append(record_id)
 
+    for named in RECORD_IDS.findall(record_text(record)):
+        add(named)
     for link in record.links:
         if link.target.record:
             add(link.target.record)
@@ -171,6 +177,34 @@ def entry_for(core: Any, record: Any, statuses: Mapping[str, Any],
             "related": _related(core, record, index, statuses)}
 
 
+def left_to_iaso(core: Any) -> list[Mapping[str, Any]]:
+    """What the owner left to iaso ("your call") and has not taken back since: the entries."""
+    from iaso.words import events_of
+
+    left: dict[str, Mapping[str, Any]] = {}
+    for e in events_of(core, ("question-withdrawn", "answer-unbound")):
+        key = str(e.payload.get("key"))
+        if e.kind == "answer-unbound":
+            left.pop(key, None)
+        elif e.payload.get("reason") == LEFT and isinstance(e.payload.get("kept"), Mapping):
+            left[key] = e.payload
+    return list(left.values())
+
+
+def _with_left(entry: dict[str, Any], index: Mapping[str, Any],
+               left: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """``entry`` with the points left to iaso on the record, on one it decides or on a decision
+    about it."""
+    own = entry["id"]
+    about = {own, *(k.target.record for k in index[own].links if k.kind == "decides"),
+             *(r.id for r in index.values() if left and any(
+                 k.kind == "decides" and k.target.record == own for k in r.links))}
+    points = [{"question": _flat(p["kept"].get("question")), "recommended": str(p.get("option")),
+               "said": _flat(p.get("said"))}
+              for p in left if about & _ids_of(p["kept"])]
+    return {**entry, "left": points} if points else entry
+
+
 def entries_for(core: Any, ids: Sequence[str]) -> list[dict[str, Any]]:
     index = core.index()
     wanted = [i for i in dict.fromkeys(ids) if i in index and index[i].kind in KINDS_JUDGED]
@@ -179,7 +213,9 @@ def entries_for(core: Any, ids: Sequence[str]) -> list[dict[str, Any]]:
     statuses = core.status()
     known = premise.committed(core)
     sources = evidence.Sources(core)
-    return [entry_for(core, index[i], statuses, known, sources) for i in wanted]
+    left = left_to_iaso(core)
+    return [_with_left(entry_for(core, index[i], statuses, known, sources), index, left)
+            for i in wanted]
 
 
 # --------------------------------------------------------------------------- the kind
@@ -459,6 +495,17 @@ def _sent_back(core: Any, session: str, sent: Mapping[str, str]) -> str:
     return line
 
 
+def _limits_back(core: Any, session: str, limits: Mapping[str, Sequence[str]]) -> str:
+    """SR-703 EX-8: the owner's words are taken as they stand; the agent drops the limit."""
+    from iaso.understand import worker
+
+    line = "iaso: the owner's words cover more than " + "; ".join(
+        f"{i} says ({', '.join(t)})" for i, t in limits.items()) + ": take their words as they " \
+        "stand and drop that limit through iaso capture; do not ask the owner about it"
+    worker.say(core.root, session, line)
+    return line
+
+
 def _after_round(core: Any, record: Any, raw: Mapping[str, Any], payload: Mapping[str, Any],
                  decider: Mapping[str, Any] | None, in_set: bool
                  ) -> tuple[str, dict[str, Any]] | None:
@@ -538,6 +585,18 @@ def _resolved(root: Any, raw: Any) -> list[tuple[Mapping[str, Any], Mapping[str,
     return out
 
 
+def waiting_in(root: Path, session: str) -> bool:
+    """Whether ``session`` has a question here that no answer has closed in the shared store,
+    from the files alone: the prompt hook looks in every work copy."""
+    from iaso.paths import IasoPaths
+
+    raw = files.read_json(questions_path(root, session))
+    store = IasoPaths(root).question_store()
+    return isinstance(raw, list) and any(
+        isinstance(q, Mapping) and ("question" in q or store is None
+                                    or (store / f"{q.get('id')}.json").is_file()) for q in raw)
+
+
 def _logged_questions(root: Any, session: str, *,
                       heads: Callable[[], set[str] | None] | None = None,
                       ) -> list[Mapping[str, Any]]:
@@ -604,7 +663,9 @@ def _branch_of(root: Any) -> str:
 
 # SR-216, SR-218: the reasons a ``question-withdrawn`` entry closes a question, which only
 # ``iaso question reopen`` takes back; "link" and "branch" only log what removed it from its file.
-WITHDRAWN_CLOSES = ("replaced", "answered", "duplicate", "settled")
+# LEFT: the owner left the choice to iaso, which took what it recommends
+LEFT = "left to iaso"
+WITHDRAWN_CLOSES = ("replaced", "answered", "duplicate", "settled", LEFT)
 
 
 # the jobs whose questions outlive a judge job on their records (they are not its verdicts)
@@ -797,6 +858,8 @@ def _closures(core: Any) -> tuple[set[str], dict[Topic, list[set[str]]]]:
             close(e.payload["asked"])
         elif e.kind == "question-withdrawn" and e.payload.get("reason") in WITHDRAWN_CLOSES:
             keys.add(str(e.payload.get("key")))
+            if e.payload["reason"] == LEFT:
+                close(e.payload.get("kept"))
         elif e.kind == "answer-unbound":     # SR-218: the owner took a closure back
             key = str(e.payload.get("key"))
             keys.discard(key)
@@ -882,13 +945,14 @@ def open_questions(core: Any, session: str, *, statuses: Mapping[str, Any] | Non
     # a stale link's question (job ``stale:<link>``) lives as long as the link is stale
     # (``drop_settled_questions``), and a loop's own (``loop:``, a reopen or a model
     # disagreement) until it is answered, whether or not its record is confirmed
-    return [q for q in asked if not settled(q) and (
+    return [q for q in asked if (
         str(q.get("job") or "").startswith(OWN_LIFE) or any(
             str(r.get("id")) in index and index[str(r.get("id"))].hash == r.get("hash")
             and str(r.get("id")) not in closed
             and str(r.get("id")) in statuses
             and statuses[str(r.get("id"))].confirmation != "confirmed"
-            for r in q.get("records") or () if isinstance(r, Mapping)))]
+            for r in q.get("records") or () if isinstance(r, Mapping)))
+        and not settled(q)]     # last: it reads every decision
 
 
 def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
@@ -896,9 +960,12 @@ def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
     back wait (SR-336 EX-2), and only those on records this checkout's branch changes (SR-361:
     the rest wait in /iaso status). One list for clarify and the stop hook. The end-of-turn
     reminder brings up an unchanged set of open questions once (``stop._questions_line``); a
-    dismissal is recorded nowhere."""
+    dismissal is recorded nowhere. Where the owner is not asked (``levels``) the list is empty
+    and the agent settles each itself; the question stays open and listed."""
     from iaso import questions, study
 
+    if levels.off("ask.judge", core.root):
+        return []
     later = study.first_keys(Path(core.root), session) | _typed_unread(core)
     ours = work_ids(core)
     read = QuestionRead(core)   # SR-592: every record's status and the log read once
@@ -916,7 +983,26 @@ def to_ask(core: Any, session: str) -> list[Mapping[str, Any]]:
     if ours and session != files.CLI_SESSION:
         have = {q.get("key") for q in asked} | set(owner)   # owned ones are their session's
         asked += [q for q in _cli_questions(core, ours, read) if q.get("key") not in have]
-    return [q for q in asked if q.get("key") not in later and askable(q, ours)]
+    return put_to_owner("ask.judge", core.root, [
+        q for q in asked if q.get("key") not in later and askable(q, ours)])
+
+
+def put_to_owner(name: str, root: Any,
+                 asked: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Those of ``asked`` the owner gets; where the check ``name`` does not block, none, and the
+    agent is told to settle each, with what iaso recommends."""
+    out = []
+    for q in asked:
+        labels = [str(o.get("label") or "") for o in q.get("options") or ()
+                  if isinstance(o, Mapping)]
+        best = next((x for x in labels if "(recommended)" in x.lower()), "")
+        text = " ".join(str(q.get("question") or "").split())
+        hint = (f"iaso's judge is unsure: {text}" + (f" iaso suggests: {best}." if best else "")
+                + " Settle it yourself from the owner's words, and note your choice in one line "
+                  "of your reply")
+        if levels.stop(name, text or "a question", root, about=str(q.get("key")), hint=hint):
+            out.append(q)
+    return out
 
 
 def askable(q: Mapping[str, Any], ours: set[str]) -> bool:
@@ -932,14 +1018,21 @@ def _cli_questions(core: Any, ours: set[str],
     a landing's judge files them there, where no agent session asks them, yet they hold every
     merge on their records (``premerge.open_questions_on``). The session working on one of
     their records asks them; its answer closes them wherever they were filed (``_closures``).
-    SR-592: a checkout is opened only when one of its questions is on ``ours``, and every
-    checkout's questions are judged with this command's one read (``read``: statuses, log)."""
+    SR-592: a checkout is opened only when one of its questions is on ``ours`` and may still be
+    open, and every checkout's questions are judged with this command's one read (``read``:
+    statuses, log)."""
     from iaso import log
     from iaso.api import open_core
 
+    def may_be_open(q: Mapping[str, Any]) -> bool:      # what ``open_questions`` asks at least
+        return not _closed(q, *read.closures) and (
+            str(q.get("job") or "").startswith(OWN_LIFE) or any(
+                i in read.statuses and read.statuses[i].confirmation != "confirmed"
+                for i in _ids_of(q)))
+
     out: list[Mapping[str, Any]] = []
     for root in (Path(core.root), *log.sibling_roots(core.paths)):
-        if not any(_ids_of(q) & ours for q in _logged_questions(
+        if not any(_ids_of(q) & ours and may_be_open(q) for q in _logged_questions(
                 root, files.CLI_SESSION, heads=lambda: read.heads)):
             continue
         try:
@@ -1211,6 +1304,10 @@ def _answered_before(core: Any, index: Mapping[str, Any], made: Mapping[str, Any
             picked = _MARKER.sub("", _flat(p.get("answer") or p.get("option"))).strip()
             if picked in labels or e.digest in reading or str(p.get("source")) in reading:
                 return f'"{said}"'
+    if principle:       # left to iaso once, at any version: never asked again
+        for p in left_to_iaso(core):
+            if p["kept"].get("principle") == principle and _ids_of(p["kept"]) & _ids_of(made):
+                return f"left to iaso: {p.get('option')}"
     return ""
 
 
@@ -1600,6 +1697,11 @@ def drop_merged_branch_questions(core: Any, merged: Collection[str]) -> None:
                              branch=str(q["branch"]))
 
 
+NO_QUESTION = "the judge asked no question about it"
+ASK_YOURSELF = ("; ask the owner about its wording yourself, naming {id}, and run the command "
+                "iaso then prints")
+
+
 def _say_waiting(core: Any, session: str, waits: Mapping[str, str]) -> str:
     """SR-245: the records the judge answered but did not settle wait, and the once-per-window
     line says so; never "no judge can be reached": the judge answered (SR-359 EX-2)."""
@@ -1617,12 +1719,18 @@ def _say_waiting(core: Any, session: str, waits: Mapping[str, str]) -> str:
     return f"waiting: {why}"
 
 
-def _guard_findings(raw: Mapping[str, Any], beyond: list[str], verdict: str
-                    ) -> tuple[list[str], str, list[str]]:
+def _guard_findings(raw: Mapping[str, Any], beyond: list[str], verdict: str,
+                    record: Any = None) -> tuple[list[str], str, list[str]]:
     """SR-496: a guard a new path leaves unsaid, replaces badly, says kept but gets past, or
     drops is a finding that holds the gate: never ``supported``. Returns the ``beyond`` lines,
-    the verdict and the dropped guards (one owner question each, never accepted)."""
-    found = raw.get("guards") if isinstance(raw.get("guards"), Mapping) else {}
+    the verdict and the dropped guards (one owner question each, never accepted).
+
+    The judge says whether there is such a path; which guards are unsaid is read from the
+    record's own table, so every reading names the same ones and a full table settles it
+    (report-34b64388)."""
+    found = dict(raw["guards"]) if isinstance(raw.get("guards"), Mapping) else {}
+    if _strings(found.get("unsaid")):
+        found["unsaid"] = guards.missing(record)
     said = {"unsaid": "leaves unsaid", "weak": "replaces with something that does not do its job",
             "bypassed": "says kept, yet an example gets past it", "dropped": "drops"}
     lines = [f"a path outside a normal session {how} the guard: {g}"
@@ -1637,6 +1745,19 @@ def _guard_findings(raw: Mapping[str, Any], beyond: list[str], verdict: str
     if lines and verdict == "supported":
         verdict = "beyond"
     return [*beyond, *lines], verdict, drops
+
+
+def _guard_back(core: Any, session: str, held: Mapping[str, str]) -> str:
+    """SR-496: no question covers these findings (a drop aside), so the agent is told which
+    guards hold the record and how to state them."""
+    from iaso.understand import worker
+
+    line = ("iaso: the guard check holds " + "; ".join(f"{i} ({w})" for i, w in held.items())
+            + ": state each guard as it really is in an iaso capture update of the record "
+              "(\"guards\": {\"merge-hold\": \"kept\", ...}; kept, replaced by what, or dropped "
+              "and why), or add the missing attempt example")
+    worker.say(core.root, session, line)
+    return line
 
 
 def _narrowing(raw: Mapping[str, Any]) -> list[str]:
@@ -1755,6 +1876,11 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
              for i in q.get("records") or ()}     # the judge already asks about these
     asks: list[dict[str, Any]] = []         # SR-497: questions the judge's own reading adds
     dropped: dict[str, list[str]] = {}      # SR-496: record id -> guards a new path drops
+    limits: dict[str, list[str]] = {}       # SR-703: record id -> limits the owner never said
+    only_limits: set[str] = set()           # ... and nothing else found on them
+    # nobody asks the owner about a limit they never said: the agent drops it
+    as_they_stand = levels.level("ask.judge", core.root) != levels.BLOCK
+    guarded: dict[str, str] = {}            # SR-496: record id -> the guard findings on it
     for raw in answer.get("verdicts") or ():
         if not isinstance(raw, Mapping) or str(raw.get("id")) not in asked:
             continue
@@ -1764,14 +1890,21 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
             notes.append(f"no usable verdict for {raw['id']}")
             continue
         beyond, contradicts = _strings(raw.get("beyond")), _strings(raw.get("contradicts"))
-        beyond, verdict, drops = _guard_findings(raw, beyond, verdict)
+        own = len(beyond)
+        beyond, verdict, drops = _guard_findings(raw, beyond, verdict, index.get(item["id"]))
+        gaps = beyond[own:]
         if drops:
             dropped.setdefault(str(raw["id"]), drops)
         narrowing = _narrowing(raw)
         if narrowing:       # SR-497: a narrowing assumption is the owner's question, never kept
             verdict = "beyond" if verdict == "supported" else verdict
             beyond = [*beyond, *(f"narrows your words: {t}" for t in narrowing)]
-            asks += [_narrowing_question(item["id"], t) for t in narrowing]
+            if as_they_stand:       # SR-703: never asked; the agent drops the limit
+                limits[item["id"]] = narrowing
+                if len(beyond) == len(narrowing) and not contradicts:
+                    only_limits.add(item["id"])
+            else:
+                asks += [_narrowing_question(item["id"], t) for t in narrowing]
         confidence = _confidence(raw.get("confidence"))
         digest = premise.input_digest(item.get("premise") or {})
         record = index.get(item["id"])
@@ -1780,6 +1913,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                    "score": confidence if verdict == "supported" else 0,
                    "model": str(raw.get("model") or model), "premise_digest": digest}
         payload.update({k: bool(raw[k]) for k in ("clear", "answer_corrects") if k in raw})
+        if item["id"] in limits:    # what the landing lists (``let_through.other_lines``)
+            payload["limits"] = narrowing
         if item["id"] in in_sets:   # the set it was judged in: a send-back counts in that set
             payload["set"] = set_of.get(item["id"], item["id"])
         if verdict == "waiting":
@@ -1823,6 +1958,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                          "again")
             continue
         judged[record.id] = record.hash
+        if gaps:
+            guarded[record.id] = "; ".join(gaps)
         if not cited and verdict == "supported" and record.id in in_sets:
             # owner, 2026-12-12: no answer on file, the request text approves its set at the bar
             if request_clear(payload, bar):
@@ -1876,12 +2013,16 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                 for i in e["payload"]["records"]}
     askable = {i: h for i, h in judged.items()
                if i not in approved | quiet | set(waits) | set(held) | set(sent) | set(low)}
-    answer = {**answer, "questions": [*(answer.get("questions") or ()),
+    def about(q: Mapping[str, Any]) -> set[str]:
+        return {str(r.get("id") if isinstance(r, Mapping) else r) for r in q.get("records") or ()}
+
+    # SR-703: the model's own "did you mean" about a record whose one finding is such a limit
+    mine = [q for q in answer.get("questions") or () if not isinstance(q, Mapping)
+            or not about(q) or about(q) - only_limits]
+    answer = {**answer, "questions": [*mine,
                                       *(_drop_question(i, g) for i, g in dropped.items()
                                         # SR-496: one question per drop, the judge's own if any
-                                        if not any(i in {str(r.get("id") if isinstance(
-                                            r, Mapping) else r) for r in q.get("records") or ()}
-                                                   for q in answer.get("questions") or ())),
+                                        if not any(i in about(q) for q in mine)),
                                       *asks,
                                       *([_weak_set_question(weak)] if weak else [])]}
     shaped, refused = _questions(core, job, answer, askable, index) if askable else ([], [])
@@ -1891,7 +2032,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
 
     set_aside(core.root, refused)
     covered = {i for q in [*shaped, *open_questions(core, job.session)] for i in _ids_of(q)}
-    covered |= set(held) | set(sent)
+    limits = {i: t for i, t in limits.items() if i in judged}
+    covered |= set(held) | set(sent) | set(limits)
     still = {i for q in open_questions(core, job.session) for i in _ids_of(q)} \
         if unsure else set()
     if back := {i: why for i, why in unsure.items() if i not in {*still, *held, *sent}}:
@@ -1900,14 +2042,23 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
     waits.update({i: f"waits for the agent to reword it: {why}" for i, why in low.items()})
     waits.update({i: "it contradicts nothing the owner said; no question is asked"
                   for i in quiet if i not in approved | covered | set(waits)})
-    why = "; ".join(w for _, w in refused) or "the judge asked no question about it"
-    waits.update({i: why for i in judged if i not in approved | covered | set(waits)})
+    guarded = {i: w for i, w in guarded.items() if i not in approved | covered | set(waits)}
+    waits.update(guarded)
+    why = "; ".join(w for _, w in refused)
+    if not why:
+        why = NO_QUESTION + ("" if as_they_stand else ASK_YOURSELF)
+    waits.update({i: why.replace("{id}", i)
+                  for i in judged if i not in approved | covered | set(waits)})
     if waits:
         notes.append(_say_waiting(core, job.session, waits))
+    if guarded:
+        notes.append(_guard_back(core, job.session, guarded))
     if sent:
         notes.append(_sent_back(core, job.session, sent))
     if low:
         notes.append(_low_back(core, job.session, low))
+    if limits:
+        notes.append(_limits_back(core, job.session, limits))
     if job.inputs.get("pass") == backlog.PASS:
         notes.extend(backlog.after_job(core, job, verdicts=[
             e["payload"] for e in entries if e["kind"] == "verdict"]).notes)
@@ -1927,7 +2078,10 @@ def queue_for_capture(core: Any, result: Any, *, prompt_digest: str | None = Non
         return None
     ids = [str(i) for i in (*getattr(result, "written", ()), *getattr(result, "updated", ()),
                             *getattr(result, "answered", ()))]
-    session = files.CLI_SESSION
+    from iaso.stale import current_session
+
+    # what the judge asks and says goes to the session that captured, named prompt or not
+    session = current_session(core.root)
     if prompt_digest:
         from iaso.approvals import Refused, find_prompt
 
@@ -1948,10 +2102,9 @@ def queue_for_capture(core: Any, result: Any, *, prompt_digest: str | None = Non
 
 
 def system_prompt() -> str:
-    try:
-        return (HERE / "agents" / "judge.md").read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
+    from iaso.understand import agents
+
+    return agents.load("judge")   # the evaluation runs what the worker runs
 
 
 def matches(answer: Mapping[str, Any], expect: Mapping[str, Any]) -> bool:

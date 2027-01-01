@@ -37,7 +37,8 @@ MIDWAY_S = 120.0     # a count older than this is not the pass in progress
 _HELD: dict[tuple[str, str], str] = {}     # the locks this process holds: (root, session) -> token
 ENDED_LOOK_S = 60.0             # a worker asks this often whether its session still runs
 _SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
-UNLIMITED = ("selfdebug",)   # an agent fixing code, for many minutes by design (median 906 s)
+# an agent fixing code (median 906 s), by design
+UNLIMITED = ("selfdebug",)
 LATEST_ONLY = ("tidy",)      # reads every question, answer and request when it runs
 PREPARING, ASKING = "preparing its inputs", "waiting for the model"
 ALARM_GRACE_S = 1.0
@@ -157,10 +158,11 @@ class _Leave:
 
 def budget_scale_for(root: Path, session: str) -> int:
     """SR-325 EX-5, DEC-260: one more than the failures in a row, so each retry of a failed
-    job gets a larger budget than the last (the dispatcher's timeout is scaled by it)."""
+    job gets a larger budget than the last (the dispatcher's timeout is scaled by it). No
+    job is retried after ``GIVE_UP`` failures, so other jobs' failures raise it no further."""
     from iaso.understand import queue
 
-    return 1 + queue.consecutive_failures(root, session)
+    return 1 + min(queue.consecutive_failures(root, session), queue.GIVE_UP)
 
 
 def _pid_alive(pid: int) -> bool:
@@ -577,23 +579,30 @@ class _Pass:
                       "it confirms nothing and the job is run again")
 
     def _count(self, job: Job, result: JobResult) -> None:
-        """``failures.json``: up by one on an error result, back to 0 on an ok one."""
+        """``failures.json``: up by one on an error result, back to 0 on an ok one; ``jobs``
+        counts each failing job's own, which another job's success leaves alone."""
+        from iaso.understand import queue
+
         path = files.failures_path(self.root, self.session)
         data = files.read_json(path)
         data = data if isinstance(data, Mapping) else {}
+        own = queue.job_failures(self.root, self.session)
         if result.status == "ok":
+            own.pop(job.id, None)
             new = {"v": 1, "consecutive": 0, "last": data.get("last")}
         elif result.error and is_infra(f"{result.error.step}: {result.error.message}"):
             return      # the environment failed (limit, no claude, API down): not the job's failure
         else:
+            own[job.id] = own.get(job.id, 0) + 1
             new = {"v": 1, "consecutive": int(data.get("consecutive") or 0) + 1,
                    "last": {"job": job.id, "kind": job.kind,
                             "step": result.error.step if result.error else "",
                             # what went wrong: without it the case names a step and no cause
                             "message": result.error.message if result.error else "",
                             "at": jobs.now()}}
-        files.write_json_atomic(path, new)
-        if new["consecutive"] == 3:  # SR-325 EX-5: the third failure in a row is one case
+        files.write_json_atomic(path, {**new, "jobs": own})
+        # SR-325 EX-5: the third failure in a row is one case
+        if new["consecutive"] == 3 or own.get(job.id) == queue.GIVE_UP:
             from iaso import debug
 
             debug.open_case(self.root, id=f"job-{job.id}", kind="job-failed", target=job.id,
@@ -878,6 +887,8 @@ class _Pass:
                 need = jobs.result(self.root, self.session, job.needs)
                 if need is None or need.status != "ok":
                     continue
+            if job.kind in UNLIMITED:
+                continue        # SR-388: a fix runs alone: a batch's answers all wait for its last
             out.append(job)
             if len(out) == limit:
                 break
@@ -998,6 +1009,9 @@ class _Pass:
                 [j for j in jobs.pending(self.root, self.session) if j.id not in seen])
             if not waiting:
                 break
+            waiting.sort(key=lambda j: j.kind in UNLIMITED)     # a fix once nothing else waits
+            # report-470898e5: a record another process changed meanwhile is read as it is now
+            self.core.store.invalidate()
             if limit > 1 and len(batch := self._batch(waiting, limit)) > 1:
                 seen.update(j.id for j in batch)
                 self._run_batch(batch, limit)

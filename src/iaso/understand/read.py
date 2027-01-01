@@ -52,20 +52,9 @@ def _utc_now() -> str:
 
 def _prompt_entries(core: Any) -> list[Mapping[str, Any]]:
     """The owner's own entries of the prompt log (SR-168: a peer's message is not one)."""
-    from iaso.approvals import is_owner_entry
+    from iaso.approvals import is_owner_entry, prompt_entries
 
-    out: list[Mapping[str, Any]] = []
-    try:
-        for line in core.paths.prompt_lines():
-            try:
-                item = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(item, Mapping) and is_owner_entry(item):
-                out.append(item)
-    except OSError:
-        pass
-    return out
+    return [item for item in prompt_entries(core.paths) if is_owner_entry(item)]
 
 
 def logged_prompt(core: Any, digest: str) -> Mapping[str, Any] | None:
@@ -132,14 +121,36 @@ def judge_items(core: Any, session: str) -> list[dict[str, Any]]:
              "question": str(q.get("key")), "kind": "judge",
              "text": str(q.get("question") or ""),
              "resolutions": [_label(o) for o in q.get("options") or () if isinstance(o, Mapping)],
+             **({"recommended": best} if (best := _recommended(q)) else {}),
              "choices": [files.choice_to_json(Choice(_label(o), "change", _label(o)))
                          for o in q.get("options") or () if isinstance(o, Mapping)],
              "record": "", "hash": ""}
             for q in judge.open_questions(core, session)]
 
 
+def _open_items(core: Any, session: str) -> list[dict[str, Any]]:
+    """What the owner may answer in a typed message: the judge's questions and the sketch."""
+    from iaso.understand import sketch
+
+    return [*judge_items(core, session), *sketch.open_item(core, session)]
+
+
 def _label(option: Mapping[str, Any]) -> str:
     return str(option.get("label") or "").replace("(Recommended)", "").strip()
+
+
+def _recommended(question: Mapping[str, Any]) -> str:
+    return next((_label(o) for o in question.get("options") or () if isinstance(o, Mapping)
+                 and "(recommended)" in str(o.get("label") or "").lower()), "")
+
+
+def _reply_to(core: Any, digest: str, questions: list[dict[str, Any]]) -> dict[str, str]:
+    """The agent's message the owner answered, when a question is open: it may have put the
+    questions in its own words, and recommended something else than iaso does."""
+    from iaso.understand import judge
+
+    reply = judge.context_of(core, digest) if questions else ""
+    return {"reply": reply} if reply else {}
 
 
 def shown_items(core: Any, prompt_at: str = "") -> list[dict[str, Any]]:
@@ -211,12 +222,13 @@ def build(core: Any, session: str, **context: Any) -> Job | None:
         return None
     shown = shown_items(core, str(logged.get("at") or ""))
     questions = [*conflict_items.items(core, str(logged.get("at") or "")),
-                 *judge_items(core, session)]
+                 *_open_items(core, session)]
     from_reply = reply_part(core, str(logged.get("at") or ""))
     if not shown and not questions and not from_reply:
         return None
     inputs = {"message": {"digest": logged["digest"], "text": logged["text"]},
-              "shown": shown, "questions": questions, **from_reply}
+              "shown": shown, "questions": questions,
+              **_reply_to(core, str(logged["digest"]), questions), **from_reply}
     return files.make_job("read", session, SCHEMA_ID, inputs, created=_utc_now())
 
 
@@ -232,6 +244,11 @@ def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
     logged = logged_prompt(core, digest)
     if logged is None:
         return {"message": {"digest": digest, "text": ""}, "shown": [], "questions": []}
+    if job.inputs.get("elsewhere"):     # no reply of that checkout is the one answered
+        open_ = _open_items(core, job.session)
+        return {"message": {"digest": logged["digest"], "text": logged["text"]}, "shown": [],
+                "questions": open_, **_reply_to(core, str(logged["digest"]), open_)} \
+            if open_ else None
     shown = shown_items(core, str(logged.get("at") or ""))
     if not shown:
         index = core.index()
@@ -249,19 +266,46 @@ def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
                   if isinstance(i, Mapping) and str(i.get("id")) in index
                   and index[str(i.get("id"))].hash == i.get("hash")]
         from_reply = {"reply": str(job.inputs["reply"]), "stated": stated} if stated else {}
+    questions = [*conflict_items.items(core, str(logged.get("at") or "")),
+                 *_open_items(core, job.session)]
     return {"message": {"digest": logged["digest"], "text": logged["text"]},
-            "shown": shown,
-            "questions": [*conflict_items.items(core, str(logged.get("at") or "")),
-                          *judge_items(core, job.session)],
-            **from_reply}
+            "shown": shown, "questions": questions,
+            **_reply_to(core, str(logged["digest"]), questions), **from_reply}
 
 
 def describe(job: Job) -> str:
     return owner_text.STEP_READING
 
 
+def _went_on(core: Any, session: str) -> list[tuple[Any, str]]:
+    """The other checkouts whose questions a message of ``session`` may answer, each with the
+    session there: where its open loops went on, and where it has questions waiting. A session
+    works in a work copy from main's folder, and one opened again starts there."""
+    from iaso.api import open_core
+    from iaso.awareness import gitfiles
+    from iaso.understand import cmd_intent, judge
+
+    out: list[tuple[Any, str]] = []
+    seen, look = {Path(core.root).resolve()}, [(Path(core.root), session)]
+    while look:
+        for _path, data in cmd_intent.loops(*look.pop()):
+            to = data.get("handed_to")
+            if not isinstance(to, Mapping) or cmd_intent._passed(data, "build"):
+                continue
+            root, who = Path(str(to.get("root") or "")), str(to.get("session") or "")
+            if who and root.is_dir() and root.resolve() not in seen:
+                seen.add(root.resolve())
+                out.append((open_core(root), who))
+                look.append((root, who))
+    for tree in gitfiles.worktrees(Path(core.root)):
+        if tree.path.resolve() not in seen and judge.waiting_in(tree.path, session):
+            out.append((open_core(tree.path), session))
+    return out
+
+
 def on_prompt(ctx: Any, core: Any, entry: Any) -> str | None:
-    """Queue the read job of this message; the id of the job queued, or None."""
+    """Queue the read job of this message, here and in each work copy this session's loop went
+    on in; the id of the job queued here, or None."""
     if core is None or not isinstance(entry, Mapping):
         return None
     session = str(getattr(ctx, "session_id", "") or "")
@@ -271,18 +315,40 @@ def on_prompt(ctx: Any, core: Any, entry: Any) -> str | None:
     if parsed is not None:                # a typed "approve" is prose, read by meaning (SR-209)
         if parsed.command in ("auto-approve", "evaluator"):
             typed.switch_now(core, parsed, str(entry.get("digest") or ""), session)
+        if parsed.command == "coordinator":
+            from iaso import coordinator
+
+            coordinator.set_typed(core, str(entry.get("digest") or ""), session)
         return None                       # auto-approve, undo, go, settle: no reading
     data = getattr(ctx, "data", None)
-    keep_reply(core, data.get("transcript_path") if isinstance(data, Mapping) else None,
-               str(entry.get("text") or ""))
+    transcript = data.get("transcript_path") if isinstance(data, Mapping) else None
+    text = str(entry.get("text") or "")
+    keep_reply(core, transcript, text)
+    from iaso.understand import clarify, queue, worker
+
+    for where, who in [(core, session), *_went_on(core, session)]:
+        clarify.frozen_context(Path(where.root), session, str(entry.get("digest") or ""),
+                               transcript, text)
+        if where is not core:   # the worker finds the questions: seconds per checkout, not here
+            queue.enqueue(where, files.make_job("read", who, SCHEMA_ID, {
+                "message": {"digest": str(entry.get("digest") or ""), "text": text,
+                            "at": _utc_now()},
+                "shown": [], "questions": [], "elsewhere": True}, created=_utc_now()))
     job = build(core, session, message=entry)
     if job is None:
         return None
-    from iaso.understand import queue, worker
-
     queue.enqueue(core, job)
     worker.start_detached(core.root, session)
     return job.id
+
+
+def reading(root: Path, session: str, digest: str = "") -> bool:
+    """Whether a message of the owner (``digest``, else any) still waits to be read here."""
+    from iaso.understand import jobs
+
+    return any(j.kind == kind
+               and (not digest or (j.inputs.get("message") or {}).get("digest") == digest)
+               for j in jobs.queued(root, session, unfinished=True))
 
 
 # --------------------------------------------------------------------------- applying
@@ -381,7 +447,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
         if said == "open":
             asked_item = by_id.get(raw_id) or by_id.get(name) or by_record.get(name)
             if asked_item is not None and raw.get("asks_back") \
-                    and asked_item.get("kind") in ("judge", "conflict"):
+                    and asked_item.get("kind") in ("judge", "conflict", "sketch"):
                 work.notes.append(owner_text.NOT_AN_ANSWER.format(
                     question=asked_item.get("text") or asked_item.get("question"),
                     said=evidence or work.message))
@@ -398,8 +464,14 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                     work.core, item, _picked(item, raw) or Choice(
                         answer=said, change=raw.get("change")), evidence, digest)
             continue
+        if item is not None and item.get("kind") == "sketch":
+            if passes and not raw.get("delegated"):     # no choice is recommended to them
+                _answer_sketch(work, job, item, raw, said, str(logged.get("at") or ""))
+            continue
         if item is not None:
-            if passes:      # an answer to the judge's question, never to its records
+            if passes and raw.get("delegated"):
+                _left_to_iaso(work, job, item)
+            elif passes:    # an answer to the judge's question, never to its records
                 _answer_judge_question(work, job, item, raw)
             continue
         record = work.index.get(name)
@@ -441,6 +513,21 @@ def _to_judge(work: Any, job: Job, inputs: Mapping[str, Any], covered: Mapping[s
                                             {"records": list(covered)}, needs=job.id))
 
 
+def _left_to_iaso(work: Any, job: Job, item: Mapping[str, Any]) -> None:
+    """The owner left the choice to iaso ("your call"): the recommended option is taken and
+    listed as iaso's choice, not theirs (the owner's answer, SR-468). So the question closes as
+    withdrawn, which approves nothing: no judge reads the message as their pick."""
+    from iaso.understand import judge
+
+    asked = next((q for q in judge.open_questions(work.core, job.session)
+                  if str(q.get("key")) == str(item.get("question"))), None)
+    if asked is not None and item.get("recommended"):
+        work.entries.append({"kind": "question-withdrawn", "payload": {
+            "session": job.session, "key": asked.get("key"), "reason": judge.LEFT,
+            "source": work.digest, "option": item["recommended"], "said": work.message,
+            "kept": dict(asked)}})
+
+
 def _answer_judge_question(work: Any, job: Job, item: Mapping[str, Any],
                            raw: Mapping[str, Any]) -> None:
     """SR-214: the owner answered an open judge question in a typed message. Their message is
@@ -473,6 +560,21 @@ def _answer_judge_question(work: Any, job: Job, item: Mapping[str, Any],
             {"records": list(dict.fromkeys(r["id"] for r in records)),
              # the round reads this message's answer: it does not ask the point right back
              "answered": [work.digest]}, needs=job.id))
+
+
+def _answer_sketch(work: Any, job: Job, item: Mapping[str, Any], raw: Mapping[str, Any],
+                   said: str, at: str) -> None:
+    """The owner answered the design sketch in a typed message: kept as their words, with the
+    choice they made; without one it is a correction. ``said_at`` is when they typed it."""
+    from iaso.understand import judge, sketch
+
+    option = raw.get("option") if raw.get("option") in item["resolutions"] else {
+        "accepted": sketch.MATCHES, "rejected": sketch.REJECTED}.get(said)
+    work.entries.append({"kind": "pre-intent", "payload": {
+        "source": work.digest, "session": job.session, "text": work.message, "said_at": at,
+        "question": item["question"], "options": [], "option": option,
+        "context": judge.context_of(work.core, work.digest), "via": "read",
+        "asked": {"job": job.id, "sketch": item["question"], "records": []}}})
 
 
 def _switch_lines(core: Any, payload: Mapping[str, Any]) -> list[str]:

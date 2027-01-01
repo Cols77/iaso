@@ -17,21 +17,18 @@ and ``iaso.understand.files`` only."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shlex
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Any, TextIO
 
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 REASON = ("iaso: edits are on hold until the owner has answered: {reason}. Run iaso clarify "
           "--wait, show the owner what it returns, and do not build until they have answered.")
-INTENT_REASON = ("iaso: edits to this project's files are held ({reason}) because your message "
-                 "\"{fragment}\" may change a confirmed record and no intent loop ran for it. "
-                 "Reading, searching, tests and cloud runs still work; the owner's /iaso go "
-                 "releases the hold.")
-INTENT_CHANGE_PREFIX = "intent change:"   # gate.INTENT_CHANGE, kept here to avoid an import
 FALLBACK_REASON = "your request is still being checked"
 
 
@@ -41,6 +38,20 @@ def _deny(reason: str) -> dict[str, Any]:
                                    "permissionDecisionReason": reason}}
 
 
+def _allow(root: Path | str, told: str = "") -> dict[str, Any]:
+    """Nothing refuses the call: ``told`` and the hints of the checks that only warn here go
+    with it."""
+    from iaso import levels
+
+    said = [*([told] if told else []), *levels.hints(root)]
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                   "additionalContext": "\n".join(said)}} if said else {}
+
+
+NOT_YOURS = ("iaso: the answers and notes of a question are the owner's to write. Ask it "
+             "again with the questions alone.")
+SAME_WORDING = ("iaso: Claude returns answers by wording. Ask the identically worded "
+                "questions in separate calls so each reply keeps its own question.")
 REASON_WORDS = re.compile(r"\b(because|since|reason|why|so that|so it|so the)\b"
                           r"|\brecommended\s*:\s*\S", re.I)   # the judge's "Recommended: <reason>"
 
@@ -49,14 +60,12 @@ def incomplete_question(tool_input: dict[str, Any]) -> str:
     """SR-267 EX-5 (DEC-437): what a question-tool call lacks, or "" when it is complete. Each
     option needs a description (its consequence); the "(Recommended)" one also needs its reason."""
     if tool_input.get("answers") or tool_input.get("annotations"):
-        return ("iaso: the answers and notes of a question are the owner's to write. Ask it "
-                "again with the questions alone.")
+        return NOT_YOURS
     items = tool_input.get("questions") or []
     wording = [q["question"] for q in items
                if isinstance(q, dict) and isinstance(q.get("question"), str)]
     if len(set(wording)) != len(wording):
-        return ("iaso: Claude returns answers by wording. Ask the identically worded "
-                "questions in separate calls so each reply keeps its own question.")
+        return SAME_WORDING
     missing: list[str] = []
     for q in items:
         for o in (q.get("options") or []) if isinstance(q, dict) else []:
@@ -88,12 +97,11 @@ _KEYWORDS = frozenset({"then", "do", "else", "elif", "!", "if", "while", "until"
 _WRAP_ARG = frozenset({"-u", "-g", "-n", "-C"})   # a wrapper option that takes a value
 _QUOTED = r"\"[^\"]*\"|'[^']*'"
 _REDIR = re.compile(r"^(?:[0-9]*|&)?(>>?)(.*)$|^.+?[0-9]*(>>?)([^>].*)$", re.S)
-SHELL_REASON = ("iaso: a question to the owner is waiting, so changes to the work and commits "
-                "wait for the answer (matched `{command}`; {reason}). Reading, searching and "
-                "running tests still work. Run iaso clarify --wait, show the owner what it "
-                "returns, and make this change only after they have answered. Do not look for "
-                "another way or an unconventional one (python -c, a script) to change files "
-                "while the question is pending.")
+SHELL_REASON = ("iaso: changes to the work and commits are on hold: {reason} (matched "
+                "`{command}`). Reading, searching and running tests still work. Run iaso "
+                "clarify --wait, act on what it returns, and make this change only once it has "
+                "answered. Do not look for another way or an unconventional one (python -c, a "
+                "script) to change files meanwhile.")
 
 
 def _redirects(seg: str) -> list[str]:
@@ -326,32 +334,34 @@ def decide(root: Path | str, session: str, tool: str,
     open questions never refuse a call (SR-378), and nothing here reads them: that took longer
     than the host's 10 s, and a call whose guard is cut runs unchecked. Questions with identical
     wording are kept apart by ``incomplete_question``, which has them asked in separate calls
-    (SR-611). ``data``: the hook's input."""
+    (SR-611). ``data``: the hook's input. A check that only warns here (``levels``) is noted and
+    the next one still looks; the call then goes on with their hints."""
+    from iaso import levels
+
+    levels.SESSION = session or levels.SESSION
+    levels.forget()
+    stop = partial(levels.stop, root=root)
     if tool_input is not None:
-        from iaso.guard import denied
+        from iaso.guard import LEVELS_REASON, RECORD_REASON, denied
 
         reason = denied(tool, tool_input)
         if reason:
-            return _deny(_guard_row(reason, tool, tool_input))
+            name = "guard.records" if reason == RECORD_REASON else "guard.owner-words"
+            said = _guard_row(reason, tool, tool_input)
+            if reason == LEVELS_REASON or stop(name, said, hint=reason):
+                return _deny(said)
     if tool_input is not None and (tool == "Bash" or tool in EDIT_TOOLS):
         from iaso import main_guard
 
         reason = main_guard.refusal(root, tool, tool_input, data)  # SR-384
-        if reason:
-            return _deny(reason)
-    if tool == "Bash" and tool_input is not None:   # SR-538: inline or script code, judged
-        from iaso import scriptjudge
-
-        command = str(tool_input.get("command") or "")
-        reason = scriptjudge.ask(root, command) if scriptjudge.runs_code(command) else None
-        if reason:
+        if stop("guard.main", reason, about="main", hint=main_guard.HINT):
             return _deny(reason)
     if tool in EDIT_TOOLS and tool_input is not None:   # SR-589: the stage and the path only
         from iaso import stages
 
         try:
             rel = _rel(root, _edit_path(tool_input))
-            reason = _row_named(stages.frozen(root, rel), rel)
+            reason = _locked(root, stages.frozen(root, rel), rel)
         except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
             reason = ""
         if reason:
@@ -364,29 +374,55 @@ def decide(root: Path | str, session: str, tool: str,
             targets = shell_targets(root, str(tool_input.get("command") or ""))
             # SR-593, DEC-876: a record is written through iaso capture alone, at any stage
             record = next((rel for rel in targets if is_record_file(rel)), None)
-            reason = _row_named(RECORD_REASON, record) if record is not None else next(
-                filter(None, (_row_named(stages.frozen(root, rel), rel) for rel in targets)), "")
+            held = [rel for rel in targets if stages.frozen(root, rel)]
+            reason = stop("guard.records", _row_named(RECORD_REASON, record),
+                          hint=RECORD_REASON) \
+                if record is not None else ""
+            if held and not reason:
+                reason = _locked(root, stages.frozen(root, held[0]), held[0])
         except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
             reason = ""
         if reason:
             return _deny(reason)
+    command = str((tool_input or {}).get("command") or "") if tool == "Bash" else ""
+    if "worktree" in command:       # SR-533: a copy the agent makes with git itself
+        with contextlib.suppress(Exception):    # a hook never blocks on its own failure
+            from iaso import workcopy
+
+            cwd = Path(root).resolve() / str((data or {}).get("cwd") or ".")
+            workcopy.note_agents(command, cwd, session)
     if tool == "AskUserQuestion" and tool_input:
         reason = incomplete_question(tool_input)
-        if reason:
+        if reason == SAME_WORDING or stop(
+                "guard.owner-words" if reason == NOT_YOURS else "guard.question-form", reason):
             return _deny(reason)
+    if len((tool_input or {}).get("questions") or []) > 1 and session:
+        from iaso.hosts.claude_code import ask_gate
+
+        try:
+            alone = tool in ask_gate.QUESTION_TOOLS and _exploring(root, session)
+        except Exception:  # noqa: BLE001 - a hook never blocks on its own failure
+            alone = False
+        if alone and stop("ask.one-at-a-time", ONE_AT_A_TIME, hint=(
+                "while a loop still explores, questions build on each other better one at a time")):
+            return _deny(ONE_AT_A_TIME)
+    told = ""
     if session and not (data or {}).get("agent_id"):   # SR-395: the main agent only
         from iaso.understand import loops
 
         got = loops.take_inbox(Path(root), session)
         if got:
-            return _deny(loops.message_label(got) + " This step was held once so you read it "
-                         "first; run it again if it still stands.")
+            told = loops.message_label(got)     # the owner's words reach the agent at any level
+            if levels.held("guard.message", "a message of the owner waited", root):
+                return _deny(told + " This step was held once so you read it first; run it "
+                             "again if it still stands.")
     shell = tool == "Bash" and shell_writes(str((tool_input or {}).get("command") or ""), root)
     if not (tool in EDIT_TOOLS or shell) or not session:
-        return {}
+        return _allow(root, told)
     path = str((tool_input or {}).get("file_path") or "").replace("\\", "/")
     if ".." not in path and re.search(r"\.iaso/session/[^/]+/diagrams/", path):
-        return {}  # a card's diagram is drawn while the card is open (SR-146), as gate.sh lets it
+        # a card's diagram is drawn while the card is open (SR-146), as gate.sh lets it
+        return _allow(root, told)
     from iaso.understand import files
 
     state = files.gate_from_json(files.read_json(files.gate_path(Path(root), session)))
@@ -394,18 +430,47 @@ def decide(root: Path | str, session: str, tool: str,
         from iaso.awareness.edit_conflict import refusal
 
         conflict = refusal(Path(root).resolve(), session, tool, tool_input or {}) \
-            if tool in EDIT_TOOLS else ""
-        return _deny(conflict) if conflict else {}
-    if _unrelated_to_hold(root, session, state, path):
-        return {}   # SR-378: only an edit that touches the held record waits
+            if tool in EDIT_TOOLS and not levels.off("guard.edit-conflict", root) else ""
+        return _deny(conflict) if stop("guard.edit-conflict", conflict, about=path, hint=(
+            "this record has another version on another branch; the two are settled when they "
+            "merge. Go on, and say in your reply what you chose")) else _allow(root, told)
     reason = state.reason if state.reason and "\\" not in state.reason else FALLBACK_REASON
-    if not shell and reason.startswith(INTENT_CHANGE_PREFIX):
-        from iaso.understand.cmd_clarify import prompt_fragment
+    said = SHELL_REASON.format(command=shell, reason=reason) if shell \
+        else REASON.format(reason=reason)
+    return _deny(said) if stop("guard.request-check", said, about=state.message_digest, hint=(
+        "iaso still reads the owner's request; what it finds comes with iaso clarify --wait. "
+        "Go on meanwhile")) else _allow(root, told)
 
-        return _deny(INTENT_REASON.format(reason=reason, fragment=prompt_fragment(
-            root, session, state.message_digest)))
-    return _deny(SHELL_REASON.format(command=shell, reason=reason) if shell
-                 else REASON.format(reason=reason))
+
+def _locked(root: Path | str, reason: str, rel: str) -> str:
+    """The stage's refusal of ``rel``, or "" when its lock refuses nothing here: the files it
+    made read-only are then writable again."""
+    from iaso import levels, stages
+
+    if not reason:
+        return ""
+    got = stages.active(root)
+    refused = levels.stop("guard.stage", _row_named(reason, rel), root,
+                          about=":".join(got or ()), hint=f"{rel} is locked at this stage. "
+                          + stages.describe(root).removeprefix("iaso: "))
+    if not refused:
+        stages.let_through(root)
+    return refused
+
+
+ONE_AT_A_TIME = ("iaso: the intent loop is still exploring, so its questions come one per call: "
+                 "ask the first one alone, then build the next one on the owner's answer.")
+
+
+def _exploring(root: str | Path, session: str) -> bool:
+    """SR-567 EX-2: this session's newest loop has no intent yet (no gate has claimed one) and
+    the judge has no question waiting: its questions come all at once."""
+    from iaso.understand import cmd_intent, judge
+
+    live = [d for _, d in cmd_intent.loops(Path(root), session) if not d.get("handed_to")]
+    if not live or live[-1].get("intent") or live[-1].get("stopped"):
+        return False
+    return not judge._logged_questions(root, session)
 
 
 def _row_named(reason: str, rel: str) -> str:
@@ -442,35 +507,6 @@ def _edit_path(tool_input: dict[str, Any]) -> str:
     return str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
 
 
-def _unrelated_to_hold(root: Path | str, session: str, held: Any, path: str) -> bool:
-    """An intent-change hold ("intent change: SR-1 EX-1") that a later owner message has
-    passed over waits only for files linked to its record. Any doubt keeps the hold."""
-    from iaso.understand.gate import INTENT_CHANGE
-
-    reason = held.reason
-    if not reason.startswith(INTENT_CHANGE) or not path:
-        return False
-    base = str(Path(root).resolve()).replace("\\", "/") + "/"
-    # resolved and slashed alike, so a Windows "C:\..." path outside the repo is seen too
-    edited = str(Path(path).resolve()).replace("\\", "/")
-    if Path(path).is_absolute() and not edited.startswith(base):
-        return True   # not work in this repository (e.g. the owner's memory folder)
-    try:
-        from iaso.api import open_core
-        from iaso.understand.cmd_clarify import latest_prompt
-
-        core = open_core(Path(root))
-        latest = latest_prompt(core, session)
-        if latest is None or str(latest.get("digest")) == held.message_digest:
-            return False   # the held message is still the newest: it holds every edit
-
-        rel = path.removeprefix(base)
-        held = reason.removeprefix(INTENT_CHANGE).split()[:1]
-        return not set(held) & set(core.records_for_paths([rel])[rel])
-    except Exception:  # noqa: BLE001 - the guard never blocks on its own failure
-        return False
-
-
 def main(*, root: Path | str | None = None, watchdog: bool = True, start: float | None = None,
          stdin: TextIO | None = None, stdout: TextIO | None = None) -> int:
     """Read the host's JSON, answer on stdout, always exit 0 (a failing guard never blocks)."""
@@ -487,9 +523,23 @@ def main(*, root: Path | str | None = None, watchdog: bool = True, start: float 
             from iaso.hosts.claude_code.hookio import find_hook_root
 
             base = find_hook_root(data) or Path(".")
+        from iaso import levels
+
+        levels.HOST = levels.HOST or "claude-code"
         tool_input = data.get("tool_input")
         answer = decide(base, str(data.get("session_id") or ""), str(data.get("tool_name") or ""),
                         tool_input if isinstance(tool_input, dict) else {}, data)
+        if data.get("tool_name") == "Bash" and data.get("session_id") and \
+                "permissionDecision" not in answer.get("hookSpecificOutput", {}):
+            with contextlib.suppress(Exception):    # a hint only: the command goes on
+                from iaso.hosts.claude_code.edit_check import after_shell
+
+                bound = after_shell(base.resolve(), str(data["session_id"]), data)
+                if bound:
+                    answer = answer or {"hookSpecificOutput": {"hookEventName": "PreToolUse"}}
+                    said = answer["hookSpecificOutput"]
+                    said["additionalContext"] = "\n".join(
+                        [*filter(None, [said.get("additionalContext")]), *bound])
         if answer:
             stdout.write(json.dumps(answer, ensure_ascii=False) + "\n")
     except Exception:  # noqa: BLE001 - the guard never blocks on its own failure

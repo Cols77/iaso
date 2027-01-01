@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -132,6 +134,54 @@ def test_append_waits_for_a_holder_past_two_seconds(paths: IasoPaths) -> None:
     assert time.monotonic() - began >= 2.4
     assert [e["payload"]["i"] for e in log_entries(paths.root, "events")] == [0]
     assert not paths.lock.exists()
+
+
+def _passed_on(paths: IasoPaths, stop: threading.Event) -> threading.Thread:
+    """The lock goes from one live writer to the next, never free in between."""
+    import os
+
+    def run() -> None:
+        n = 0
+        while not stop.wait(0.05):
+            n += 1
+            new = paths.cache / f"next-{n}"
+            new.write_text(str(os.getpid()), encoding="utf-8")
+            os.replace(new, paths.lock)
+        paths.lock.unlink()
+
+    _held_lock(paths)
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="an open lock file is not replaced there")
+def test_a_writer_waits_on_while_the_lock_changes_hands_and_not_for_ever(
+        paths: IasoPaths, monkeypatch: pytest.MonkeyPatch) -> None:
+    """vm-run.wslp, 2026-12-30: on a slow disk the entries of the others alone outlasted the
+    wait, and the entry was lost; a lock one writer keeps still ends it (the tests around)."""
+    monkeypatch.setattr(log, "LOCK_WAIT_S", 0.4)
+    stop = threading.Event()
+    thread = _passed_on(paths, stop)
+    threading.Timer(1.5, stop.set).start()
+    log.append(paths, "events", "repin", {"i": 0})
+    thread.join()
+    assert [e["payload"]["i"] for e in log_entries(paths.root, "events")] == [0]
+    monkeypatch.setattr(log, "LOCK_LIMIT_S", 0.8)
+    stop = threading.Event()
+    thread = _passed_on(paths, stop)
+    try:
+        with pytest.raises(log.LogLockTimeout):
+            log.append(paths, "events", "repin", {"i": 1})
+    finally:
+        stop.set()
+        thread.join()
+    _held_lock(paths)       # one holder that keeps it: the short wait, not the long limit
+    monkeypatch.setattr(log, "LOCK_LIMIT_S", 60.0)
+    began = time.monotonic()
+    with pytest.raises(log.LogLockTimeout):
+        log.append(paths, "events", "repin", {"i": 2})
+    assert time.monotonic() - began < 10
 
 
 def test_a_holder_that_lost_a_stale_lock_leaves_the_new_holders_lock(paths: IasoPaths) -> None:

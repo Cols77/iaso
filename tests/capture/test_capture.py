@@ -86,6 +86,39 @@ def test_quote_must_be_verbatim_in_prompt(calc: Path, capsys) -> None:
     assert event_kinds(calc) == []
 
 
+def test_a_decision_quoting_the_typed_message_names_it_so_the_judge_reads_it(
+        calc: Path) -> None:
+    """report-a707e125: the owner answered the same point twice, because the judge was never
+    shown the message a decision quoted."""
+    from iaso.understand.premise import premise_of
+
+    assert capture(calc, DOC, "--prompt", log_prompt(calc, PROMPT)) == 0
+    said = "keep integers only for now, floats can wait"
+    doc = {"intent": "INT-001", "decisions": [
+        {"question": "Floats now?", "chosen": "later", "alternatives": ["now"],
+         "quote": "floats can wait"},
+        {"question": "Which type?", "chosen": "integers", "quote": "Integers (Recommended)"}]}
+    digest = log_prompt(calc, said)
+    assert capture(calc, doc, "--prompt", digest) == 0
+    core = open_core(calc)
+    typed, picked = core.index()["DEC-002"], core.index()["DEC-003"]
+    assert typed.fields["prompt"] == digest.removeprefix("sha256:")[:16]
+    assert said in [m["text"] for m in premise_of(core, typed).messages]
+    # words that are in no typed message (a picked option) are written, and tied to none
+    assert "prompt" not in picked.fields
+    assert said not in [m["text"] for m in premise_of(core, picked).messages]
+
+
+def test_an_update_corrects_what_a_decision_recommended(calc: Path, capsys) -> None:
+    """report-a707e125: the recommended line kept the old rule after the choice was corrected."""
+    assert capture(calc, DOC, "--prompt", log_prompt(calc, PROMPT)) == 0
+    fix = {"id": "DEC-001", "chosen": "whole numbers", "recommended": "whole numbers"}
+    assert capture(calc, {"updates": [fix]}) == 0
+    assert open_core(calc).index()["DEC-001"].fields["recommended"] == "whole numbers"
+    assert capture(calc, {"updates": [{"id": "DEC-001", "recommended": "neither"}]}) == 2
+    assert "recommended must be an option" in capsys.readouterr().err
+
+
 def test_update_of_confirmed_record_says_unconfirmed(repo: Path, write_record,
                                                      capsys) -> None:
     from iaso.approvals import approve
@@ -99,6 +132,39 @@ def test_update_of_confirmed_record_says_unconfirmed(repo: Path, write_record,
     assert core.status(["SR-009"])["SR-009"].confirmation == "unconfirmed-edit"
     assert [e.id for e in core.index()["SR-009"].examples] == ["EX-1", "EX-2"]
     assert "SR-009 was confirmed; this edit needs the owner again" in capsys.readouterr().out
+
+
+GUARDS = {"clarify-gate": "kept", "records-per-change": "kept", "untraced-line": "kept",
+          "judge": "kept", "proofs": "replaced by the evaluator's verdict",
+          "merge-hold": "kept"}
+
+
+@pytest.mark.sr("SR-496")
+def test_an_agent_can_state_the_guards_of_a_new_path(calc: Path, write_record) -> None:
+    """report-34b64388: the judge asked for a table that no capture could write."""
+    from iaso import guards
+
+    write_record(calc, SR_009)
+    new = {**DOC["requirements"][0], "guards": GUARDS}
+    doc = {**DOC, "requirements": [new], "updates": [{"id": "SR-009", "guards": GUARDS}]}
+    assert capture(calc, doc) == 0
+    index = open_core(calc).index()
+    (made,) = [r for r in index.values() if r.kind == "requirement" and r.id != "SR-009"]
+    for record in (made, index["SR-009"]):
+        assert record.fields["guards"] == GUARDS and guards.missing(record) == []
+
+
+@pytest.mark.sr("SR-496")
+@pytest.mark.parametrize("table", [
+    {"merge hold": "kept"}, {"judge": "yes"}, {"judge": "dropped"}, {"judge": "replaced by"},
+    {"judge": ""}, ["judge"]])
+def test_a_guard_table_that_says_nothing_real_is_refused(
+        calc: Path, write_record, capsys, table) -> None:
+    write_record(calc, SR_009)
+    before = tree_bytes(calc / ".iaso" / "requirements")
+    assert capture(calc, {"updates": [{"id": "SR-009", "guards": table}]}) == 2
+    assert "guards" in capsys.readouterr().err
+    assert tree_bytes(calc / ".iaso" / "requirements") == before
 
 
 def test_dry_run_writes_nothing(calc: Path, capsys) -> None:
@@ -182,7 +248,7 @@ def test_capture_names_the_requirement_a_new_one_contradicts(calc: Path) -> None
     second = run(open_core(calc), _relay_doc("The agent never relays the choice the owner made"),
                  backend=_Judge("contradicts"))
     old, new = first.written[1], second.written[1]
-    assert any(f"{new} contradicts {old}" in line and f"supersedes: [{old}]" in line
+    assert any(f"{new} contradicts {old}" in line and f'"supersedes": ["{old}"]' in line
                for line in second.lines)
 
 
@@ -274,6 +340,52 @@ def test_restated_requirement_supersedes_and_adds_no_near_duplicate(calc: Path) 
     assert _live(core, "requirement") == [new]
     assert [(k.kind, k.target.record) for k in core.index()[new].links
             if k.kind == "supersedes"] == [("supersedes", old)]
+
+
+@pytest.mark.sr("SR-383")
+@pytest.mark.parametrize("old,new", [
+    ("A refund above fifty euros does wait for owner approval",
+     "A refund above fifty euros does not wait for owner approval"),
+    ("A refund above fifty euros does wait for owner approval",
+     "A refund above fifty euros does never wait for owner approval"),
+    ("A refund above 50 euros waits for owner approval",
+     "A refund above 500 euros waits for owner approval"),
+    ("A refund above 50 euros waits for owner approval",
+     "A refund below 50 euros waits for owner approval"),
+    ("Orders ship before payment clears", "Orders ship after payment clears"),
+    ("A refund above 50 and below 90 euros waits", "A refund above 90 and below 50 euros waits"),
+    ("Drawings of a closed customer order stay in the archive folder for 30 days",
+     "Drawings of a closed customer order stay in the archive folder for 30 years"),
+])
+def test_the_opposite_or_another_number_never_replaces_a_requirement(
+        calc: Path, old: str, new: str) -> None:
+    """The word overlap leaves out "not", "above", "after" and numbers, so a requirement was
+    silently superseded by its opposite (found on iaso-lens, 2026-12-30)."""
+    from iaso.capture.capture import capture as run
+
+    def doc(statement: str) -> dict:
+        return {"intent": {"quote": "q", "readback": "r"},
+                "requirements": [{"title": "Refund approval", "statement": statement}]}
+
+    first = run(open_core(calc), doc(old)).written[1]
+    done = run(open_core(calc), doc(new))
+    assert sorted(_live(open_core(calc), "requirement")) == sorted([first, done.written[1]])
+    assert [line for line in done.lines if first in line and "both are kept" in line]
+
+
+@pytest.mark.sr("SR-383")
+@pytest.mark.parametrize("old,new", [
+    ("A refund above fifty euros waits for owner approval",
+     "Every refund above 50 euros waits for the approval of the owner"),
+    ("Orders don't ship before payment clears", "Orders do not ship before the payment clears"),
+])
+def test_a_plain_rewording_still_replaces_the_requirement(
+        calc: Path, old: str, new: str) -> None:
+    from iaso.capture.capture import capture as run
+
+    run(open_core(calc), _cover_doc(old))
+    second = run(open_core(calc), _cover_doc(new)).written[1]
+    assert _live(open_core(calc), "requirement") == [second]
 
 
 @pytest.mark.sr("SR-383")

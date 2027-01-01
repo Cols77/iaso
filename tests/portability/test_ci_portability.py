@@ -98,3 +98,35 @@ def test_guard_keeps_the_backslashes_of_a_drive_path() -> None:
     from iaso import guard
 
     assert guard._words(r"echo y > C:\Users\me\out.txt")[-1] == r"C:\Users\me\out.txt"
+
+
+def test_a_copy_a_process_works_in_is_seen_on_every_platform(tmp_path: Path, monkeypatch) -> None:
+    """EX-1: the work-copy clean-up read only Linux's /proc, so on macOS it removed a copy a
+    process was working in."""
+    from iaso.boundary import landing
+
+    here = tmp_path.resolve() / "copy"
+    (here / "sub").mkdir(parents=True)
+    for where in (here, here / "sub"):
+        child = subprocess.Popen([sys.executable, "-c", "print('up', flush=True); input()"],
+                                 cwd=where, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            child.stdout.readline()     # on Windows a process opens its folder as it starts up
+            assert landing.works_in(here)
+        finally:
+            child.communicate(b"\n")
+        assert not landing.works_in(here)
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(subprocess, "run",
+                        lambda *a, **k: SimpleNamespace(stdout=f"p1\nfcwd\nn{here}/sub\n"))
+    assert landing.works_in(here) and not landing.works_in(here / "other")
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert not landing.works_in(here) and not landing.works_in(here / "gone")
+
+    def held(folder, _) -> None:
+        if Path(folder).name == "sub":
+            raise PermissionError(32, "used by another process")
+
+    monkeypatch.setattr(os, "rename", held)
+    assert landing.works_in(here)

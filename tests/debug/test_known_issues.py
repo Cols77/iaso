@@ -85,7 +85,7 @@ def test_ex1_a_landed_fix_on_the_old_cached_plugin_reads_landed_not_proven(
     assert f"{CASE}: landed, not proven" in capsys.readouterr().out
     plugin(True)   # reloaded: checked live in a session running main's build
     assert debug.run("debug", ["--root", str(repo), "done", CASE]) == 0
-    assert debug.state(debug.all_cases(repo)[0]) == "resolved"
+    assert debug.state(debug.all_cases(repo)[0]) == "confirmed"      # SR-657
 
 
 @pytest.mark.sr("SR-356")

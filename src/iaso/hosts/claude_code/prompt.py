@@ -102,9 +102,13 @@ def log_prompt(ctx: HookContext, text: str, origin: str = "") -> str:
                    # that host's prompt hook runs (approvals.host_logs_prompts)
                    "host": str(ctx.extra.get("host") or "claude-code"), "origin": origin,
                    **({"from_name": from_name} if from_name else {})})
-    if origin not in ("owner", "iaso"):   # a peer's message starts no turn
-        return digest
     turn_path = ctx.session_dir / ctx.session_id / "turn.json"
+    if origin not in ("owner", "iaso"):   # a peer's message starts no turn of the owner's ...
+        turn = read_json(turn_path)
+        if isinstance(turn, dict) and turn.pop("ended", False):
+            # ... but it wakes a session at rest: what was written here until now is not its work
+            write_json_atomic(turn_path, {**turn, "files_since": time.time()})
+        return digest
     from iaso import ideas
 
     if ideas.words_of(text) is not None and turn_path.is_file():
@@ -125,6 +129,7 @@ def log_prompt(ctx: HookContext, text: str, origin: str = "") -> str:
 
 RECORDS_HEADER = ("iaso: relevant records, new or changed this session (iaso show <ID> for "
                   "examples and tests):")
+RECORDS_HEADER_NO_STATE = RECORDS_HEADER.replace("for examples", "for its state, examples")
 
 
 def seen_key(record: Any, status: Any) -> str:
@@ -135,11 +140,11 @@ def seen_key(record: Any, status: Any) -> str:
 
 def record_line(record_id: str, index: Mapping[str, Any], statuses: Mapping[str, Any]) -> Any:
     """The one delta line of a relevant record (ID, state, title), keyed by its hash and
-    confirmation state (sp5 3)."""
+    confirmation state (sp5 3); without the state where no status was worked out."""
     from iaso.present.delta import Line
 
-    state = statuses[record_id].confirmation if record_id in statuses else "?"
-    return Line(_clip(f"{record_id} [{state}] {index[record_id].title}"),
+    state = f" [{statuses[record_id].confirmation}]" if record_id in statuses else ""
+    return Line(_clip(f"{record_id}{state} {index[record_id].title}"),
                 subject=f"record:{record_id}",
                 state=seen_key(index[record_id], statuses.get(record_id)),
                 record=record_id, group="records")
@@ -264,11 +269,14 @@ def intent_lines(ctx: HookContext, core: Any, index: Mapping[str, Any],
 
     A flag is an instruction to the agent, the cascade's LLM tier (concept 6.2): it is never
     shown to the owner by itself (the stop hook's ``concluded_flags``)."""
+    from iaso import levels
     from iaso.present.delta import Line
 
-    confirmed = [index[i] for i in ids if statuses[i].confirmation == "confirmed"]
     out: list[Any] = []
     flagged: dict[str, dict[str, Any]] = {}
+    if levels.off("ask.change", core.root):     # first: no status is worked out then
+        return out, flagged
+    confirmed = [index[i] for i in ids if statuses[i].confirmation == "confirmed"]
     if not confirmed:
         return out, flagged
     judgments: list[Any] | None = None
@@ -299,25 +307,29 @@ def intent_lines(ctx: HookContext, core: Any, index: Mapping[str, Any],
             flagged[judgment.subject] = {"backend": judgment.backend, "tier": judgment.tier,
                                          "confidence": judgment.confidence}
             subject = index.get(judgment.subject)
-            out.append(Line(f"iaso: this may change {judgment.subject} (confirmed). If it "
-                            "does, read back the change and ask before editing; if not, "
-                            "proceed.", subject=f"flag:{judgment.subject}",
-                            state=getattr(subject, "hash", "") or "-", must=True,
-                            # trigger 1 is about THIS request (decision 5): each prompt
-                            # that may change the record gets its own instruction; only
-                            # the record lines are deduplicated per session (R9)
-                            per_turn=True))
+            said = (f"iaso: this may change {judgment.subject} (confirmed). If it does, ask "
+                    "the owner about it now, naming the record and the change; edits go on "
+                    "meanwhile. If not, proceed.")
+            if levels.stop("ask.change", said, core.root, about=judgment.subject, hint=(
+                    f"this may change {judgment.subject} (confirmed): if it does, bring the "
+                    "record up to date with the work and say so in your reply")):
+                out.append(Line(said, subject=f"flag:{judgment.subject}",
+                                state=getattr(subject, "hash", "") or "-", must=True,
+                                # trigger 1 is about THIS request (decision 5): each prompt
+                                # that may change the record gets its own instruction; only
+                                # the record lines are deduplicated per session (R9)
+                                per_turn=True))
             _append_jsonl(ctx.session_dir / "intent_flags.jsonl",
                           {"at": _utc_now(), "session": ctx.session_id,
                            "prompt_digest": digest, "subject": judgment.subject,
                            "confidence": judgment.confidence,
                            "backend": judgment.backend, "tier": judgment.tier})
     compare = [r.id for r in confirmed if injected is None or r.id in injected]
-    if compare:
+    if compare and levels.held("ask.change", "compare with " + ", ".join(compare), core.root):
         out.append(Line("iaso: compare this request with the confirmed examples of "
                         + ", ".join(compare)
-                        + "; if it contradicts or extends them, read back the change and ask "
-                        "before editing.", subject="compare:" + ",".join(compare),
+                        + "; if it contradicts or extends them, ask the owner about it now; "
+                        "edits go on meanwhile.", subject="compare:" + ",".join(compare),
                         state=",".join(seen_key(index[i], statuses.get(i)) for i in compare)))
     return out, flagged
 
@@ -460,7 +472,11 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
     tests are not injected: the agent pulls them with ``iaso show``. ``verify`` is accepted
     for the hook interface and unused."""
     del verify
+    from iaso import levels
     from iaso.present.delta import Line, open_emitter
+
+    levels.SESSION = ctx.session_id
+    levels.forget()
 
     text = ctx.data.get("prompt")
     text = text if isinstance(text, str) else ""
@@ -504,6 +520,9 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
     except OSError:
         pass
     core = open_core(ctx.root)
+    from iaso.hosts.claude_code.question_answer import finish_picks
+
+    ctx.kept.retained += finish_picks(ctx, core)
     write_build(ctx)
     hooks = core.config.hooks
     understood = understand_lines(ctx, core, digest, text)
@@ -522,9 +541,12 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
     # Prioritize the intent lines over the later advisory status.
     ids, strong = _relevant_ids(core, text) if text.strip() else ([], [])
     index = core.index()
-    statuses = core.status(ids) if ids else {}
-    records = emitter.add([record_line(i, index, statuses) for i in ids],
-                          headers={"records": RECORDS_HEADER})
+    # a status checks every approval again (1 s of the 2 s a message costs): with the check of a
+    # confirmed record off, nothing else here needs it, and the agent asks iaso show for it
+    stateless = levels.off("ask.change", core.root)
+    statuses = core.status(ids) if ids and not stateless else {}
+    records = emitter.add([record_line(i, index, statuses) for i in ids], headers={
+        "records": RECORDS_HEADER_NO_STATE if stateless else RECORDS_HEADER})
     injected = [i for i in ids if f"record:{i}" in emitter.emitted]
     ctx.keep([*records, *understood, *emitter.add([*queued, *tail], commit=False)])
     ctx.mark("relevant records")
@@ -537,14 +559,8 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
         turn = read_json(turn_path)
         if isinstance(turn, dict):
             write_json_atomic(turn_path, {**turn, "flagged": list(flagged), "flags": flagged})
-        from iaso.understand import clarify, gate
-
-        # SR-378 EX-3, SR-225: an ordinary request that changes a confirmed record holds edits
-        # until the owner answers or types /iaso go; a commanded one is held by its check
-        hold = clarify.intent_change_hold(core, ctx.session_id, digest)
-        if hold and clarify.commanded_words(text) is None:
-            gate.close(ctx.root, ctx.session_id, digest, hold)
-    hint = escalation_hint(core, index, strong, list(flagged)) if strong else None
+    asks = levels.level("ask.change", core.root) == levels.BLOCK
+    hint = escalation_hint(core, index, strong, list(flagged)) if strong and asks else None
     from iaso.present import insights  # SR-374: the intent when not named, a known issue
 
     advisory = []
@@ -556,6 +572,7 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
     out = [*records, *rest, *understood]
     ctx.keep(out)
     emitter.close()
+    out += levels.hints(ctx.root)
     return HookOutput(text="\n".join(out))
 
 

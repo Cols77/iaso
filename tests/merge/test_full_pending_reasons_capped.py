@@ -53,7 +53,7 @@ def test_report_verification_line_caps_its_reasons(waived):
                     "full_pending_reasons": REASONS}
     merge_report = SimpleNamespace(
         verification=verification, full_run={"needed": True, "reasons": REASONS},
-        base="main", failing={}, unverified={}, regressions=[])
+        base="main", failing={}, unverified={}, regressions=[], soft=())
     lines = report._verification_lines(merge_report, lambda record_id, item: "")
     pending = [line for line in lines if "full verification pending" in line]
     assert len(pending) == 1
@@ -84,7 +84,7 @@ def test_status_line_caps_its_reasons(monkeypatch, tmp_path, capsys):
             "verification": _verification(), "auto_approve": None}
     monkeypatch.setattr(commands, "_core", lambda args: SimpleNamespace(root=tmp_path))
     monkeypatch.setattr(commands, "status_data", lambda core: data)
-    monkeypatch.setattr(commands, "_awareness_section", lambda args: [])
+    monkeypatch.setattr(commands, "_awareness_section", lambda core, asked: [])
     monkeypatch.setattr("iaso.landing.board_lines", lambda root: [])
     assert commands.cmd_status("status", []) == 0
     line = next(row for row in capsys.readouterr().out.splitlines()

@@ -7,15 +7,15 @@ git is real."""
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from iaso import debug, selfdebug, stale
+from iaso import caseflow, debug, selfdebug, stale
 from iaso import heavy as heavy_mod
 from iaso.api import open_core
 from iaso.config import Config
@@ -104,6 +104,7 @@ class Fixer:
         self.wt = worktree
         self.evidence, self.previous = evidence, previous
         self.steps[min(round, len(self.steps)) - 1](worktree)
+        (worktree / "attempt.txt").write_text(str(time.time_ns()), "utf-8")   # never no change
         return {"test": TEST, "files": []}
 
 
@@ -196,6 +197,10 @@ def test_ex2_a_stale_link_is_repinned_when_the_meaning_holds_else_nothing_is_com
     assert out.state == "owner" and "SR-001#0" in out.detail
     assert _state(iaso_repo) == "open"
     assert _fix_commits(iaso_repo) == "0"
+    again, _, _ = _fix(iaso_repo, fixer, Meaning(True, "the same meaning"))
+    assert again.state == "aside"           # nothing runs before the owner's answer
+    row = next(c for c in debug.open_cases(iaso_repo) if c["id"] == CASE)
+    caseflow.answered(iaso_repo, row, "Keep the behaviour (Recommended)", "d1")
     out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "the same meaning"))
     assert out.state == "fixed" and _state(iaso_repo) == "resolved"
     assert _fix_commits(iaso_repo) == "1"
@@ -209,19 +214,24 @@ def test_ex3_a_changed_meaning_is_one_owner_question_and_no_commit(
     out, _, _ = _fix(iaso_repo, fixer, Meaning(False, "the sum is now rounded to two decimals"))
     assert out.state == "owner" and _state(iaso_repo) == "open"
     assert _fix_commits(iaso_repo) == "0"
-    text = json.dumps(judge._logged_questions(iaso_repo, stale.current_session(iaso_repo)))
-    assert text.count('"key"') == 1 and "rounded to two decimals" in text
-    assert "SR-001" not in text.split('"records"')[0]
+    # SR-534: the attempt is kept as a commit, then taken out of the branch's code
+    assert _git(iaso_repo, "rev-list", "--count", f"main..{BRANCH}").strip() == "2"
+    assert _git(iaso_repo, "diff", "main", BRANCH) == ""
+    from debug.flow import owner_asked
+
+    (text,) = owner_asked(iaso_repo, "s1")
+    assert "rounded to two decimals" in text and "SR-001" not in text
 
 
-def test_ex4_a_failed_round_waits_for_the_owners_pick_and_ask_the_judge_nothing(
+def test_ex4_rounds_used_up_wait_for_the_owners_pick_and_ask_the_judge_nothing(
         iaso_repo: Path) -> None:
-    # SR-514: no run climbs by itself; the next round waits for the owner's pick
+    # SR-514, SR-656: no run climbs by itself; a stopped case waits for the owner's pick
     fixer = Fixer(fixes_nothing)
     out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same"))
-    assert out.state == "waiting" and len(out.rounds) == 1 and fixer.models == ["sonnet"]
+    assert out.state == "waiting" and len(out.rounds) == 2      # the same failure twice stops
+    assert fixer.models == ["sonnet", "sonnet"]
     (row,) = [c for c in debug.open_cases(iaso_repo) if c["id"] == CASE]
-    assert row["stage"] == "owner" and row["question"] == out.question
+    assert debug.state(row) == "needs the owner" and row["question"] == out.question
     assert _fix_commits(iaso_repo) == "0"
     assert not judge.questions_path(iaso_repo, stale.current_session(iaso_repo)).exists()
 
@@ -415,14 +425,12 @@ def test_a_limit_in_round_two_resumes_there_with_round_one_kept(iaso_repo: Path)
 
     fixer = Fixer(fixes_nothing, limit, fixes_add)
     out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same"))
-    assert out.state == "waiting" and out.question          # SR-514: round 2 waits for a pick
-    out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same"), pick="claude-code:opus")
     assert out.state == "waiting" and len(out.rounds) == 1 and not out.question   # the limit
-    assert fixer.models == ["sonnet", "opus"]               # rounds 1 and 2 ran
+    assert fixer.models == ["sonnet", "sonnet"]             # rounds 1 and 2 ran
     fixer.steps = [fixes_add]
     fixer.models.clear()
     out, _, _ = _fix(iaso_repo, fixer, Meaning(True, "same"))
-    assert out.state == "fixed" and fixer.models == ["opus"]   # only round 2 ran, on the pick
+    assert out.state == "fixed" and fixer.models == ["sonnet"]   # only round 2 ran
     assert fixer.previous and fixer.previous[0].startswith("round 1:")
 
 
@@ -432,10 +440,7 @@ def test_a_failure_whose_text_holds_a_limit_phrase_is_still_a_round(iaso_repo: P
         raise RuntimeError("the review found: it handles 'usage limit' wrongly")
 
     out, _, _ = _fix(iaso_repo, Fixer(says), Meaning(True, "same"))
-    assert out.state == "waiting" and len(out.rounds) == 1   # a counted round, then a pick
-    for pick in ("claude-code:opus", "claude-code:fable"):   # SR-514: each next round's pick
-        out, _, _ = _fix(iaso_repo, Fixer(says), Meaning(True, "same"), pick=pick)
-    assert out.state == "reported" and len(out.rounds) == 3
+    assert out.state == "waiting" and out.question and len(out.rounds) == 2  # counted rounds
 
 
 def test_a_waiting_job_of_an_ended_session_runs_in_the_next_one(

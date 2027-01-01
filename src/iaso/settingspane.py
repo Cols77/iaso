@@ -1,4 +1,4 @@
-"""INT-162, SR-543: the settings pane's engine, shared by the band's pane (``iaso mod settings``).
+"""INT-162, SR-543, SR-711: the settings pane's engine, shared by the pane (``iaso mod settings``).
 
 ``read`` answers every tab's current value; ``save`` saves one change in the owner's own settings
 on this machine, never the project's committed settings, and answers the refusal, else None.
@@ -12,7 +12,11 @@ from typing import Any
 from iaso import ownerstore
 from iaso.capture import evaluatorpref
 
-TABS = ["models", "self-fix", "default agent", "evaluator mode"]
+TABS = ["models", "self-fix", "default agent", "evaluator mode", "checks"]
+# SR-711: what each profile of ``understand.profile`` is for, short enough for one line of the pane
+SUITS = {"trial": "nothing stops; for strong models",
+         "landing": "only the merge stops; for a model you half trust",
+         "full": "every step can stop; for smaller or local models"}
 
 
 def read(root: str | Path) -> dict[str, Any]:
@@ -24,7 +28,8 @@ def read(root: str | Path) -> dict[str, Any]:
 
     return {"tabs": TABS, "models": modelmenu.menu(root), "evaluator_mode": mode,
             "self_fix": self_fix(), "default_agent": agent_defaults(),
-            "agents": list(providers.AGENTS), "providers": list(providers.PROVIDERS)}
+            "agents": list(providers.AGENTS), "providers": list(providers.PROVIDERS),
+            "checks": checks()}
 
 
 def agent_defaults() -> dict[str, str]:
@@ -89,6 +94,35 @@ def _save_evaluator_mode(root: Path, value: str = "", **_: Any) -> str | None:
     return None
 
 
+def checks() -> dict[str, Any]:
+    """SR-711: how strictly iaso checks this machine: the profile in force ("" when none fits),
+    how many checks have a level of their own, and the line iaso cannot read, if any."""
+    from iaso import levels
+    from iaso.understand.profile import PROFILES
+
+    now, own, problem = "", 0, ""
+    try:
+        now, own = levels.machine()
+    except levels.Unreadable as exc:
+        problem = f"every check stops until this is mended in {levels.machine_file()}: {exc}"
+    return {"now": now if now in PROFILES else "", "own": own, "problem": problem,
+            "choices": [{"value": name, "label": label, "note": SUITS[name]}
+                        for name, (label, _) in PROFILES.items()]}
+
+
+def _save_checks(root: Path, value: str = "", **_: Any) -> str | None:
+    from iaso import levels
+    from iaso.understand.profile import PROFILES
+
+    if value not in PROFILES:
+        return f"checks is one of {', '.join(PROFILES)}, not {value!r}"
+    try:
+        levels.set_machine(value)
+    except (OSError, ValueError) as exc:
+        return f"not saved, {levels.machine_file()}: {exc}"
+    return None
+
+
 def _save_models(root: Path, part: str = "", choice: str = "", **_: Any) -> str | None:
     from iaso.understand import modelmenu
 
@@ -97,7 +131,7 @@ def _save_models(root: Path, part: str = "", choice: str = "", **_: Any) -> str 
 
 _SAVERS = {"models": _save_models, "evaluator mode": _save_evaluator_mode,
            "self-fix": _save_self_fix,
-           "default agent": _save_default_agent}
+           "default agent": _save_default_agent, "checks": _save_checks}
 
 
 def save(root: str | Path, tab: str, **change: Any) -> str | None:

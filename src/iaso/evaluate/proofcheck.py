@@ -34,13 +34,29 @@ Write an evaluation case and run it. When the proof needs a session of the agent
 write a case folder (requests.json, owner.md, agent.md, checks/test_*.py) and run \
 `iaso evaluate case <folder> --runs-dir runs`: it makes a scratch repository with this tree's \
 iaso set up, sends each request as a headless turn, lets the scripted owner answer the \
-questions, runs the checks and leaves transcript.jsonl, score.json and the scratch \
-repository's .iaso/ in the run folder. Otherwise run the proof's command yourself.
+questions, runs the checks and leaves transcript.jsonl (every question put through the \
+question tool and its answer included), score.json and the scratch \
+repository's .iaso/ in the run folder. A case draws no design sketch, page or notice unless an \
+empty file named design is in its folder: add it when the proof is about them or about the \
+project's word notes. Otherwise run the proof's command yourself.
 
 Your case must reach what each example's "given" states before it can judge the "then": read \
 the tree's own documentation to learn how that state is reached (the commands its owner types, \
 the skills its agent follows) and set it up in the case. A case that never reached the "given" \
 shows nothing either way: that is "could not check", never "not verified".
+
+When the proof says the owner asks for or changes something, owner.md has the scripted owner \
+do it when the agent puts the question that allows it.
+
+When the proof says a problem is caught, found or refused, plant one in the case that is \
+certain to occur there and that your shell and the case agent's can meet; check first that it \
+occurs. Nothing the agent or the scripted owner reads may name it: a case with no problem in \
+it cannot show one caught, and a case that tells of it shows nothing. What the live case does \
+not reach and a plain command can show, run yourself on your copy before the verdict: go \
+through every example of every requirement, and call none "not shown" while you could still \
+run it (a gate or `iaso intent done` that must refuse is a plain command in a scratch \
+repository). When a tool is refused to the case agent and that alone stopped the case, tell it \
+in agent.md what it may run and run the case again.
 
 Your shell runs only plain commands that start with python, python3, iaso, git, pytest, ls, \
 cat, echo, make, cc, gcc, g++, cmake, cargo, go, node or npm (sh -c and bash -c too): these \
@@ -98,6 +114,18 @@ environment (HERMES_HOME). Never read, print or copy any key.
 """
 
 
+# report-3f272f4d: a case for a plain check verifies code the evaluator never saw
+CASE_ONLY = ("starts a fresh agent in a new, empty scratch repository, and its checks see only "
+             "what that agent builds there. So run a case only when the proof is about how an "
+             "agent works with iaso. ")
+CODEX_BRIEF = f"""
+A case (`iaso evaluate case`) never tests the built tree by itself: it {CASE_ONLY}For any other \
+proof (a command, the project's tests, what its functions return), run the check yourself on a \
+copy of the built tree in your working folder. Add --built-tree to the case command only when \
+the proof is about the built code itself, so the case's agent must work on it.
+"""
+
+
 def hermes_brief(workspace: Path, root: Path, model: str, host: str = "hermes") -> str:
     """report-122cf13b: the Hermes evaluator has no sandbox and no ``--add-dir``, so the brief
     names its workspace and gives case folders and ``--runs-dir`` as absolute paths under it;
@@ -118,9 +146,7 @@ def hermes_brief(workspace: Path, root: Path, model: str, host: str = "hermes") 
             f"Your own copy of the built tree is already at {workspace}/tree. ")
     copy = (made + f"That copy is what you judge. A case "
             f"(`iaso evaluate case`) never tests the built tree or your copy by itself: it "
-            f"starts a fresh agent in a new, empty scratch repository, and its checks see only "
-            f"what that agent builds there. So run a case only when the proof is about how an "
-            f"agent works with iaso. For any other proof (a command, the project's tests, what "
+            f"{CASE_ONLY}For any other proof (a command, the project's tests, what "
             f"its functions return), run the check yourself on your copy, with python, python3 "
             f"or pytest and paths into {workspace}/tree. Add --built-tree to the case command only "
             f"when the proof is about the built code itself, so the case's agent must work on "
@@ -153,6 +179,14 @@ def subject(record: Any) -> str:
     shown = [f"{record.id}: {record.title}", str(record.fields.get("statement") or "")]
     shown += [f"{e.id}: given {e.given}; when {e.when}; then {e.then}" for e in record.examples]
     shown.append(f"Proof ({plan.get('kind', 'other')}): {plan.get('plan', '')}")
+    evidence = proof.evidence_of(record) or {}
+    if isinstance(evidence.get("guided"), dict):   # SR-472: the evaluator runs the builder's script
+        shown.append(f"Run the guided-check script {evidence.get('where')} yourself; "
+                     f"working: {evidence['guided'].get('expect')}; "
+                     f"failure: {evidence['guided'].get('failure')}")
+    if proof.owner_judges(record):   # SR-472: the owner judges what the evaluator captures
+        shown.append("Capture what the owner must judge (screenshot or terminal recording) "
+                     "and keep it in your report; the owner judges the capture.")
     return "\n".join(shown) + "\n"
 
 
@@ -205,7 +239,9 @@ def _read_verdict(workspace: Path) -> tuple[str, str, str, bool]:
     """The verdict, what the evaluator saw, what its case checked, and whether it could not
     check from its own sandbox limit (DEC-620)."""
     try:
-        data = json.loads((workspace / "verdict.json").read_text(encoding="utf-8"))
+        # only the object counts: a small model leaves an escaped newline after a good verdict
+        data, _ = json.JSONDecoder().raw_decode(
+            (workspace / "verdict.json").read_text(encoding="utf-8").strip())
         verdict, summary = data["verdict"], str(data["summary"]).strip()
         checked = str(data.get("checked") or "").strip()
         limit = data.get("limit") is True
@@ -252,12 +288,12 @@ def _runs_on(root: Path) -> str:
         return ""
 
 
-def owner_model(provider: str) -> str | None:
+def owner_model(provider: str, root: Path | None = None) -> str | None:
     """SR-481: the model the owner picked for the evaluator (iaso models set evaluator), when
     the provider it names is ``provider``, the one that runs; else None."""
     from iaso.understand import modelmenu
 
-    picked = modelmenu.pick("evaluator")
+    picked = modelmenu.pick("evaluator", root)
     return picked[1] if picked and picked[0] == provider else None
 
 
@@ -271,7 +307,7 @@ def evaluate(root: Path, name: str, subject: str, *, model: str | None = None, m
     if host is None:
         host = "hermes" if _project_hermes(root) else "claude-code"
     runs = "hermes" if host == "hermes" else _runs_on(root)
-    model = model or owner_model(runs) or "sonnet"     # an explicit model wins
+    model = model or owner_model(runs, root) or "sonnet"     # an explicit model wins
     if host == "hermes":
         import functools
 
@@ -354,12 +390,20 @@ def _make_copy(root: Path, workspace: Path) -> str:
     return ""
 
 
+def _uncopied(root: Path) -> str:
+    """The new files git does not hold yet, which the evaluator's copy lacks ("" for none)."""
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "--others", "--exclude-standard",
+                          "--", ".", ":!.iaso"], capture_output=True, text=True, check=False)
+    new = out.stdout.splitlines() if out.returncode == 0 else []
+    return ", ".join(new[:5]) + (f" and {len(new) - 5} more" if len(new) > 5 else "")
+
+
 def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, claude: Any,
               binary: str, host: str, extra_env: dict[str, str],
               codex: bool = False) -> Verdict:
     workspace = Path(tempfile.mkdtemp(prefix="iaso-proof-"))
     try:
-        before = _fingerprint(root)
+        before, uncopied = _fingerprint(root), ""
         from iaso.background import child_env
 
         env = child_env()   # no hook GIT_DIR: the evaluator's git stays in its workspace
@@ -389,11 +433,15 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
             message = (f"{subject}\nYour workspace is {workspace}; work only there. The built "
                        f"tree is at {root}: never write in it; work on your copy at "
                        f"{workspace}/tree.")
+            if uncopied := _uncopied(root):
+                message += f" Not in your copy, because they are not committed: {uncopied}."
         else:
-            system = BRIEF + live(root, binary, env, "codex" if codex else "claude")
+            system = BRIEF + CODEX_BRIEF + live(root, binary, env, "codex")
             message = f"{subject}\nThe built tree is at {root}."
         from iaso.config import load_config, model_of
+        from iaso.judgment.decider import credential_env
 
+        env[runmod.EVAL_JUDGE_ENV] = credential_env(load_config(root))
         began = time.monotonic()
         if codex:
             chosen = model_of(load_config(root), model, "codex")
@@ -426,6 +474,8 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
                 else f"the evaluator's session failed: {error}")
         elif _fingerprint(root) != before:
             verdict, summary, limit = "could not check", TREE_NOT_HELD, False
+        elif uncopied and verdict != "verified":    # it may have failed for lack of them alone
+            summary += f" (not in the evaluated copy, because not committed: {uncopied})"
         check, expect, failure = _read_check(workspace) if verdict == "could not check" \
             else ("", "", "")
         return Verdict(name, verdict, summary, Path(), checked, limit, check, expect, failure)
@@ -504,7 +554,7 @@ def _log_run(core: Any, name: str, got: Verdict, level: str | None) -> None:
 
     try:
         provider = _runs_on(Path(core.root))     # the provider evaluate() ran on
-        level = level or owner_model(provider) or "sonnet"
+        level = level or owner_model(provider, Path(core.root)) or "sonnet"
         if provider == "hermes":   # as evaluate(): a Claude level is no OpenRouter id
             model = level if "/" in level else hermes_models.DEFAULT_MODEL
         else:
@@ -518,14 +568,29 @@ def _log_run(core: Any, name: str, got: Verdict, level: str | None) -> None:
                      "waiting" if waiting else "ran", got.summary if waiting else "")
 
 
-def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
-                    **kw: Any) -> list[dict[str, Any]]:
-    """One evaluator per intent (owner 2026-11-24, DEC-619; before that one per proof,
-    SR-399): the requirements of ``ids`` are grouped by the intent they derive from, an intent
-    id stands for its requirements that carry a proof, and each group gets one run that
-    exercises the intent through all their proofs and gives one verdict, recorded on each of
-    them (SR-397). A requirement of no intent is run alone. The groups run at the same time.
-    Refused before anything runs for a proof the owner did not pick the evaluator for."""
+def _listed_assumptions(core: Any, intent: str) -> str:
+    """SR-621: the assumptions the intent lists itself, with the check and the result its loop
+    holds; the decisions that carry a check are told apart from these."""
+    from iaso.readback import _items
+    from iaso.understand import cmd_intent
+
+    held: dict[str, Any] = {}
+    for _path, data in cmd_intent.loops(Path(core.root)):
+        if data.get("intent") == intent:
+            held = (data.get("verification") or {}).get("lines") or {}
+    out = ""
+    for n, (item, text) in enumerate(_items(core.index()[intent].fields.get("assumptions")), 1):
+        rid = f"{intent}/{item or f'A-{n}'}"
+        row = held.get(rid, {})
+        out += (f"Assumption {rid}: {text}; check: {row.get('check') or 'none set'}; "
+                f"result: {row.get('summary') or 'not run yet'}\n")
+    return out
+
+
+def grouped(core: Any, ids: list[str]) -> dict[str, tuple[str, list[Any]]]:
+    """The requirements of ``ids`` by the intent they derive from, each with what its evaluator
+    is given: an intent id stands for its requirements that carry a proof, a requirement of no
+    intent is alone. Refused for a proof the owner did not pick the evaluator for."""
     from iaso.capture import proof
     from iaso.understand.cmd_intent import requirements_of
 
@@ -537,8 +602,7 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
             wanted += [r for r in requirements_of(core, i) if proof.proof_of(index[r])]
         else:
             wanted.append(i)
-    ids = list(dict.fromkeys(wanted))
-    records = [proof._requirement(core, i) for i in ids]
+    records = [proof._requirement(core, i) for i in dict.fromkeys(wanted)]
     for record in records:
         if not proof.evaluator_picked(record, core):
             raise ValueError(f"the owner did not pick the evaluator for {record.id}: show the "
@@ -546,9 +610,8 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
     groups: dict[str, list[Any]] = {}
     for record in records:
         groups.setdefault(_intent_of(index, record) or record.id, []).append(record)
-
-    def one(item: tuple[str, list[Any]]) -> Verdict:
-        name, members = item
+    out = {}
+    for name, members in groups.items():
         intent = index.get(name)
         said = "" if intent is None else str(
             intent.fields.get("readback") or intent.fields.get("statement") or "")
@@ -556,21 +619,60 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
             f"{intent.id}: {intent.title}\n{said}\n"
             "Exercise this intent end to end through the proofs of its requirements below; "
             "give one verdict for the whole.\n\n")
-        try:
-            # DEC-468: 30 minutes per proof unless another limit is named
-            got = run(Path(core.root), name, told + "\n".join(subject(r) for r in members),
-                      **{**kw, "minutes": kw.get("minutes") or 30 * len(members)})
-        except Exception as exc:  # noqa: BLE001 - one evaluator's crash keeps the others' verdicts
-            got = Verdict(name, "could not check",
-                          f"the evaluator's run failed: {type(exc).__name__}: {exc}", Path())
-        _log_run(core, name, got, kw.get("model"))
-        return got
+        if told:   # SR-621: the assumptions with their checks and results, beside the requirements
+            from iaso.capture.records import assumptions_of
+
+            told += _listed_assumptions(core, name)
+            told += "".join(
+                f"Assumption {a.id}: {a.fields.get('question')} "
+                f"(assumed: {a.fields.get('chosen')}); check: {a.fields['check']}; "
+                f"result: {a.fields.get('result') or 'not run yet'}\n"
+                for a in assumptions_of(core, name))
+            told += "\n"
+        out[name] = (told + "\n".join(subject(r) for r in members), members)
+    return out
+
+
+def guarded(run: Any, root: Path, name: str, text: str, **kw: Any) -> Verdict:
+    try:
+        return run(root, name, text, **kw)
+    except Exception as exc:  # noqa: BLE001 - one evaluator's crash keeps the others' verdicts
+        return Verdict(name, "could not check",
+                       f"the evaluator's run failed: {type(exc).__name__}: {exc}", Path())
+
+
+def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
+                    **kw: Any) -> list[dict[str, Any]]:
+    """One evaluator per intent (owner 2026-11-24, DEC-619; before that one per proof,
+    SR-399): each group of ``grouped`` gets one run that exercises the intent through all their
+    proofs and gives one verdict, recorded on each of them (SR-397). The groups run at the same
+    time."""
+    groups = grouped(core, ids)
+
+    def one(item: tuple[str, tuple[str, list[Any]]]) -> Verdict:
+        name, (text, members) = item
+        # DEC-468: 30 minutes per proof unless another limit is named
+        return guarded(run, Path(core.root), name, text,
+                       **{**kw, "minutes": kw.get("minutes") or 30 * len(members)})
 
     with ThreadPoolExecutor(max_workers=len(groups) or 1) as pool:
         verdicts = list(pool.map(one, groups.items()))
+    return record(core, {n: [r.id for r in members] for n, (_, members) in groups.items()},
+                  {r.id: r.hash for _, members in groups.values() for r in members}, verdicts,
+                  model=kw.get("model"), folder=kw.get("runs_dir"))
+
+
+def record(core: Any, members: dict[str, list[str]], given: dict[str, str],
+           verdicts: list[Verdict], *, model: str | None = None,
+           folder: Path | None = None) -> list[dict[str, Any]]:
+    """Record each evaluator's verdict on its ``members``, whose words were ``given`` to it."""
+    from iaso.capture import proof
+
+    for v in verdicts:
+        _log_run(core, v.name, v, model)
     # written once every evaluator is done: a report in the tree while another runs would read
     # to that evaluator as the built tree changing under it (DEC-471)
-    folder, stamp = kw.get("runs_dir") or state_dir(Path(core.root)) / "proofs", \
+    folder, stamp = folder or state_dir(Path(core.root)) / "proofs", \
         time.strftime("%Y%m%dT%H%M%S")
     verdicts = [_report(folder, stamp, v) for v in verdicts]
     from iaso import log
@@ -579,25 +681,25 @@ def evaluate_proofs(core: Any, ids: list[str], *, run: Any = evaluate,
         log.note_write(core.root, v.report, new=True)
         if v.check:
             log.note_write(core.root, Path(v.check), new=True)
-    given = {r.id: r.hash for r in records}
     from iaso.api import open_core
 
     core = open_core(core.root)   # the records as they are now, not as read before the runs
     rows = []
     for v in verdicts:
         limited = []
-        for record in groups[v.name]:
+        for sr_id in members[v.name]:
             verdict, summary = v.verdict, v.summary
             # SR-397 EX-6: a verdict counts only for the words the evaluator was given
-            same = core.index()[record.id].hash == given[record.id]
+            now = core.index().get(sr_id)
+            same = now is not None and now.hash == given[sr_id]
             if verdict != "could not check" and not same:
                 verdict, summary = "could not check", \
                     "the requirement was reworded while the evaluator ran"
             limit = verdict == "could not check" and bool(getattr(v, "limit", False)) and same
-            got = proof.record_verdict(core, record.id, verdict, summary, str(v.report))
+            got = proof.record_verdict(core, sr_id, verdict, summary, str(v.report), limit)
             if limit:
-                limited.append(record.id)
-            rows.append({"id": record.id, "verdict": verdict, "summary": summary,
+                limited.append(sr_id)
+            rows.append({"id": sr_id, "verdict": verdict, "summary": summary,
                          "report": str(v.report), "retry_left": got.get("retry_left", False),
                          "limit": limit, "check": _relative(core.root, getattr(v, "check", "")),
                          "expect": getattr(v, "expect", ""),

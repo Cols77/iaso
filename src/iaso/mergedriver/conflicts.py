@@ -31,10 +31,10 @@ from iaso.present import owner_text
 
 JUDGE_TIMEOUT_S = 5.0
 JUDGMENT_ACTION = "conflict-compatibility"
-TAKES = ("ours", "theirs", "combined")
 _FIELD_NAMES = {
     "statement": "What it says", "title": "Its name", "body": "Its notes",
     "will": "What it will do", "wont": "What it won't do", "assumptions": "Assumed",
+    "problem": "The problem it solves",
     "quote": "Your words", "readback": "The read-back", "question": "The question",
     "chosen": "The choice", "alternatives": "The other options", "rationale": "Why",
     "matters": "Whether it matters", "description": "What it covers", "domain": "Its area",
@@ -223,6 +223,10 @@ def conflict_card(core: Any, conflict: IntentConflict, *, backend: Any = None) -
         lines.append(owner_text.CONFLICT_SUGGESTED.format(said=side, why=sug.get("why", "")))
     lines.append(judgment_line(core, conflict, backend))
     say = owner_text.CARD_SAY_COMBINED if conflict.proposed else owner_text.CARD_SAY
+    from iaso.mergedriver.samemeaning import combinable
+
+    if not conflict.proposed and combinable(core, conflict):
+        say = "  " + owner_text.COMBINE_FIRST
     lines.append(say.format(ours=ours, theirs=theirs, ic=conflict.ic))
     return lines
 
@@ -275,7 +279,7 @@ def _differing(conflict: IntentConflict) -> tuple[str, dict[str, list[str]]]:
 def _cached_judgment(core: Any, conflict: IntentConflict) -> Mapping[str, Any] | None:
     pair = [conflict.hashes["ours"], conflict.hashes["theirs"]]
     found = None
-    for entry in core.log_read("events", ["judgment"]):
+    for entry in core.log_read("events", ["judgment"], having=[conflict.ic]):
         payload = entry.payload
         if payload.get("action") == JUDGMENT_ACTION and payload.get("subject") == conflict.ic \
                 and list(payload.get("pair") or []) == pair:
@@ -500,7 +504,7 @@ def stage_choice(core: Any, *record_paths: str) -> None:
     commit whose ``.iaso/`` files differ from the index."""
     import subprocess
 
-    from iaso import timebox
+    from iaso import gitrun, timebox
     from iaso.mergedriver.driver import git_operation
 
     root = core.root
@@ -510,8 +514,8 @@ def stage_choice(core: Any, *record_paths: str) -> None:
 
     try:
         if record_paths:
-            subprocess.run(["git", "add", "-A", "--", *record_paths], cwd=root,
-                           capture_output=True, timeout=timebox.cap(30))
+            gitrun.run(["git", "add", "-A", "--", *record_paths], cwd=root,
+                       capture_output=True, timeout=timebox.cap(30))
         # only the entries this step wrote, never the whole log directory: an untracked entry
         # another session left in the checkout is not this commit's (report-5f3a5de0)
         _log.stage_written(root, timeout=timebox.cap(30))
@@ -745,7 +749,6 @@ class _CachedOnly:
 
 
 CACHED_ONLY = _CachedOnly()
-SHOWN_FILE = "conflicts-shown.json"
 
 
 def conflict_rows(core: Any, *, hook: bool, settle: bool = False) -> list[dict[str, Any]]:

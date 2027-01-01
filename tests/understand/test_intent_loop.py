@@ -11,10 +11,12 @@ from typing import Any
 import pytest
 from capture.capture_helpers import log_prompt
 
+from iaso import log
 from iaso.api import open_core
 from iaso.capture import proof
 from iaso.contracts import Target
 from iaso.understand import clarify, cmd_intent, files, gate, hooks, typed, worker
+from understand.fakes import agree_plan
 from understand.test_read_job import int_text, record_text
 
 pytestmark = pytest.mark.sr("SR-222")
@@ -130,6 +132,38 @@ def test_a_later_ready_check_names_the_next_gate_until_both_pass(
         assert "start building" in out and "Build nothing yet" not in out
 
 
+def test_a_failed_check_in_an_open_loop_names_the_next_gate_never_work_on(
+        repo: Path, engine_standins: Any, capsys: pytest.CaptureFixture) -> None:
+    """report-b04c212a: the check could not be made, yet the loop's gates still hold building;
+    the first call and every rerun name the next gate."""
+    from iaso.understand import cmd_clarify
+
+    engine_standins.dispatcher.failing("run", "the model could not be reached")
+    _say(repo, "/iaso intent " + WORDS)
+    worker.run_once(open_core(repo), SESSION)
+
+    def told() -> list[str]:
+        assert _run(repo, "open", "--wait", "--timeout", "5") == 0
+        opened = capsys.readouterr().out
+        assert cmd_clarify.run("clarify", ["--wait", "--root", str(repo), "--session", SESSION,
+                                           "--timeout", "5"]) == 0
+        return [opened, capsys.readouterr().out]
+
+    for out in [*told(), *told()]:
+        assert "could not be made" in out and "work on" not in out
+        assert "Build nothing yet" in out and "iaso intent gate clarify" in out
+        assert "needs asking" not in out          # nothing was checked
+    (path, data), = cmd_intent.loops(repo, SESSION)
+    data["stages"]["clarify"]["state"] = "passed"
+    cmd_intent.save(path, data)
+    for out in told():
+        assert "iaso intent gate plan" in out and "work on" not in out
+    data["stages"]["plan"]["state"] = "passed"
+    cmd_intent.save(path, data)
+    for out in told():
+        assert "work on; nothing is held" in out and "Build nothing yet" not in out
+
+
 def test_an_ordinary_message_beside_an_open_loop_keeps_the_plain_ready_line(
         repo: Path, engine_standins: Any, capsys: pytest.CaptureFixture) -> None:
     """report-26082d0f, SR-193 EX-4: only the loop's own message is handed over."""
@@ -145,6 +179,24 @@ def test_an_ordinary_message_beside_an_open_loop_keeps_the_plain_ready_line(
         "clarify", ["--wait", "--root", str(repo), "--session", SESSION, "--timeout", "5"]) == 0
     out = capsys.readouterr().out
     assert "start building" in out and "Build nothing yet" not in out
+
+
+def test_a_loop_opens_with_its_levels_and_another_message_leaves_them(
+        repo: Path, engine_standins: Any) -> None:
+    from iaso import levels
+
+    engine_standins.dispatcher.script = {"clarify": NO_GAP}
+    digest = _say(repo, "/iaso intent " + WORDS)
+    worker.run_once(open_core(repo), SESSION)
+    assert _run(repo, "open", "--wait", "--timeout", "5", "--levels", "trial",
+                "--models", "claude-opus-5-6") == 0
+    path = cmd_intent.loop_path(repo, SESSION, digest)
+    assert files.read_json(path)["levels"] == {"preset": "trial", "models": "claude-opus-5-6"}
+    assert levels.OPENING == {}
+    _say(repo, "also fix the typo in the README")
+    assert _run(repo, "open", "--wait", "--timeout", "5", "--levels", "off") == 0
+    assert files.read_json(path)["levels"]["preset"] == "trial"
+    levels.forget()
 
 
 def test_the_same_words_retyped_get_a_new_check_and_a_fresh_loop(
@@ -202,17 +254,15 @@ def test_sr194_ex1_the_plan_gate_refuses_while_clarify_has_not_passed(
 @pytest.mark.sr("SR-222")
 def test_sr194_ex2_a_passed_clarify_gate_lets_the_plan_stage_run_and_records_it(
         intent: Path, tmp_path: Path) -> None:
-    gate.close(intent, SESSION, DIGEST, gate.INTENT_CHANGE + " SR-040 SR-040/EX-1")
     high = _findings(tmp_path, "high", "low")
     assert _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", high) == 1
     assert _loop(intent)["stages"]["clarify"] == {"state": "open"}
-    assert gate.is_closed(intent, SESSION)
     low = _findings(tmp_path, "low")
     assert _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", low) == 0
     loop = _loop(intent)
     assert loop["intent"] == "INT-001" and loop["stages"]["clarify"]["state"] == "passed"
     assert loop["stages"]["clarify"]["findings"] == 1
-    assert not gate.is_closed(intent, SESSION)              # SR-196 EX-2: edits proceed
+    agree_plan(intent, SESSION)
     assert _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low) == 0
     assert _loop(intent)["stages"]["plan"]["state"] == "passed"
     events = [e.payload for e in open_core(intent).events() if e.kind == "intent-gate"]
@@ -237,7 +287,7 @@ def test_without_a_session_no_loop_is_claimed(intent: Path, tmp_path: Path,
 
     for name in SESSION_ENV:
         monkeypatch.delenv(name, raising=False)
-    gate.close(intent, SESSION, DIGEST, gate.INTENT_CHANGE + " SR-040")
+    gate.close(intent, SESSION, DIGEST, clarify.GATE_REASON_CHECKING)
     argv = ["gate", "clarify", "--intent", "INT-001", "--findings", _findings(tmp_path, "low"),
             "--root", str(intent)]
     assert cmd_intent.run("intent", argv) == 1
@@ -251,6 +301,7 @@ def test_sr197_ex2_an_intent_no_requirement_derives_from_is_not_done(
     cmd_intent.open_loop(repo, SESSION, DIGEST)
     low = _findings(tmp_path, "low")
     _run(repo, "gate", "clarify", "--intent", "INT-001", "--findings", low)
+    agree_plan(repo, SESSION)
     _run(repo, "gate", "plan", "--intent", "INT-001", "--findings", low)
     assert _run(repo, "done", "--intent", "INT-001") == 1
     assert "no requirement derives from INT-001" in capsys.readouterr().err
@@ -264,6 +315,7 @@ def test_sr194_ex3_done_refuses_while_the_proof_is_not_shown(
     assert "the plan gate has not passed" in capsys.readouterr().err
     low = _findings(tmp_path, "low")
     _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", low)
+    agree_plan(intent, SESSION)
     _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low)
     assert _run(intent, "done", "--intent", "INT-001") == 1
     err = capsys.readouterr().err
@@ -277,11 +329,13 @@ def test_sr341_a_post_merge_proof_does_not_keep_the_intent_open(
     """It can only be shown once the branch has landed, and the loop closes before the landing."""
     low = _findings(tmp_path, "low")
     _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", low)
+    agree_plan(intent, SESSION)
     _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low)
     proof.set_plan(open_core(intent), "SR-040", "see it once main has it", "command")
     assert _run(intent, "done", "--intent", "INT-001") == 1     # SR-341 EX-3: not agreed
     assert "SR-040" in capsys.readouterr().err
-    proof.set_plan(open_core(intent), "SR-040", "see it once main has it", "command", True)
+    proof.set_plan(open_core(intent), "SR-040", "see it once main has it", "command", True,
+                   post_reason="only main's plugin can show it")
     assert _run(intent, "done", "--intent", "INT-001") == 0
 
 
@@ -290,6 +344,7 @@ def test_sr197_ex2_a_stated_proof_not_shown_keeps_the_intent_open(
         intent: Path, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     low = _findings(tmp_path, "low")
     _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", low)
+    agree_plan(intent, SESSION)
     _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low)
     proof.set_plan(open_core(intent), "SR-040", "run the command and see it", "command")
     assert _run(intent, "done", "--intent", "INT-001") == 1
@@ -328,9 +383,11 @@ def test_a_superseded_requirement_no_longer_counts_and_its_heir_does(
     assert cmd_intent.requirements_of(open_core(intent), "INT-001") == ["SR-041"]
     low = _findings(tmp_path, "low")
     _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", low)
+    agree_plan(intent, SESSION)
     _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low)
+    capsys.readouterr()
     assert _run(intent, "done", "--intent", "INT-001") == 1
-    err = capsys.readouterr().err
+    err = capsys.readouterr().err.split("is not done", 1)[1]
     assert "SR-041" in err and "SR-040" not in err
 
 
@@ -342,3 +399,84 @@ def test_supersession_is_followed_along_the_whole_chain(
     core.add_link("SR-041", "supersedes", Target(record="SR-040"))
     core.add_link("SR-042", "supersedes", Target(record="SR-041"))
     assert cmd_intent.requirements_of(open_core(intent), "INT-001") == ["SR-042"]
+
+
+def test_open_on_an_ordinary_message_says_no_loop_not_start_building(
+        repo: Path, engine_standins: Any, capsys: pytest.CaptureFixture) -> None:
+    """report-b04c212a: a changed mind is an ordinary message; no loop opens, so no "start
+    building"."""
+    _say(repo, "actually, weekly only")
+    assert _run(repo, "open", "--wait", "--timeout", "5") == 0
+    out = capsys.readouterr().out
+    assert "No intent loop opened" in out and "start building" not in out
+
+
+@pytest.mark.parametrize("ident", ["INT-001", "SR-040"])
+def test_ex5_a_record_that_contradicts_the_owners_words_holds_the_gate_until_reworded(
+        intent: Path, tmp_path: Path, monkeypatch: Any, capsys: Any, ident: str) -> None:
+    """report-092e2947: the judge's ruling was one note to the agent and the gate passed."""
+    monkeypatch.setattr(log, "worker_token_problem", lambda *a: None)   # a ruling is the worker's
+    core = open_core(intent)
+    why = "its assumption says promised date; the owner answered two working days"
+    core.log_append("events", "verdict", {"id": ident, "hash": core.index()[ident].hash,
+                                          "verdict": "contradicts", "contradicts": [why]})
+    gate_it = ("gate", "clarify", "--intent", "INT-001", "--findings", _findings(tmp_path, "low"))
+    assert _run(intent, *gate_it) == 1
+    said = capsys.readouterr().err
+    assert ident in said and why in said and "Reword" in said
+    path = next((intent / ".iaso").glob(f"*/{ident}.md"))
+    path.write_text(path.read_text(encoding="utf-8").replace("statement: ", "statement: now ", 1)
+                    if ident == "SR-040" else
+                    path.read_text(encoding="utf-8").replace("title: ", "title: now ", 1),
+                    encoding="utf-8")
+    assert open_core(intent).index()[ident].hash != core.index()[ident].hash
+    assert _run(intent, *gate_it) == 0
+
+
+@pytest.mark.parametrize("tried", [False, True])
+def test_a_loop_follows_the_intent_that_replaces_its_own(
+        intent: Path, tmp_path: Path, write_record: Any, capsys: Any, tried: bool) -> None:
+    """Live, 2026-12-30: the agent captured the intent anew after a refused gate, and the loop
+    knew only the old one, so no gate ran again."""
+    if tried:
+        assert _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings",
+                    _findings(tmp_path, "high")) == 1
+    write_record(intent, int_text(2))
+    write_record(intent, record_text(41))
+    core = open_core(intent)
+    core.add_link("SR-041", "derives_from", Target(record="INT-002"))
+    gate_it = ("gate", "clarify", "--intent", "INT-002", "--findings", _findings(tmp_path, "low"))
+    capsys.readouterr()
+    if tried:       # nothing says yet that it replaces the first: the way on is named
+        assert _run(intent, *gate_it) != 0
+        said = capsys.readouterr().err
+        assert "INT-001" in said and '"updates"' in said and "supersedes INT-001" in said
+    core.add_link("INT-002", "supersedes", Target(record="INT-001"))
+    assert _run(intent, *gate_it) == 0
+    [(_, data)] = cmd_intent.loops(intent, SESSION)
+    assert data["intent"] == "INT-002" and data["stages"]["clarify"]["state"] == "passed"
+
+
+def test_the_stage_of_a_work_copy_follows_too(tmp_path: Path) -> None:
+    from iaso import stages
+
+    (tmp_path / ".git").mkdir()
+    stages._file(tmp_path).write_text('{"intent": "INT-001", "stage": "clarify"}', "utf-8")
+    stages.rename(tmp_path, "INT-007", "INT-002")
+    assert stages.current(tmp_path, "INT-001") == "clarify"
+    stages.rename(tmp_path, "INT-001", "INT-002")
+    assert stages.current(tmp_path, "INT-002") == "clarify"
+
+
+@pytest.mark.sr("SR-630")
+def test_a_problem_topic_without_an_answer_is_named_by_the_gate(
+        intent: Path, tmp_path: Path, write_record: Any, capsys: Any) -> None:
+    """A plain check: the model that reads the records found nothing."""
+    write_record(intent, int_text(1, problem="problem: {who: shop staff, hurts: it is slow}\n"))
+    gate_it = ("gate", "clarify", "--intent", "INT-001", "--findings", _findings(tmp_path, "low"))
+    assert _run(intent, *gate_it) == 1
+    said = capsys.readouterr().err
+    assert "situation" in said and "success" in said and "out of scope" in said
+    assert "Who is this for" not in said and "What hurts" not in said
+    write_record(intent, int_text(1))
+    assert _run(intent, *gate_it) == 0

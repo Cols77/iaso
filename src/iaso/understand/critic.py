@@ -1,6 +1,6 @@
 """SR-570: the critic, a separate judge run at the clarify and plan gates. Its suggestions reach
-the owner as questions with a keep-my-choice option; it never holds a gate. A critic that cannot
-run says nothing."""
+the owner with a keep-my-choice option, the important ones as questions and the rest in a list;
+it never holds a gate. A critic that cannot run says nothing."""
 
 from __future__ import annotations
 
@@ -48,4 +48,4 @@ def suggest(core: Any, session: str, intent: str, requirements: list[str], since
         return []
     fresh = [s for s in answer["suggestions"]
              if isinstance(s, dict) and s.get("point") not in raised]
-    return fresh[:MOST]
+    return sorted(fresh, key=lambda s: not s["important"])[:MOST]

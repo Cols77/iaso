@@ -68,7 +68,7 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -100,13 +100,14 @@ SURE = 0.9    # below this the judge's "unchanged" does not drop a proof
 CAP = 10
 
 
-def _git(root: Path, *args: str, check: bool = False) -> str | None:
-    from iaso import timebox
+def _git(root: Path, *args: str, check: bool = False,
+         env: Mapping[str, str] | None = None) -> str | None:
+    from iaso import gitrun, timebox
 
     try:
         # under a hook's time limit (``timebox.until``) no git call outlasts the time left
-        out = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
-                             encoding="utf-8", errors="replace", timeout=timebox.cap(60))
+        out = gitrun.run(["git", *args], cwd=root, capture_output=True, text=True, env=env,
+                         encoding="utf-8", errors="replace", timeout=timebox.cap(60))
     except (OSError, subprocess.SubprocessError):
         return None
     if out.returncode != 0:
@@ -118,17 +119,14 @@ def _git(root: Path, *args: str, check: bool = False) -> str | None:
 
 
 def hook_path(root: Path, hook: str = HOOK) -> Path:
-    out = (_git(Path(root), "rev-parse", "--git-path", f"hooks/{hook}", check=True) or "")
+    out = (_git(Path(root), "rev-parse", "--git-path", f"hooks/{hook}", check=True,
+                env=launcher.repo_hooks_env()) or "")
     path = Path(out.strip())
     return path if path.is_absolute() else Path(root) / path
 
 
 def commit_hook_path(root: Path) -> Path:
     return hook_path(root, COMMIT_HOOK)
-
-
-def _exe(interpreter: str) -> str:
-    return interpreter.replace("\\", "/")
 
 
 def hook_line(interpreter: str, hook: str = HOOK) -> str:
@@ -190,6 +188,7 @@ def land_hook_text(interpreter: str) -> str:
 # commit yet) starts it too. ``-a`` and ``--no-renames``: neither a "binary" attribute nor a rename
 # hides an entry.
 _OWNER_WORDS = ("owner", "owner-answer", "owner-words", "agent-relayed", "revocation")
+_JUDGE_WORDS = ("auto-judge", "auto-model")     # only a merge and a push look for them
 _OWNER_WORD = f'"({"|".join(_OWNER_WORDS)})"|' + r"\\u00[2-7]"
 _DIFF = ("GIT_NO_REPLACE_OBJECTS=1 git diff-index --cached --quiet -a --no-renames --no-ext-diff "
          "--no-textconv --diff-filter=")
@@ -228,14 +227,19 @@ def run_pre_commit(core: Any) -> int:
         return 0
     first = "HEAD" if _git(root, "rev-parse", "-q", "--verify", "HEAD") else (
         _git(root, "hash-object", "-t", "tree", os.devnull) or "").strip()   # no commit yet
-    held = owner_entries(root, first, tree)
+    from iaso import levels
+
+    held = {} if levels.off("merge.owner-words", root) else owner_entries(root, first, tree)
     for sha, _ in incoming_heads(root) if held else ():
         added = owner_entries(root, sha, tree)
         held = {path: line for path, line in held.items() if path in added}
-    if held:
-        print(owner_text.COMMIT_HELD)
-        print(NL.join(held.values()))
-    return 1 if held else 0
+    said = NL.join(held.values())
+    if not levels.stop("merge.owner-words", said, root, about="commit"):
+        print(NL.join(levels.hints(root)), end="")
+        return 0
+    print(owner_text.COMMIT_HELD)
+    print(said)
+    return 1
 
 
 def refresh_post_hook(root: Path) -> None:
@@ -447,6 +451,7 @@ class PremergeReport:
     intent_conflicts: tuple[Mapping[str, Any], ...] = ()  # {ic, record, title, card}
     collisions: tuple[Mapping[str, Any], ...] = ()       # {id, line}
     unstaged: tuple[str, ...] = ()       # .iaso/ paths that differ from the index committed
+    now_staged: bool = False             # iaso staged them: the next commit takes them in
     outside: tuple[str, ...] = ()        # .iaso/ edits the merge does not touch
     unreadable: tuple[Mapping[str, Any], ...] = ()       # {path, line}
     settled: tuple[str, ...] = ()        # R17: conflicts the owner's earlier answer settled
@@ -455,11 +460,15 @@ class PremergeReport:
     validate_errors: tuple[str, ...] = ()  # SR-306: every validate error of the result
     untraced: tuple[str, ...] = ()       # SR-200 EX-13: source no requirement owns (holds, 1)
     owner_holds: tuple[str, ...] = ()    # SR-539: not the owner's word (holds)
+    let_through: tuple[str, ...] = ()    # what the checks that only warn here let pass: listed
+    soft: tuple[str, ...] = ()           # ... and those checks: it passes, but is not green
+    unheld: tuple[str, ...] = ()  # those checks, and the ones switched off: none could hold it
     contradictions: tuple[str, ...] = ()  # SR-165: new requirements against live ones
     contradiction_notes: tuple[str, ...] = ()  # unsure verdicts: shown, never held on
     judge_note: str = ""                 # set when the contradiction check could not judge
     into_default: bool = True    # DEC-271: tests, questions and proofs hold only into it
     operation: str = "merge"     # merge | fast-forward | rebase | cherry-pick | revert
+    moved: str = ""              # the branch merged, when it has commits this merge began before
     skipped: str | None = None
     exit: int = 0
     lines: tuple[str, ...] = field(default_factory=tuple)
@@ -503,6 +512,24 @@ def incoming_heads(root: Path) -> list[tuple[str, str]]:
         return []
     theirs = labels_of(Path(root), [])[1]
     return [(sha, theirs if i == 0 else sha[:12]) for i, sha in enumerate(shas)]
+
+
+def _moved_on(root: Path, heads: Sequence[tuple[str, str]]) -> str:
+    """The branch being merged, when it has newer commits than the open merge took in; "" when
+    it has none, or when git does not say for sure which branch that is."""
+    import re
+
+    path = root / (_git(root, "rev-parse", "--git-path", "MERGE_MSG") or "").strip()
+    text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+    said = re.match(r"Merge (?:remote-tracking )?branch '([^']+)'", text)
+    for sha, _ in heads:
+        rows = (_git(root, "for-each-ref", "--contains", sha,
+                     "--format=%(refname:short) %(objectname)", "refs/heads") or "").splitlines()
+        tips = dict(row.split(" ") for row in rows)
+        name = said[1] if said else next(iter(tips)) if len(tips) == 1 else ""
+        if tips.get(name, sha) != sha:
+            return name
+    return ""
 
 
 def held_work(root: Path) -> tuple[list[str], list[tuple[str, str]]]:
@@ -589,6 +616,9 @@ def check(core: Any, operation: str | None = None, *, hook: str | None = None,
     ``before`` to ``after`` (``name``'s work) without a merge commit (the post-merge hook):
     the same check of ``before..after``, nothing settled or staged (``run_post_merge``
     undoes the move when it holds)."""
+    from dataclasses import replace
+
+    from iaso.let_through import soften
     from iaso.mergedriver.conflicts import conflict_rows
     from iaso.mergedriver.driver import git_operation, labels_of
 
@@ -606,16 +636,18 @@ def check(core: Any, operation: str | None = None, *, hook: str | None = None,
         conflicts = conflict_rows(core, hook=True)
         # git wrote this commit's tree before its hook ran: hold it once, so the commit
         # that finishes it records the settled version
-        code = 1 if (unstaged or unreadable or settled) else 4 if conflicts else 0
-        return _with_lines(PremergeReport(
+        report = soften(PremergeReport(
             into=labels_of(root, [])[0], operation=operation,
             intent_conflicts=tuple(conflicts), unstaged=unstaged, unreadable=unreadable,
-            settled=settled, exit=code))
+            settled=settled), root, {"intent_conflicts": conflicts},
+            (_git(root, "rev-parse", "HEAD") or "").strip() if hook else "")
+        code = 1 if (unstaged or unreadable or settled) else 4 if report.intent_conflicts else 0
+        return _with_lines(replace(report, exit=code))
     heads = incoming_heads(root)
     if not heads:
         return PremergeReport(skipped="no merge in progress")
     return _merge_check(core, "HEAD", heads, unstaged=unstaged, unreadable=unreadable,
-                        settled=settled)
+                        settled=settled, hook=hook)
 
 
 def _record_file(path: str) -> bool:
@@ -625,13 +657,26 @@ def _record_file(path: str) -> bool:
     return path.endswith(".md") and path.startswith(tuple(f".iaso/{d}/" for d in RECORD_DIRS))
 
 
-def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
-                 operation: str = "merge", unstaged: tuple[str, ...] = (),
-                 unreadable: tuple[Mapping[str, Any], ...] | None = None,
-                 settled: tuple[str, ...] = ()) -> PremergeReport:
+def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]],
+                 **how: Any) -> PremergeReport:
+    """``_checked``, with the levels the owner picked for the loops of the branch merged."""
+    from iaso import levels
+
+    with levels.merging(", ".join(name for _, name in heads)):
+        return _checked(core, base, heads, **how)
+
+
+def _checked(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
+             operation: str = "merge", unstaged: tuple[str, ...] = (),
+             unreadable: tuple[Mapping[str, Any], ...] | None = None,
+             settled: tuple[str, ...] = (), hook: str | None = None) -> PremergeReport:
     """The check of ``heads`` merging into ``base``: ``HEAD`` and the staged result while a
     merge is in progress; for a fast-forward, the commit it left against the one before."""
+    from dataclasses import replace
+
+    from iaso import levels
     from iaso.claims import claims_check, load_policy
+    from iaso.let_through import HOLDS, other_lines, soften
     from iaso.merge import required_records, touched_requirements
     from iaso.mergedriver.conflicts import conflict_rows
     from iaso.mergedriver.driver import labels_of
@@ -652,6 +697,10 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     # in the full report only (SR-374 EX-6)
     outside = tuple(p for p in unstaged if p not in paths)
     unstaged = tuple(p for p in unstaged if p in paths)
+    # git wrote this commit's tree before its hook ran, so staging them still holds it once
+    now_staged = bool(hook and unstaged and not unreadable
+                      and levels.level("merge.uncommitted", root) != levels.BLOCK
+                      and _git(root, "add", "--sparse", "--", *unstaged) is not None)
     # (commit, message) pairs: an incoming commit's trailers are read through any renumber
     messages: list[tuple[str, str]] = []
     for sha, _ in heads:
@@ -691,6 +740,7 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
 
     conflicts = conflict_rows(core, hook=True)
     collisions = _collisions(core)
+    main = ours == default_branch_of(root)   # DEC-271: tests, questions, proofs hold main only
     stale_links, untested_links = _link_problems(core, base, paths, index)
     from iaso.validate import validate
 
@@ -706,7 +756,6 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     # what git records at this hook is the index, whatever else the checkout holds
     verification = _verification(core, touched, paths, base, index_is_change=True)
     failing_tests = failing_tests_of(core, verification)
-    main = ours == default_branch_of(root)   # DEC-271: tests, questions, proofs hold main only
     untraced = _untraced(core, base, paths, [sha for sha, _ in heads], main) \
         if operation in ("merge", "fast-forward") else []
     proofs = delivered_proofs(core, messages, base=base, paths=paths) if main else []
@@ -719,28 +768,51 @@ def _merge_check(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     # the commit that finishes it ("finish the merge") records the settled version
     tip = heads[0][0] if operation == "fast-forward" else (_git(root, "write-tree") or "").strip()
     owner = owner_holds(root, base, tip) if tip else []
-    held = bool(collisions or unstaged or unreadable or settled or owner
-                or stale_links or untested_links or validate_errors or untraced
-                or (main and any(map(_record_file, outside))))
-    code = 1 if held else 5 if main and (verification_holds(verification) or proofs) else \
-        4 if (conflicts or contradictions or (main and (questions or sets))) else 0
+    verify_lines = tuple(verification_lines(verification, theirs))
     report = PremergeReport(merging=theirs, into=ours, touched=tuple(touched),
                             unconfirmed=tuple(unconfirmed), undeclared=tuple(undeclared),
                             claims_errors=tuple(claims_errors), questions=tuple(questions),
                             failing_tests=tuple(failing_tests), proofs=tuple(proofs),
                             unapproved_sets=tuple(sets),
-                            verify_lines=tuple(verification_lines(verification, theirs)),
+                            verify_lines=verify_lines,
                             intent_conflicts=tuple(conflicts), collisions=tuple(collisions),
-                            unstaged=unstaged, outside=outside, unreadable=unreadable,
+                            unstaged=unstaged, now_staged=now_staged, outside=outside,
+                            unreadable=unreadable,
                             settled=settled, stale_links=tuple(stale_links),
                             untested_links=tuple(untested_links),
                             validate_errors=tuple(validate_errors), untraced=tuple(untraced),
                             owner_holds=tuple(owner),
+                            let_through=(*other_lines(core, paths),
+                                         *_unapproved_lines(core, base, paths, index)),
                             contradictions=tuple(contradictions),
                             contradiction_notes=tuple(contradiction_notes),
                             judge_note=judge_note, into_default=main,
-                            operation=operation, exit=code)
-    return _with_lines(report)
+                            operation=operation)
+    untested = verification_holds(verification) and [
+        *failing_tests, *verify_lines, *([] if failing_tests or verify_lines else [
+            "no evidence of a full run"])]
+    left = [p for p in outside if _record_file(p)]
+    report = soften(report, root, {
+        "owner_holds": owner, "stale_links": stale_links, "untested_links": untested_links,
+        "validate_errors": validate_errors, "untraced": untraced,
+        "intent_conflicts": conflicts, "contradictions": contradictions,
+        # DEC-271: these hold only a merge into the default branch
+        **({"outside": left, "failing_tests": untested, "verify_lines": untested and [""],
+            "proofs": proofs, "questions": questions, "unapproved_sets": sets} if main else {})},
+        " ".join(sha for sha, _ in heads) if hook or operation == "fast-forward" else "")
+    if not report.validate_errors:      # SR-706 EX-9: a damaged log holds at every level
+        report = replace(report, validate_errors=tuple(
+            row for row in validate_errors if row.startswith("  [log]")))
+    held = bool(collisions or unstaged or unreadable or settled or report.owner_holds
+                or report.stale_links or report.untested_links or report.validate_errors
+                or report.untraced or (main and any(map(_record_file, report.outside))))
+    untested = untested and "merge.tests" not in report.soft
+    code = 1 if held else 5 if main and (untested or report.proofs) else \
+        4 if (report.intent_conflicts or report.contradictions
+              or (main and (report.questions or report.unapproved_sets))) else 0
+    unheld = {*report.soft, *(c for c in HOLDS.values() if levels.off(c, root))}
+    moved = _moved_on(root, heads) if code and operation == "merge" else ""
+    return _with_lines(replace(report, exit=code, unheld=tuple(sorted(unheld)), moved=moved))
 
 
 OWNER_AGAIN = {"config": "makes the setting again in their own terminal",
@@ -751,6 +823,13 @@ OWNER_NEXT = (PUT_BACK + ": iaso sets it back to what the branch started from an
               "it is on the default branch of the shared remote: at a push the one pushed to, at "
               "a commit or a merge origin as last fetched (a fork left behind: update the fork "
               "first)")
+
+
+JUDGE_NEXT = ("  approval entry {path} says iaso's judge gave it on the owner's answers, and "
+              "nothing here shows it did; other machines would count it once it is on the shared "
+              "default branch: take it out with `git restore --source={base} --staged --worktree "
+              "--ignore-skip-worktree-bits -- {path}` on that branch and commit; the judge gives "
+              "it again if it was its own")
 
 
 OWNER_GONE = ("is the owner's, and this takes it away, so an earlier word of theirs could count "
@@ -771,12 +850,15 @@ UNCOMPARED = ("  git could not compare {base} with {tip}, so nothing shows that 
               "owner's was forged or taken away; try again")
 
 
-def _entries_at(root: Path, places: Sequence[tuple[str, str]]) -> dict[tuple[str, str], Any]:
-    """``(rev, path)`` -> the log entry there that may be the owner's (``_OWNER_WORDS``), {} for
-    none, ``_UNREAD`` for one that cannot be read: one git process for them all."""
+def _entries_at(root: Path, places: Sequence[tuple[str, str]], every: bool = False
+                ) -> dict[tuple[str, str], Any]:
+    """``(rev, path)`` -> the log entry there that may be the owner's (``_OWNER_WORDS``; with
+    ``every``, any), {} for none, ``_UNREAD`` for one that cannot be read: one git process for
+    them all."""
     import json
 
-    words = [b"\\u00", *(f'"{w}"'.encode() for w in _OWNER_WORDS)]    # a pattern is 10x slower
+    names = (*_OWNER_WORDS, *_JUDGE_WORDS)
+    words = [b"\\u00", *(f'"{w}"'.encode() for w in names)]      # a pattern is 10x slower
     asked = [p for p in places if "\n" not in p[1]]     # iaso names no file so: read as no entry
     done = subprocess.run(["git", "cat-file", "--batch"], cwd=root, capture_output=True,
                           check=True, input="".join(f"{r}:{p}\n" for r, p in asked).encode())
@@ -789,7 +871,8 @@ def _entries_at(root: Path, places: Sequence[tuple[str, str]]) -> dict[tuple[str
             continue
         said, at = data[at:at + int(head[2])], at + int(head[2]) + 1
         try:
-            entry = json.loads(said.decode("utf-8")) if any(w in said for w in words) else None
+            entry = json.loads(said.decode("utf-8")) \
+                if every or any(w in said for w in words) else None
         except (ValueError, RecursionError):
             entry = _UNREAD
         out[place] = entry if isinstance(entry, dict) else {}
@@ -823,7 +906,8 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
     ``landed``: those whose entries need no other proof. ``copy``: this clone's copy of the
     remote's default branch vouches too; not at a push, which asks the remote. An old one with
     no proof is no exception here: ``ownerstore.archive_old`` takes it out of the default branch
-    at the landing, or at the first push, so it holds none (EX-4)."""
+    at the landing, or at the first push, so it holds none (EX-4). An approval of the judge's
+    needs its receipt too (SR-710): a script can log the answer it cites as well."""
     from iaso import ownerstore
 
     root = Path(root)
@@ -848,13 +932,17 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
                 kind, "answers when iaso asks again"))
             out[path] = (f"  {kind} entry {path} says it is the owner's; the owner store does "
                          f"not hold it{after}; {following}")
+        elif entry and ownerstore.judges(entry) and not proven(entry, path) \
+                and entry not in _entries_at(root, [(s, path) for s in landed]).values():
+            out[path] = JUDGE_NEXT.format(base=base[:12], path=path)
     for start in (base,) if starts is None else starts:
         for path, _, before, entry in _changed_entries(root, start, tip, "MTD"):
             if not path:
                 out[path] = UNCOMPARED.format(base=start[:12], tip=tip[:12])
             elif path not in out and before and before != entry and _owners_word(before) \
                     and (starts is not None or before.get("kind") == "revocation"
-                         or proven(before, path)) and not _all_replaced(root, tip, before):
+                         or proven(before, path)) and not _all_replaced(root, tip, before) \
+                    and not _undone_together(root, tip, before):
                 out[path] = f"  {before['kind']} entry {path} " + OWNER_GONE.format(
                     base=_against(start))
     return out
@@ -899,6 +987,39 @@ def _all_replaced(root: Path, tip: str, entry: Mapping[str, Any]) -> bool:
     return not (named & {Path(f).stem for f in files.splitlines()}) - old
 
 
+def _undone_together(root: Path, tip: str, entry: Mapping[str, Any]) -> bool:
+    """DEC-1196: at ``tip`` the archive holds this undo with an approval of every version it took
+    back and no entry file still approves one, or this approval with the undo of all it names:
+    what a landing does. Neither word is lost, and none counts again."""
+    from iaso import log, ownerstore
+
+    def archived(kind: str, words: Iterable[str]) -> list[dict[str, Any]]:
+        asked = [part for word in sorted(words) for part in ("-e", word)]
+        found = _git(root, "grep", "-a", "-h", "--no-line-number", "--no-column", "--no-color",
+                     "-F", *asked, tip, "--", f":(glob).iaso/log/{kind}/archive*.jsonl") or ""
+        rows = (log._parse_entry(line.encode()) for line in found.splitlines())
+        return [r for r in rows if r and r.get("kind") == kind and log._genuine(r)]
+
+    kind, named = str(entry.get("kind")), ownerstore.versions(entry)
+    if kind not in ("approval", "revocation") or not named \
+            or entry not in archived(kind, [str(entry.get("digest"))]):
+        return False
+    hashes = {h for _, h in named}
+    if kind == "approval":
+        return ownerstore.taken_back(root, entry, archived("revocation", hashes))
+    given = [ownerstore.versions(a) for a in archived("approval", hashes)]
+    if named - set().union(*given):
+        return False
+    # a file that writes the hash another way (``\\u0073ha256``) reads the same, so it is asked too
+    asked = [part for word in (*sorted(hashes), "\\u00") for part in ("-e", word)]
+    files = _git(root, "grep", "-a", "-l", "-z", "--no-color", "-F", *asked, tip, "--",
+                 ":(glob).iaso/log/**/*.json") or ""
+    places = [(tip, name.removeprefix(f"{tip}:")) for name in files.split("\0") if name]
+    return not any(e is _UNREAD or e.get("kind") == "approval" and named & ownerstore.versions(e)
+                   and str(e.get("at")) <= str(entry.get("at"))
+                   for e in _entries_at(root, places, every=True).values())
+
+
 def owner_holds(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str] | None = None,
                 landed: Sequence[str] = (), copy: bool = True) -> list[str]:
     """SR-539: ``owner_entries``, each new ``freeze`` path, and each new line that could make an
@@ -928,7 +1049,7 @@ def owner_holds(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str] 
 
 
 def put_back(root: Path, base: str = "") -> int:
-    """SR-539 EX-23, EX-24: ``merge-check --put-back``. Every entry ``owner_entries`` holds on
+    """SR-539 EX-25 to EX-27: ``merge-check --put-back``. Every entry ``owner_entries`` holds on
     this work branch is set back to what the branch started from (its merge base with ``base``,
     else the default branch) in a commit of those files alone, a copy of each kept aside. All or
     nothing: it stops at one it cannot tell from a real one, and in main, off a branch or during
@@ -1034,15 +1155,50 @@ def _untraced(core: Any, base: str, paths: Sequence[str], tips: Sequence[str],
     before = base_config(core, base)
     found = _not_copies_of_owned(core, untraced_paths(
         core, paths, configs=[core.config, before]))
-    return found if _untraced_holds(core, base, found, tips=tips, into_default=True) else []
+    return found if _untraced_holds(core, base, found, tips=tips) else []
 
 
-def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]]:
+def _main_as_landed(core: Any, main: Any) -> tuple[Any, Any]:
+    """``main``, the main checkout's core, and its ``QuestionRead``, as the commit that lands the
+    branch of the work copy ``core`` will read them: main's questions and log, main's records
+    with those the branch reworded, added or removed, and the branch's own approvals."""
+    from iaso.merge import changed_paths
+    from iaso.model import parse_record
+    from iaso.understand import judge
+
+    tip, root = "main-worktree/HEAD", Path(core.root)
+    changed = set(changed_paths(core, tip)[0])
+    fork = (_git(root, "merge-base", tip, "HEAD") or "").strip()
+    theirs, ours = main.index(), core.index()
+
+    def reworded(record: Any) -> bool:   # a refreshed link leaves main's own words standing
+        before = _git(root, "show", f"{fork}:./{record.path}")
+        return before is None or parse_record(before, record.path).hash != record.hash
+
+    # shortcut: a record reworded on both sides reads as the branch has it, until main is merged in
+    main.store._index = {
+        **{i: r for i, r in theirs.items() if r.path not in changed or i in ours},
+        **{i: r for i, r in ours.items() if r.path in changed and (
+            i not in theirs or theirs[i].hash == r.hash or reworded(r))}}
+    read = judge.QuestionRead(main)
+    # a work copy lacks most of the log: only what it reads as approved counts, and only for the
+    # wording that lands (main may have reworded the record since)
+    lands = main.index()
+    read.statuses = {**main.status(), **{
+        i: s for i, s in core.status().items()
+        if s.confirmation == "confirmed" and i in lands and lands[i].hash == ours[i].hash}}
+    return main, read
+
+
+def open_questions_on(core: Any, required: Sequence[str], *,
+                      landing: bool = False) -> list[dict[str, Any]]:
     """SR-260 EX-30: the judge's questions still waiting for the owner, in every session
     of this checkout and, from a work copy, of the main one, whose questions hold the landing
     too (``judge.open_questions``), that ask about a record of ``required``: ``{key, question,
-    records, titles}``, judged against this checkout's records. Another work copy's questions
-    hold nothing here. Unreadable questions name nothing (the status line's rule)."""
+    records, titles, in_main}``, judged against this checkout's records. Another work copy's
+    questions hold nothing here. Unreadable questions name nothing (the status line's rule).
+    ``landing`` (a branch's check against the default branch) reads the main checkout's
+    (``in_main``) as the commit that lands the branch will (``_main_as_landed``)."""
     want = set(required)
     if not want:
         return []
@@ -1061,6 +1217,9 @@ def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]
         roots = list(dict.fromkeys((here, (main_root(here) / prefix).resolve())))
     except (OSError, RuntimeError):     # not a git checkout
         roots = [here]
+    main_checkout = roots[-1]
+    if landing:     # a question filed in both holds the landing: main's is the one listed
+        roots.reverse()
     filed = [(root, path) for root in roots
              for path in sorted((state_dir(root) / "session").glob("*/judge_questions.json"))]
     for root, path in filed:
@@ -1068,9 +1227,11 @@ def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]
             if root != here and root not in reads:
                 # a work copy lacks most of the log: main says which of its questions are open
                 main = open_core(root)
-                reads[root] = (main, judge.QuestionRead(main))
+                reads[root] = _main_as_landed(core, main) if landing else (
+                    main, judge.QuestionRead(main))
             asked = judge.open_questions(reads[root][0], path.parent.name, read=reads[root][1])
-            if root != here:    # one about a wording this branch replaced holds nothing here
+            if root != here and not landing:
+                # one about a wording this branch replaced holds nothing here
                 asked = [q for q in asked if str(q.get("job") or "").startswith(judge.OWN_LIFE)
                          or any(str(r.get("id")) in index
                                 and index[str(r.get("id"))].hash == r.get("hash")
@@ -1089,7 +1250,8 @@ def open_questions_on(core: Any, required: Sequence[str]) -> list[dict[str, Any]
                              "titles": [index[i].title for i in ids if i in index],
                              "header": question.get("header"),
                              "options": list(question.get("options") or ()),
-                             "session": path.parent.name, "at": question.get("at")})
+                             "session": path.parent.name, "at": question.get("at"),
+                             "in_main": root == main_checkout})
     return rows
 
 
@@ -1293,20 +1455,81 @@ def merged_messages(root: Path, base: str, *, own_too: bool = False,
     return out
 
 
+def new_stale(core: Any, base: str, paths: Collection[str], index: Mapping[str, Any]) -> list[Any]:
+    """The stale links of the changed files' records that were not stale at ``base`` yet: those
+    are old debt."""
+    from iaso import stale
+
+    try:
+        return stale.new_rows(Path(core.root), base, _near(core, paths, index))
+    except Exception:  # noqa: BLE001 - an unreadable link state is not this check's hold
+        return []
+
+
+def _near(core: Any, paths: Collection[str], index: Mapping[str, Any]) -> list[Any]:
+    from iaso import stale
+
+    return [r for r in stale.stale_rows(core)
+            if r.what in paths or getattr(index.get(r.record), "path", "") in paths]
+
+
+# the agent's way from a refused merge to the merge (main's checkout refuses the renewal itself);
+# never shown at the owner's own terminal, whose texts name no command
+STALE_STEP = ("  one command renews them all: in the work copy of the branch, "
+              "`iaso repin --branch` (it runs the tests and the model check itself and renews only "
+              "what passes both: no trial run first), then commit there")
+UNDO_STEP = ("; a merge this holds is undone with `git merge --abort`, then made again. A link the "
+             "command does not find is stale only together with main's newer commits: merge main "
+             "into the branch first, then run it again")
+
+
+def branch_stale(core: Any) -> list[Any]:
+    """The stale links this branch's own change made so, as its merge into the default branch
+    names them. Raises ``LinkError`` when that cannot be told, where the merge check would
+    name every one: a link stale for another reason is not this branch's to renew."""
+    from iaso import stale
+    from iaso.links import LinkError
+    from iaso.merge import changed_paths
+
+    root = Path(core.root)
+    base = default_branch_of(root)
+    fork = (_git(root, "merge-base", base, "HEAD") or "").strip()
+    if not fork:
+        raise LinkError(f"cannot find where this branch left {base}")
+    rows = _near(core, set(changed_paths(core, base)[0]), core.index())
+    old = stale.stale_at(root, fork, rows)
+    if old is None:
+        raise LinkError(f"cannot read the records as they were on {base}")
+    return [r for r in rows if r.link not in old]
+
+
+def branch_stale_lines(core: Any) -> list[str]:
+    """What a green full run on a branch ends with: the links its merge would be refused for."""
+    from iaso import levels
+
+    root = Path(core.root)
+    here = (_git(root, "symbolic-ref", "--short", "-q", "HEAD") or "").strip()
+    if here == default_branch_of(root) or levels.off("merge.links", root):
+        return []
+    try:
+        rows = branch_stale(core)
+    except Exception:  # noqa: BLE001 - a hint only: the merge check still names them
+        return []
+    return ["iaso: links this branch leaves stale, which its merge check will name:",
+            *_capped([f"  {r.link} -> {r.what}" for r in rows]), STALE_STEP] if rows else []
+
+
 def _link_problems(core: Any, base: str, paths: Sequence[str],
                    index: Mapping[str, Any]) -> tuple[list[str], list[str]]:
     """SR-166 EX-3: the stale links of the changed files' records, and the implemented_by
     links this merge adds (not in ``base``) to files no test covers."""
-    from iaso import stale
+    from iaso import levels
 
+    if levels.off("merge.links", core.root):
+        return [], []
     changed = set(paths)
-    try:   # only the links this merge made stale: those already stale at base are old debt
-        near = [r for r in stale.stale_rows(core)
-                if r.what in changed or getattr(index.get(r.record), "path", "") in changed]
-        stale_links = [f"  {r.link} -> {r.what}"
-                       for r in stale.new_rows(Path(core.root), base, near)]
-    except Exception:  # noqa: BLE001 - an unreadable link state is not this check's hold
-        stale_links = []
+    rows = new_stale(core, base, changed, index)
+    stale_links = [f"  {r.link} -> {r.what}" for r in rows]
     untested: list[str] = []
     tmap = None
     before_of: dict[str, str] = {}
@@ -1389,15 +1612,20 @@ def drift_problems(core: Any, base: str, paths: Sequence[str]) -> dict[str, Any]
     """The stale, untested-link and contradiction sections of a merge into ``base`` (SR-165,
     SR-166), as ``PremergeReport`` fields, for ``merge-check``'s report too."""
     index = core.index()
+    from iaso.let_through import other_lines
+
     stale_links, untested_links = _link_problems(core, base, paths, index)
     contradictions, notes, judge_note = _contradictions(core, base, paths, index)
     return dict(stale_links=tuple(stale_links), untested_links=tuple(untested_links),
                 contradictions=tuple(contradictions), contradiction_notes=tuple(notes),
-                judge_note=judge_note)
+                judge_note=judge_note, let_through=tuple(other_lines(core, paths)))
 
 
 def drift_lines(report: Any) -> list[str]:
     """The lines of ``drift_problems``' sections (a premerge or a merge-check report)."""
+    from iaso.let_through import HEADER
+    from iaso.stale import SESSION_ENV
+
     out: list[str] = []
     for rows, header in ((report.contradictions, owner_text.PREMERGE_CONTRADICTIONS_HEADER),
                          (report.contradiction_notes, owner_text.PREMERGE_CONTRADICTIONS_NOTE)):
@@ -1408,10 +1636,32 @@ def drift_lines(report: Any) -> list[str]:
     for rows, header in ((getattr(report, "validate_errors", ()),
                           owner_text.PREMERGE_VALIDATE_HEADER),
                          (report.stale_links, owner_text.PREMERGE_STALE_HEADER),
-                         (report.untested_links, owner_text.PREMERGE_UNTESTED_HEADER)):
+                         (report.untested_links, owner_text.PREMERGE_UNTESTED_HEADER),
+                         (getattr(report, "let_through", ()), HEADER)):
         if rows:
             out += [header, *_capped(rows)]
+            # an older merge is made again first: its links may be renewed already
+            if rows is report.stale_links and not getattr(report, "moved", "") and any(
+                    map(os.environ.get, SESSION_ENV)):
+                out.append(STALE_STEP + UNDO_STEP)
     return out
+
+
+def _unapproved_lines(core: Any, base: str, paths: Sequence[str], index: Mapping[str, Any]
+                      ) -> list[str]:
+    """SR-706: where approval only warns, the new or reworded requirements still without one, in
+    one line. Where it blocks, only what holds is printed (SR-374 EX-6)."""
+    from iaso import levels
+
+    if levels.level("merge.approval", core.root) != levels.WARN:
+        return []
+    ids = _reworded(core, base, paths, index)
+    names = [index[i].title for i, s in core.status(ids).items() if s.confirmation != "confirmed"]
+    if not names:
+        return []
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    said = "requirement isn't" if len(names) == 1 else "requirements aren't"
+    return [f"  {len(names)} new or reworded {said} approved yet: {'; '.join(names[:3])}{more}"]
 
 
 def _reworded(core: Any, base: str, paths: Sequence[str], index: Mapping[str, Any]
@@ -1439,10 +1689,12 @@ def _contradictions(core: Any, base: str, paths: Sequence[str], index: Mapping[s
     """SR-165 EX-2: the new or reworded requirements that contradict a live one, held only
     on a confident verdict and otherwise only noted (at most 5 each), with validate's
     ``supersedes`` warnings; the note when the judge could not be reached."""
+    from iaso import levels
     from iaso.awareness.early import check_live_rows
     from iaso.validate import validate
 
-    ids = _reworded(core, base, paths, index)
+    ids = [] if levels.off("merge.contradiction", core.root) else \
+        _reworded(core, base, paths, index)
     if not ids:
         return [], [], ""
     rows = check_live_rows(core, ids)
@@ -1471,10 +1723,16 @@ def hold_lines(report: Any, into: str) -> list[str]:
     with its options, so the agent asks exactly it and the answer is matched to it."""
     out: list[str] = []
     held = getattr(report, "into_default", True)   # DEC-271: a work branch only lists them
-    questions = getattr(report, "questions", ())
-    if questions:
+    preview = getattr(report, "preview", False)
+    hold = owner_text.PREMERGE_HELD if held else owner_text.PREMERGE_WILL_HOLD if preview else ""
+    asked = getattr(report, "questions", ())
+    # a work copy's own questions are not read at its landing in main
+    own = [q for q in asked if preview and not q["in_main"]]
+    for questions, hold_q in (([q for q in asked if q not in own], hold), (own, "")):
+        if not questions:
+            continue
         out.append(owner_text.PREMERGE_QUESTIONS_HEADER.format(
-            held=f" ({owner_text.PREMERGE_HELD})" if held else ""))
+            held=f" ({hold_q})" if hold_q else ""))
         out.extend(_capped([owner_text.PREMERGE_QUESTION.format(
             title='", "'.join(q.get("titles") or q["records"]),
             question=" ".join(str(q.get("question") or q.get("key") or "").split()),
@@ -1483,9 +1741,13 @@ def hold_lines(report: Any, into: str) -> list[str]:
             for q in questions]))
     sets = getattr(report, "unapproved_sets", ())
     if sets:    # SR-516: what the landing changes in an escalated set waits for the judge
-        out.append(owner_text.PREMERGE_SETS_HEADER)
+        out.append(owner_text.PREMERGE_SETS_HEADER.format(held=hold))
         out.extend(_capped([owner_text.PREMERGE_SET.format(
             title=r["title"], waiting=", ".join(r["waiting"])) for r in sets]))
+        from iaso import levels
+
+        if levels.level("ask.judge", Path.cwd()) != levels.BLOCK:    # SR-703 EX-19
+            out.append("  iaso spec ask makes the one question that can approve them")
     failing = getattr(report, "failing_tests", ())
     if failing:
         out.append(owner_text.PREMERGE_FAILING_HEADER.format(
@@ -1496,10 +1758,16 @@ def hold_lines(report: Any, into: str) -> list[str]:
     if proofs:   # not held: a branch's preview of what its landing will hold (report-683650f8)
         out.append((owner_text.PREMERGE_PROOFS_HEADER if held else
                     owner_text.PREMERGE_PROOFS_PREVIEW_HEADER).format(into=into))
-        out.extend(_capped([(owner_text.PREMERGE_PROOF_NOT_SHOWN if r["why"] ==
-                             "not shown working" else owner_text.PREMERGE_PROOF_EVALUATOR
-                             if r.get("evaluate") else owner_text.PREMERGE_PROOF_NOT_CONFIRMED)
-                            .format(**r) for r in proofs]))
+        from iaso.let_through import proof_lists
+
+        out.extend(proof_lists(proofs, lambda r: (
+            owner_text.PREMERGE_PROOF_NOT_SHOWN if r["why"] == "not shown working"
+            else owner_text.PREMERGE_PROOF_EVALUATOR if r.get("evaluate")
+            else owner_text.PREMERGE_PROOF_NOT_CONFIRMED).format(**r)))
+    loose = getattr(report, "landing_untraced", ())
+    if loose:
+        out.append(owner_text.PREMERGE_UNTRACED_PREVIEW_HEADER)
+        out.extend(_capped([f"  {row}" for row in loose]))
     return out
 
 
@@ -1532,6 +1800,8 @@ def render(report: PremergeReport) -> list[str]:
         out = [f"iaso: quick check of this {report.operation} step (no test run): "
                f"{report.into}"]
         finish = f"continue the {report.operation}"
+    if report.moved:        # no other step can end it: this merge never sees the newer commits
+        out.append(owner_text.MERGE_OLD.format(branch=report.moved))
     out.extend(report.settled)
     if report.intent_conflicts:
         out.append(owner_text.CONFLICTS_HEADER)
@@ -1559,7 +1829,9 @@ def render(report: PremergeReport) -> list[str]:
         out.extend(_capped([str(r["line"]) for r in report.unreadable]))
     if report.unstaged:
         out.append(owner_text.PREMERGE_UNSTAGED_HEADER)
-        out.extend(_capped([owner_text.PREMERGE_UNSTAGED.format(path=path, finish=finish)
+        said = owner_text.PREMERGE_NOW_STAGED if report.now_staged else \
+            owner_text.PREMERGE_UNSTAGED
+        out.extend(_capped([said.format(path=path, finish=finish)
                             for path in report.unstaged]))
     # only what holds is printed (SR-374 EX-6): a record file outside the merge holds the
     # default branch only (SR-260)
@@ -1570,7 +1842,8 @@ def render(report: PremergeReport) -> list[str]:
     if report.exit and report.operation == "fast-forward":
         out.append(owner_text.FF_UNDONE.format(merging=report.merging, into=report.into))
     elif report.exit:
-        out.append(owner_text.MERGE_HELD if merge else
+        out.append(owner_text.MERGE_OLD_HELD.format(branch=report.moved) if report.moved else
+                   owner_text.MERGE_HELD if merge else
                    owner_text.STEP_HELD.format(operation=report.operation))
     else:
         out.append(owner_text.PREMERGE_OK if merge else
@@ -1707,7 +1980,7 @@ def run_post_merge(root: Path) -> int:
     for line in report.lines:
         print(line)
     if not report.exit:
-        return _start_landing(root, checked=True)
+        return _start_landing(root, passed=_as_passed(report.unheld))
     action = os.environ.get("GIT_REFLOG_ACTION")     # git merge set it to its own name
     os.environ["GIT_REFLOG_ACTION"] = HELD_MOVE      # so ``held_work`` knows this reset
     try:
@@ -1735,8 +2008,14 @@ def _passed_path(root: Path) -> Path:
     return state_dir(root) / "cache" / "merge_passed"
 
 
-def _note_passed(root: Path) -> None:
-    """The tree the merge check just let through: only a landing of exactly that tree counts as
+def _as_passed(unheld: Iterable[str]) -> dict[str, Any]:
+    """What ``landing.spawn`` is told of a landing its check let through."""
+    return {"checked": not unheld, "unheld": tuple(unheld)}
+
+
+def _note_passed(root: Path, unheld: Iterable[str] = ()) -> None:
+    """The tree the merge check just let through, then the checks that could not hold it
+    (``PremergeReport.unheld``): only a landing of exactly that tree counts as
     checked at the next push (a switched-off hold or ``--no-verify`` leaves no note). It guards
     against a landing nobody checked, not against forgery: this file and the landing markers
     are plain files in ``.iaso/cache``."""
@@ -1744,20 +2023,23 @@ def _note_passed(root: Path) -> None:
     if tree:
         path = _passed_path(root)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(tree, encoding="utf-8")
+        path.write_text("\n".join((tree, *unheld)), encoding="utf-8")
 
 
-def _passed(root: Path) -> bool:
+def _passed(root: Path) -> dict[str, Any]:
+    """``_as_passed`` of HEAD, ``{}`` when no check let exactly its tree through."""
     tree = (_git(root, "rev-parse", "HEAD^{tree}") or "").strip()
     try:
-        return bool(tree) and _passed_path(root).read_text(encoding="utf-8") == tree
+        noted, *unheld = _passed_path(root).read_text(encoding="utf-8").split("\n")
     except OSError:
-        return False
+        return {}
+    return _as_passed(unheld) if tree and noted == tree else {}
 
 
-def _start_landing(root: Path, before_ref: str = "ORIG_HEAD", checked: bool = False) -> int:
+def _start_landing(root: Path, before_ref: str = "ORIG_HEAD",
+                   passed: Mapping[str, Any] | None = None) -> int:
     """SR-296: work that landed on the default branch (a merge commit or a fast-forward)
-    starts the landing job, detached, so the hook stays within its time limit. ``checked``: a
+    starts the landing job, detached, so the hook stays within its time limit. ``passed``: a
     fast-forward the check just passed; a merge commit is looked up (``_passed``). Every merge
     gets the whole job, one made with the check's hooks gone too (the owner's answers on SR-286
     and SR-296): that is said here, and the next push judges what no check covered."""
@@ -1770,7 +2052,7 @@ def _start_landing(root: Path, before_ref: str = "ORIG_HEAD", checked: bool = Fa
             if moved and _git(root, "merge-base", "--is-ancestor", before, head) is not None:
                 from iaso.boundary import landing
 
-                landing.spawn(root, head, before, checked or _passed(root))
+                landing.spawn(root, head, before, **(passed or _passed(root)))
                 for line in disabled_line(root):
                     print(line)
     except Exception:  # noqa: BLE001 - advisory: never fails the hook
@@ -1785,9 +2067,11 @@ def run_hook(core: Any, hook: str = HOOK) -> int:
     for line in report.lines or render(report):
         print(line)
     # into another branch the check is lighter (DEC-271), and its tree can be the one that lands
-    if not (report.exit or report.skipped) and report.operation == "merge" and report.into_default:
+    # the checks that could not hold it are noted too: a push looks again once one of them can
+    if not (report.exit or report.skipped) and report.operation == "merge" \
+            and report.into_default:
         try:
-            _note_passed(Path(core.root))
+            _note_passed(Path(core.root), report.unheld)
         except OSError:   # the landing then counts as unchecked: the next push judges it
             pass
     return report.exit

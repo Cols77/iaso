@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -90,8 +91,6 @@ JUDGE_PRESET: Mapping[str, str] = {
     "validated_against": "heygen/heygen-decision-1-turbo",
     "credential_env": "OPENROUTER_API_KEY"}
 # the provider-specific ``judgment.judge`` keys a new setup replaces
-PROVIDER_KEYS = frozenset({"base_url", "path", "model", "fallback_model", "validated_against",
-                           "credential_env"})
 
 
 def judge_settings(raw: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -164,6 +163,9 @@ class PresentConfig:
     # retired (SR-173): the intent card's full | compact | off; read as off, ignored
     card: str = ""
     ascii: bool = False          # the status card without glyphs
+    # SR-607: off where nobody looks (a benchmark's throwaway project): no design is published
+    # or opened. It says nothing about whether somebody answers questions
+    design: bool = True
 
 
 @dataclass(frozen=True)
@@ -258,12 +260,10 @@ def model_of(config: Config, level: str, provider: str | None = None) -> str:
 
 @dataclass(frozen=True)
 class DebugConfig:
-    """SR-327: self-debug outside iaso's own repository, and issue reporting, both off."""
+    """SR-327: self-debug outside iaso's own repository, off. Where iaso's checkout is and
+    whether a defect may be posted are the owner's own settings (``iaso.elsewhere``)."""
 
     self_fix: bool = False
-    source: str = ""             # iaso's source checkout, where the fix lands on a branch
-    report_issues: bool = False
-    issues_repo: str = ""        # owner/name; empty: iaso's own GitHub repository
 
 
 @dataclass(frozen=True)
@@ -344,6 +344,9 @@ def config_from_mapping(data: Mapping[str, Any] | None) -> Config:
     return dataclasses.replace(_build(Config, data), source_dirs_set="source_dirs" in data)
 
 
+_UNREADABLE: set[str] = set()     # said once in a process, however often it is loaded
+
+
 def load_config(root: Path) -> Config:
     """Config for ``root``; defaults when ``.iaso/config.yaml`` is absent."""
     iaso_dir = state_dir(Path(root))
@@ -365,8 +368,14 @@ def load_config(root: Path) -> Config:
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     try:
         data = yaml.load(path.read_text(encoding="utf-8"), Loader=loader) or {}
-    except yaml.YAMLError:
-        data = {}
+    except (yaml.YAMLError, UnicodeDecodeError) as exc:
+        # not cached: each command says it until the file is repaired
+        if key not in _UNREADABLE:
+            _UNREADABLE.add(key)
+            why = " ".join(str(exc).split())[:200]
+            print(f"iaso: {path} cannot be read, so its settings are not used and the "
+                  f"defaults apply: {why}", file=sys.stderr)
+        return Config()
     if not isinstance(data, dict):
         data = {}
     try:

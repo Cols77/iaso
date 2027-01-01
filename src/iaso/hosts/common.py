@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from iaso.confirm import SELF_RECORDED
@@ -91,6 +92,30 @@ def launcher_argv(root: Path, requested: str = "auto", *,
     if venv is not None:
         return [venv.relative_to(root).as_posix(), "-m", "iaso"]
     return ["uv", "run", "--no-sync", "iaso"]
+
+
+_BLOCK_LAUNCHER = re.compile(r"^- `(.+) brief` prints the current intent", re.MULTILINE)
+
+
+def _machine_local(argv: Sequence[str]) -> bool:
+    return any(part.startswith("/") or PureWindowsPath(part).is_absolute() for part in argv)
+
+
+def shared_argv(root: Path, path: Path, argv: Sequence[str]) -> list[str]:
+    """The launcher for the instruction block in ``path``, a file usually committed and
+    shared, so never one machine's absolute path (a host's own configuration may hold one):
+    ``argv`` when portable, else the portable one the block already names, else ``auto``."""
+    if not _machine_local(argv):
+        return list(argv)
+    found = _BLOCK_LAUNCHER.search(read_text(path) or "")
+    if found:
+        try:
+            current = shlex.split(found.group(1))
+        except ValueError:
+            current = []
+        if current and not _machine_local(current):
+            return current
+    return launcher_argv(root, "auto")
 
 
 def command_line(argv: Sequence[str]) -> str:
@@ -327,11 +352,6 @@ def prompt_lines(root: Path, prompt_hook: bool, how: str) -> list[str]:
     return lines
 
 
-def installed_hosts(root: Path, detectors: Iterable[tuple[str, Callable[[Path], bool]]],
-                    skip: str) -> list[str]:
-    return [name for name, installed in detectors if name != skip and installed(root)]
-
-
 # --------------------------------------------------------------------------- shared block
 
 # What each adapter leaves in the repository, by path only (no adapter imports another).
@@ -411,10 +431,12 @@ def missing_git_hooks(root: Path) -> list[str] | None:
 
     from iaso.boundary import premerge as pm
     from iaso.boundary import prepush
+    from iaso.launcher import repo_hooks_env
 
     try:
         path = subprocess.run(["git", "rev-parse", "--git-path", "hooks"], cwd=root, text=True,
-                              capture_output=True, check=True).stdout.strip()
+                              capture_output=True, check=True,
+                              env=repo_hooks_env()).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None
     hooks = Path(path) if Path(path).is_absolute() else Path(root) / path

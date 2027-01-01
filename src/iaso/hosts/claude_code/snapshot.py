@@ -78,8 +78,12 @@ def build_snapshot(core: CoreAPI, *, verify: VerifyAPI | None = None,
     tests, failing, regressions = (tests_summary if tests_summary is not None
                                    else tests_state(evidence))
     from iaso.present.cards import judge_label
+    from iaso.query import retired_ids
     from iaso.store import unreadable
+    from iaso.understand.backlog import judged_ids
 
+    # as ``cards.awaiting_lines`` counts them: a judged or a replaced record waits on no judge
+    settled = retired_ids(index) | judged_ids(core, [index[i] for i in statuses if i in index])
     confirmed_by: dict[str, int] = {}
     for status in requirements:
         if status.confirmation == "confirmed" and status.approved_by:
@@ -89,8 +93,8 @@ def build_snapshot(core: CoreAPI, *, verify: VerifyAPI | None = None,
         at=utc_now(),
         requirements_total=len(requirements),
         requirements_confirmed=sum(s.confirmation == "confirmed" for s in requirements),
-        proposed=sum(s.confirmation != "confirmed" and s.superseded_by is None
-                     for s in statuses.values()),
+        proposed=sum(s.confirmation != "confirmed" and i not in settled
+                     for i, s in statuses.items()),
         stale_links=sum(state.state == "stale" for state in links),
         dangling_links=sum(state.state == "dangling" for state in links),
         tests=tests,  # type: ignore[arg-type]

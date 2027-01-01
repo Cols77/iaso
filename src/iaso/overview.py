@@ -95,12 +95,13 @@ def _questions(main: Path, _last: str) -> tuple[list[dict[str, str]], str]:
 
 
 def _faults(main: Path, _last: str) -> tuple[list[dict[str, str]], str]:
-    from iaso import debug
+    from iaso import casestate, debug
 
-    folder = main.joinpath(".iaso", *debug.STORE)
-    rows = [_row(c.get("detail") or c["id"], c["id"], "waits for the owner"
-                 if c.get("waiting") else "open") for c in debug.open_cases(main)]
-    return rows, _whole(folder.glob("*.json"), "fault files")
+    # ``order`` leaves the finished ones out: only faults not at their true end are listed
+    rows = [_row(c.get("detail") or c["id"], c["id"], casestate.state(c))
+            for c in casestate.order(debug.all_cases(main))]
+    files = (f for home in debug._homes(main) for f in debug._folder(home).glob("*.json"))
+    return rows, _whole(files, "fault files")
 
 
 def _known(main: Path, _last: str) -> tuple[list[dict[str, str]], str]:

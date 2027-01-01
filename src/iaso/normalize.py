@@ -62,10 +62,12 @@ def utc_now() -> str:
 
 # Owner rule 2026-12-22: no home or temp path in a new tracked record or log entry.
 _BEFORE = r"(?<![\w.~-])"
-_HOME = re.compile(_BEFORE + r"(?:[A-Za-z]:)?[/\\](?:home|Users)[/\\][^/\\\s\"'`)]+"
-                   r"(?=[/\\]|$|[\s\"'`)])")
-_TMP = re.compile(_BEFORE + r"(?:/tmp|/var/folders|/run/user)(?=/|$)"
-                  r"|[A-Za-z]:[/\\]Users[/\\][^/\\]+[/\\]AppData[/\\]Local[/\\]Temp")
+# One pass, the temp folder first: Windows keeps it in the home folder.
+_MACHINE = re.compile(
+    r"(?P<tmp>" + _BEFORE + r"(?:/tmp|/var/folders|/run/user)(?=/|$)"
+    r"|[A-Za-z]:[/\\]Users[/\\][^/\\]+[/\\]AppData[/\\]Local[/\\]Temp)"
+    r"|" + _BEFORE + r"(?:[A-Za-z]:)?[/\\](?:home|Users)[/\\][^/\\\s\"'`)]+"
+    r"(?=[/\\]|$|[\s\"'`)])")
 
 
 def scrub_paths(value: Any, root: Path | str | None = None) -> Any:
@@ -79,6 +81,8 @@ def scrub_paths(value: Any, root: Path | str | None = None) -> Any:
     if not isinstance(value, str):
         return value
     if root is not None:
-        for base in dict.fromkeys((Path(root).as_posix(), Path(root).resolve().as_posix())):
-            value = value.replace(base + "/", "")
-    return _TMP.sub("<tmp>", _HOME.sub("~", value))
+        for base in (Path(root), Path(root).resolve()):     # Windows writes it with \ or /
+            value = value.replace(f"{base.as_posix()}/", "")
+            for sep in "/\\":
+                value = value.replace(f"{base}{sep}", "")
+    return _MACHINE.sub(lambda m: "<tmp>" if m["tmp"] else "~", value)

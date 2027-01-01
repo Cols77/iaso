@@ -13,6 +13,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+from iaso import levels
 from iaso.cliutil import EXIT_FINDINGS, EXIT_REFUSED, EXIT_USAGE, add_common, emit, resolve_root
 
 
@@ -125,7 +126,7 @@ def cmd_new(command: str, argv: list[str]) -> int:
             lines.append("iaso: " + UNCHECKED_NOTE.replace("give --prompt", "use iaso "
                                                             "intent --prompt"))
         emit({"id": record.id, "path": record.path, "hash": record.hash} if args.as_json
-             else lines, args.as_json)
+             else [*lines, *levels.hints(core.root)], args.as_json)
         return 0
 
     return _guarded(act)
@@ -170,7 +171,7 @@ def cmd_intent(command: str, argv: list[str]) -> int:
 
 
 def cmd_example(command: str, argv: list[str]) -> int:
-    from iaso.capture.records import add_example
+    from iaso.capture.records import OWNER_AGAIN, add_example, owner_next
 
     parser = _parser(command, "Append a given/when/then example EX-n to a requirement.")
     parser.add_argument("sr")
@@ -197,7 +198,8 @@ def cmd_example(command: str, argv: list[str]) -> int:
         if args.quote and prompt is None:
             lines.append("iaso: " + UNCHECKED_NOTE)
         if was is not None and was.confirmation == "confirmed":
-            lines.append(f"iaso: {record.id} was confirmed; this edit needs the owner again")
+            lines.append(f"iaso: {OWNER_AGAIN.format(id=record.id)}"
+                         + owner_next(core.root, record.id))
         emit({"id": record.id, "example": example_id, "state": state} if args.as_json
              else lines, args.as_json)
         return 0
@@ -210,7 +212,11 @@ def cmd_decide(command: str, argv: list[str]) -> int:
 
     parser = _parser(command, "Record a decision: \"I assumed A; B also fits\".")
     parser.add_argument("--question", default="")
-    parser.add_argument("--chosen", required=True)
+    parser.add_argument("--chosen", default="")
+    parser.add_argument("--check", default="", help="the check that settles this assumption")
+    parser.add_argument("--result", default=None, metavar="DEC",
+                        help="record what the check of DEC showed (with --saw)")
+    parser.add_argument("--saw", default="", help="what the check showed")
     parser.add_argument("--alt", action="append", default=[], dest="alternatives")
     parser.add_argument("--matters", action="store_true",
                         help="the answer changes what gets built (may be asked, once)")
@@ -226,6 +232,15 @@ def cmd_decide(command: str, argv: list[str]) -> int:
         from iaso.approvals import Refused
         from iaso.awareness.answer import unbacked_choice
 
+        if args.result:
+            from iaso.capture.records import record_result
+
+            record_result(core, args.result, args.saw)
+            emit({"id": args.result} if args.as_json
+                 else f"iaso: {args.result} checked: {args.saw}", args.as_json)
+            return 0
+        if not args.chosen:
+            parser.error("--chosen is required")
         refusal = unbacked_choice(core, args.decides, args.chosen, args.supersede,
                                   supersede=bool(args.supersede))
         if refusal:
@@ -233,7 +248,8 @@ def cmd_decide(command: str, argv: list[str]) -> int:
         record = decide(core, args.question, args.chosen, args.alternatives,
                         matters=args.matters, recommended=args.recommended,
                         decides=args.decides, derives_from=args.derives,
-                        supersede=args.supersede, rationale=args.rationale)
+                        supersede=args.supersede, rationale=args.rationale,
+                        check=args.check)
         alts = record.fields.get("alternatives") or []
         line = (f"iaso: {record.id} proposed: I assumed {record.fields['chosen']}"
                 + (f"; {' / '.join(alts)} also fits" if alts else ""))
@@ -298,15 +314,31 @@ def cmd_spec(command: str, argv: list[str]) -> int:
 
     parser = _parser(command, "An escalated spec (an INT with mode escalated and members): "
                      "show prints every member in full with the set hash; state says whether "
-                     "the judge approved each record.")
-    parser.add_argument("action", choices=["show", "state"])
-    parser.add_argument("anchor", metavar="INT")
+                     "the judge approved each record; ask prints the one "
+                     "question about the requirements that hold a landing.")
+    parser.add_argument("action", choices=["show", "state", "ask"])
+    parser.add_argument("anchor", metavar="INT", nargs="?")
+    parser.add_argument("--merge", metavar="BASE", default=None,
+                        help="ask: the branch the landing goes into (default: the default one)")
     args = parser.parse_args(argv)
     core = _core(args)
 
     def act() -> int:
         try:
-            if args.action == "show":
+            if args.action == "ask":
+                from iaso.boundary.one_question import ask
+                from iaso.stale import current_session
+                from iaso.understand.files import CLI_SESSION
+
+                found, said = ask(core, args.merge, current_session(core.root) or CLI_SESSION)
+                for line in said:
+                    print(line, file=sys.stderr)
+                if found is None:
+                    return EXIT_FINDINGS
+                emit(found, True)
+            elif args.anchor is None:
+                raise SpecError(f"spec {args.action} needs an INT")
+            elif args.action == "show":
                 lines = show_lines(core, args.anchor)
                 emit({"lines": lines} if args.as_json else lines, args.as_json)
             elif args.action == "state":
@@ -340,6 +372,7 @@ def cmd_clarify(command: str, argv: list[str]) -> int:
         import dataclasses
         import json
 
+        from iaso import levels
         from iaso.capture.records import CaptureError
 
         questions = []
@@ -355,7 +388,8 @@ def cmd_clarify(command: str, argv: list[str]) -> int:
         request = " ".join(args.request)
         view = clarify(core, request, questions)
         write_session(core, view, request)
-        emit(dataclasses.asdict(view) if args.as_json else view_lines(view), args.as_json)
+        asks = levels.level("ask.request", core.root) == levels.BLOCK
+        emit(dataclasses.asdict(view) if args.as_json else view_lines(view, asks), args.as_json)
         return 0
 
     return _guarded(act)
@@ -415,7 +449,7 @@ def cmd_config(command: str, argv: list[str]) -> int:
 
     parser = _parser(command, "Owner settings: auto-approve on|off and show run in your own "
                      "terminal only (logged in the event log); card is retired.")
-    parser.add_argument("setting", choices=["auto-approve", "evaluator", "show", "card"])
+    parser.add_argument("setting", choices=["auto-approve", "evaluator", "runner", "show", "card"])
     parser.add_argument("value", nargs="?", default=None)
     parser.add_argument("--backend", default="judge")
     parser.add_argument("--min-probability", type=float, default=0.9)
@@ -439,6 +473,15 @@ def cmd_config(command: str, argv: list[str]) -> int:
                 parser.error("evaluator takes always or ask")
             evaluatorpref.set_terminal(core, args.value)
             print(f"iaso: evaluator {args.value} (by: owner; logged)")
+            return 0
+        if args.setting == "runner":
+            from iaso.evaluate import cloud
+
+            try:
+                cloud.set_runner(core.root, args.value or "")
+            except ValueError as exc:
+                parser.error(str(exc))
+            print(f"iaso: proofs may be checked on {args.value}; kept on this computer only")
             return 0
         if args.value not in ("on", "off"):
             parser.error("auto-approve takes on or off")

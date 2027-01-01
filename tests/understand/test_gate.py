@@ -98,6 +98,13 @@ def test_validate_reports_a_gate_opened_by_hand(repo: Path) -> None:
     assert any(SESSION in str(p) for p in problems)
 
 
+def test_validate_leaves_an_older_iasos_closure_alone(repo: Path) -> None:
+    """It no longer stops anything, so it reads as open; it was reported as opened by hand."""
+    gate.close(repo, SESSION, "sha256:old", "intent change: DEC-001")
+    assert not gate.is_closed(repo, SESSION)
+    assert gate.problems(open_core(repo)) == []
+
+
 def test_a_gate_closed_for_a_newer_message_is_not_opened_for_an_older_one(repo: Path) -> None:
     core = open_core(repo)
     gate.close(repo, SESSION, "sha256:new", "x")

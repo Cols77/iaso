@@ -90,6 +90,7 @@ def test_ex1_new_code_no_record_links_gets_a_proposed_linked_record_before_the_c
     assert events[0]["records"]                      # proposed and judged, never left untraced
 
 
+@pytest.mark.sr("SR-501")
 def test_ex1_without_the_record_the_case_stays_open(iaso_repo: Path, monkeypatch) -> None:
     """The record cannot be written or judged: nothing is committed and the case stays open."""
     from iaso import selfdebug
@@ -101,6 +102,7 @@ def test_ex1_without_the_record_the_case_stays_open(iaso_repo: Path, monkeypatch
     assert _fix_commits(iaso_repo) == "0"
 
 
+@pytest.mark.sr("SR-501")
 def test_ex1_a_new_record_the_judge_refuses_commits_nothing(iaso_repo: Path) -> None:
     out, _, _ = _gfix(iaso_repo, Fixer(adds_helper), GuardJudge(within=False), rounds=1)
     assert out.state != "fixed"
@@ -123,7 +125,7 @@ def test_ex4_code_added_to_a_linked_file_is_checked_against_its_requirement(
     out, _, _ = _gfix(iaso_repo, fixer, judge, rounds=1)
     assert judge.within_asked, "the judge was never asked whether the added code is in SR-001"
     assert "rounded" in str(judge.within_asked[0])
-    assert out.state in ("owner", "reported") and _state(iaso_repo) == "open"
+    assert out.state == "waiting" and out.question and _state(iaso_repo) == "open"
     assert _fix_commits(iaso_repo) == "0"
 
 
@@ -131,6 +133,22 @@ def test_ex4_added_code_within_the_requirement_passes(iaso_repo: Path) -> None:
     judge = GuardJudge(within=True)
     out, _, _ = _gfix(iaso_repo, Fixer(adds_inside_linked_file), judge)
     assert out.state == "fixed" and judge.within_asked
+
+
+def test_ex4_added_code_is_read_against_every_requirement_of_the_file(iaso_repo: Path) -> None:
+    """report-dd8ffe9b: only the last record linked to the file was read, so a fix the other
+    one asked for was refused."""
+    record = iaso_repo / ".iaso/requirements/SR-001.md"
+    for n, word in (("0", "ROUNDS"), ("2", "PRINTS")):      # one read before it, one after
+        (record.parent / f"SR-00{n}.md").write_text(record.read_text("utf-8").replace(
+            "SR-001", f"SR-00{n}").replace("statement:", f"statement: {word} and", 1), "utf-8")
+    _git(iaso_repo, "add", "-A")
+    _git(iaso_repo, "commit", "-q", "--no-verify", "-m", "three requirements of one file")
+    judge = GuardJudge(within=True)
+    out, _, _ = _gfix(iaso_repo, Fixer(adds_inside_linked_file), judge)
+    assert out.state == "fixed", out.detail
+    [asked] = judge.within_asked
+    assert "ROUNDS" in asked["requirement"] and "PRINTS" in asked["requirement"]
 
 
 def test_the_merge_into_main_still_waits_for_the_owner(iaso_repo: Path) -> None:
@@ -159,19 +177,35 @@ def unlinks_the_record(wt: Path) -> None:
     rec.write_text(text.replace("path: src/iaso/calc.py", "path: src/iaso/gone.py"), "utf-8")
 
 
-@pytest.mark.parametrize("step", [rewords_the_record, unlinks_the_record])
-def test_ex3_a_fixer_editing_a_record_itself_asks_and_commits_nothing(
-        iaso_repo: Path, step) -> None:
-    out, _, _ = _gfix(iaso_repo, Fixer(step), GuardJudge(), rounds=1)
+@pytest.mark.sr("SR-501")
+def test_ex3_a_fixer_editing_a_record_itself_asks_and_commits_nothing(iaso_repo: Path) -> None:
+    out, _, _ = _gfix(iaso_repo, Fixer(rewords_the_record), GuardJudge(), rounds=1)
     assert out.state == "owner" and _state(iaso_repo) == "open"
     assert _fix_commits(iaso_repo) == "0"
-    from iaso import stale
-    from iaso.understand import judge as judges
+    from debug.flow import owner_asked
 
-    session = stale.current_session(iaso_repo)
-    asked = [q for q in judges.unanswered(open_core(iaso_repo), session)
-             if q.get("header") == "Self-fix"]
-    assert len(asked) == 1 and asked[0]["records"][0]["id"] == "SR-001"
+    (text,) = owner_asked(iaso_repo, "s1")
+    assert "would change what a requirement says" in text and "Adds numbers" in text
+
+
+@pytest.mark.sr("SR-501")
+def test_a_fixer_dropping_a_link_is_stopped_with_the_reason_and_no_question(
+        iaso_repo: Path) -> None:
+    from debug.flow import owner_asked
+
+    out, _, _ = _gfix(iaso_repo, Fixer(unlinks_the_record), GuardJudge(), rounds=1)
+    assert out.state != "fixed" and _state(iaso_repo) == "open"
+    assert _fix_commits(iaso_repo) == "0"
+    assert "SR-001's link to src/iaso/calc.py out" in out.detail
+    assert not [q for q in owner_asked(iaso_repo, "s1") if "requirement" in q]
+
+
+@pytest.mark.sr("SR-501")
+def test_the_round_after_a_dropped_link_starts_with_the_link_back(iaso_repo: Path) -> None:
+    out, _, _ = _gfix(iaso_repo, Fixer(unlinks_the_record, fixes_add), GuardJudge())
+    assert out.state == "fixed", out.detail
+    record = _git(iaso_repo, "show", f"{BRANCH}:.iaso/requirements/SR-001.md")
+    assert "path: src/iaso/calc.py" in record and "gone.py" not in record
 
 
 class PlainJudge(Judge):
@@ -191,6 +225,7 @@ def test_ex1_the_background_job_opens_the_configured_judge_for_a_new_record(
     assert any(s["path"] == HELPER for s in real.within_asked)
 
 
+@pytest.mark.sr("SR-501")
 def test_ex1_no_reachable_judge_holds_the_case_and_commits_nothing(
         iaso_repo: Path, monkeypatch) -> None:
     from iaso.understand import repin

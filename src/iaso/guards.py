@@ -33,6 +33,33 @@ def table(record) -> dict[str, tuple[str, str]]:
     return out
 
 
+STATES = ("kept", "replaced", "dropped")
+
+
+def missing(record) -> list[str]:
+    """The guards a requirement's table does not state as kept, replaced or dropped."""
+    said = table(record) if record is not None else {}
+    return [g for g in NORMAL_GUARDS if said.get(g, ("",))[0] not in STATES]
+
+
+def entry(raw, name: str) -> dict[str, str]:
+    """The table an agent captures, checked: the six guards only, each kept, replaced or
+    dropped; a guard that is not kept says by what, or why. ValueError names what is wrong."""
+    if not isinstance(raw, dict):
+        raise ValueError(f"{name} must map each guard to kept, 'replaced by ...' or "
+                         "'dropped, why'")
+    out = {}
+    for guard, text in raw.items():
+        words = " ".join(str(text).split())
+        state = words.split()[0].strip(",;:") if words else ""
+        if guard not in NORMAL_GUARDS:
+            raise ValueError(f"{name}: no guard {guard!r}; they are {', '.join(NORMAL_GUARDS)}")
+        if state not in STATES or (state != "kept" and len(words.split()) < 3):
+            raise ValueError(f"{name}.{guard}: say kept, 'replaced by ...' or 'dropped, why'")
+        out[guard] = words
+    return out
+
+
 def owner_yes(core, path: str, guard: str) -> bool:
     """A decision naming the path's requirement and the guard that the owner chose to drop."""
     sr = OUTSIDE_PATHS[path]

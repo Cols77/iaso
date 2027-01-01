@@ -197,3 +197,38 @@ def test_clarify_card_answered_before_any_edit(tmp_path: Path, hook_input: Any) 
     [dec] = _decisions(mine)
     assert dec.fields["chosen"] == "feat-x's version"
     assert open_core(mine).status([dec.id])[dec.id].confirmation == "confirmed"
+
+
+@pytest.mark.parametrize("who", ["s1", "s2", ""])
+def test_where_nobody_is_asked_only_the_change_itself_tells_the_agent_to_decide(
+        who: str, tmp_path: Path, hook_input: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """In a checkout several sessions share: no turn's end says it to one that can't act on it,
+    and it is counted once."""
+    from iaso import levels
+
+    path = levels.machine_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("preset: trial\n", encoding="utf-8")
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    if who:
+        monkeypatch.setenv("IASO_SESSION_ID", who)
+        said = "\n".join([*change(mine, OURS).lines, _clarify(mine)])
+        monkeypatch.delenv("IASO_SESSION_ID")
+        assert "Decide it yourself" in said and "ask the owner" not in said, said
+    else:       # a landing, or a file a command wrote
+        requirement(mine, "SR-005", "relay checks", OURS, feature="FEAT-002")
+    told = "".join(_turn(mine, hook_input)[1] for _ in range(2))
+    assert "says something else" not in told and ASK_OWNER not in told, told
+    monkeypatch.setattr(levels, "SESSION", "")
+    assert levels.counts(mine)["ask.version"] == {"warn": 1, "different": 1}
+
+
+def test_another_sessions_conflict_is_not_asked_here(
+        tmp_path: Path, hook_input: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _other, mine = _lanes(tmp_path)
+    _start_turn(mine)
+    monkeypatch.setenv("IASO_SESSION_ID", "s2")
+    change(mine, OURS)
+    monkeypatch.delenv("IASO_SESSION_ID")
+    assert not early_asks(_turn(mine, hook_input)[1])

@@ -1,0 +1,10 @@
+{
+  "id": "keepsboth.v1",
+  "title": "Does the combined version keep everything both ask for?",
+  "type": "object",
+  "required": ["keeps_both"],
+  "properties": {
+    "keeps_both": {"type": "boolean"},
+    "reason": {"type": "string"}
+  }
+}

@@ -47,6 +47,9 @@ LOCK_STALE_S = 10.0
 # machine delays an append and never loses it; under a hook's time limit (timebox.until)
 # it waits only the time left
 LOCK_WAIT_S = LOCK_STALE_S + 2.0
+# while the lock goes from writer to writer the log moves, so the wait starts again at each
+# change: on a slow disk the others' entries alone outlast it. In all it never waits longer:
+LOCK_LIMIT_S = 120.0
 APPEND_BATCH_SIZE = 32  # bound each lock hold; every entry remains its own immutable file
 PACK_VERSION = 1
 # A cold read takes the entry files the pack cache misses from git's object store in one
@@ -72,6 +75,8 @@ SHARED_KINDS = frozenset({
     "proof-confirmed",    # DEC-116: the owner's yes to a proof (the outcome, not their words)
     "proof-verified", "proof-not-verified", "proof-overruled",  # SR-397: outcomes only
     "proof-unchecked",    # SR-472: could not check, so a guided check may be offered
+    # SR-341: a sandbox limit shown real, and the owner's yes to landing it unseen
+    "proof-limit-confirmed", "proof-sandbox-allowed",
     "test-change-verdict",   # SR-207: a judge's reading of a test edit that hid a regression
     "question-pushback", "question-ruling",   # SR-362: past send-backs (the step is gone)
     "intent-closed",      # SR-506: the merge into main reads which branches a loop closed
@@ -84,6 +89,7 @@ OWNER_WORDS_KINDS = frozenset({
     "pre-intent",         # iaso's first reading of a message, kept verbatim
     "question-answer",    # the owner's answer to a question of iaso's
     "answer-bound",       # SR-362: an answer given before its rewording, pointed at its keys
+    "room-comment",       # SR-633: the owner's comment on a part of the loop's design page
     "premise",            # the messages a record's judgment read (committed before DEC-116)
     "owner-words",        # DEC-116: the text split out of a shared entry, joined by digest
 })
@@ -105,15 +111,19 @@ OWNER_TEXT_RECORD_FIELDS: dict[str, tuple[str, ...]] = {
     "rejection": ("premise",),
 }
 # SR-376: telemetry. The live entry files are ignored by git (the records folder's .gitignore);
-# the landing moves every one older than the landing into the kind's tracked segment, liveness
-# not consulted.
+# the landing moves those of replaced or retired records into the kind's tracked segment.
 TELEMETRY_KINDS = frozenset({"judgment"})
+# Nearly every entry of a log in use, and almost no reader wants them ("offer" has none left,
+# SR-403): ``Core.events`` leaves them out, a caller names them (``Core.events_of``).
+BULK_KINDS = TELEMETRY_KINDS | {"offer"}
 LOCAL_KINDS = frozenset({
     "verdict", "trial", "card-press", "card-settled", "card-withdrawn", "gate", "read-entry",
     "job-note", "triage", "merge-evidence", "repin", "relink", "unlink", "eval-run", "judge-setup",
     "intent-gate", "intent-done", "card-unsettled", "answer-unbound",
     "question-withdrawn", "answer-read",
     "test-run",         # SR-536: written to the store in git's common folder (paths.test_run_store)
+    "link-refresh",     # SR-703, DEC-1214: a moved link whose refresh did not go through
+    "loop-setup",       # SR-716: the owner's change of a running loop, on its page
     "study-choice",     # the owner's press on a study idea; the studies stay on the machine too
     # DEC-605, DEC-607: machine-local; a debug case's review, a mod's and the browser's hello
     "selfdebug-review", "selfdebug-guard", "mod-hello", "browser-hello",
@@ -352,7 +362,8 @@ class _Lock:
         from iaso import timebox
 
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        deadline = time.monotonic() + (timebox.cap(LOCK_WAIT_S) or LOCK_WAIT_S)
+        limit = time.monotonic() + (timebox.cap(LOCK_LIMIT_S) or LOCK_LIMIT_S)
+        deadline, holder = limit, None
         while True:
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -361,10 +372,12 @@ class _Lock:
                 return self
             except FileExistsError:
                 try:
-                    if (time.time() - self.path.stat().st_mtime > LOCK_STALE_S
-                            or _holder_dead(self.path)):
+                    held = self.path.stat()
+                    if time.time() - held.st_mtime > LOCK_STALE_S or _holder_dead(self.path):
                         os.remove(self.path)
                         continue
+                    if holder != (holder := (held.st_ino, held.st_mtime_ns)):
+                        deadline = min(limit, time.monotonic() + LOCK_WAIT_S)
                 except OSError:
                     continue
                 if time.monotonic() > deadline:
@@ -492,9 +505,11 @@ def _left_out(paths: IasoPaths) -> Path | None:
         return folder
     import subprocess
 
+    from iaso import gitrun
+
     def run(*args: str, names: str = "") -> str:
-        return subprocess.run(["git", *args], cwd=paths.root, input=names.encode(), check=True,
-                              capture_output=True, timeout=GIT_BATCH_TIMEOUT_S).stdout.decode()
+        return gitrun.run(["git", *args], cwd=paths.root, input=names.encode(), check=True,
+                          capture_output=True, timeout=GIT_BATCH_TIMEOUT_S).stdout.decode()
 
     had, files = held.get("files") or {}, {}
     try:
@@ -735,9 +750,8 @@ def sibling_roots(paths: IasoPaths) -> list[Path]:
 
 
 def _worktree_roots(paths: IasoPaths) -> list[Path]:
-    """``sibling_roots`` up to ``SIBLING_MAX``: what a read of the log may consult. Those that
-    logged the owner's words last come first (report-307d2564: an answer given in a worktree's
-    session reaches the main checkout however many worktrees there are)."""
+    """``sibling_roots`` up to ``SIBLING_MAX``, those that logged the owner's words last first:
+    whose caches and decisions a read may consult."""
     still = _still.get()
 
     def last_words(root: Path) -> int:
@@ -790,33 +804,60 @@ def shared_reads() -> Iterator[None]:
         _shared.reset(token)
 
 
-def _words_entry(folder: Path, name: str) -> LogEntry | None:
-    """One entry file of another checkout; None when unreadable or not matching its digest."""
-    path = str(folder / name)
+def _words_entry(path: str, name: str, packed: Any = None,
+                 sound: bool = False) -> LogEntry | None:
+    """One entry file of another checkout (``name``: kind/file; ``packed``: what its own pack
+    cache holds of it, ``sound`` when that pack was checked before); None when unreadable or
+    not matching its digest."""
     held = _shared.get()
     if held is not None and path in held:
         return held[path]
     try:
-        raw = _parse_entry(_read_file(path))
+        raw = packed if isinstance(packed, dict) else _parse_entry(_read_file(path))
     except OSError:
         return None
-    entry = _to_entry("events", raw, -1, f"{folder.name}/{name}") \
-        if raw is not None and raw.get("digest") == entry_digest(raw) else None
+    entry = _to_entry("events", raw, -1, name) \
+        if raw is not None and (sound or raw.get("digest") == entry_digest(raw)) else None
     if held is not None and entry is not None:   # one caught half-written is read again
         held[path] = entry
     return entry
 
 
-def _folder_words(folder: Path) -> list[LogEntry]:
-    """The readable entries of one kind folder of another checkout, by name."""
+def _folder_words(other: Path, kind: str, sound: dict[str, str]) -> list[LogEntry]:
+    """The readable entries of one kind folder of another checkout, by name: a file unchanged
+    since that checkout packed it is not opened (thousands of them, on every read). ``sound``:
+    by folder, the hash of the pack whose entries all matched their digests; any change to the
+    pack has them checked again."""
+    folder = state_dir(other) / "log" / kind
     still = _still.get()
     if still is not None and folder in still:
         return still[folder]
-    try:
-        names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
-    except OSError:
-        names = []
-    entries = [e for n in names if (e := _words_entry(folder, n)) is not None]
+    names = {}
+    for item in _entry_files(str(folder)):
+        if not item.name.endswith(".json"):
+            continue
+        with contextlib.suppress(OSError):
+            stat = item.stat()
+            names[f"{kind}/{item.name}"] = [stat.st_size, stat.st_mtime_ns], item.path
+    held = _shared.get() or {}
+    pack, key = None, ""
+    if any(path not in held for _, path in names.values()):
+        with contextlib.suppress(OSError, ValueError):
+            data = IasoPaths(other).log_kind_pack(kind).read_bytes()
+            pack, key = json.loads(data), sha256_bytes(data)
+    known = bool(key) and sound.get(str(folder)) == key
+    files = pack.get("files") if isinstance(pack, dict) and pack.get("v") == PACK_VERSION else None
+    entries = []
+    for name, (stat, path) in sorted(names.items()):
+        hit = files.get(name) if isinstance(files, dict) else None
+        same = type(hit) is list and len(hit) == 3 and hit[:2] == stat
+        entry = _words_entry(path, name, hit[2] if same else None, known and same)
+        if entry is not None:
+            entries.append(entry)
+        elif same:
+            key = ""
+    if key:
+        sound[str(folder)] = key
     if still is not None and len(entries) == len(names):   # one half-written is read again
         still[folder] = entries
     return entries
@@ -826,20 +867,55 @@ def other_checkouts(paths: IasoPaths, kinds: Collection[str] | None = None) -> l
     """The owner's-words entries (``OWNER_WORDS_KINDS``) the repository's other checkouts
     logged: read-only, from their entry files, found through git's own files (DEC-116). They
     are local, so a worktree does not have the main checkout's; an entry a checkout has itself
-    is not repeated (by digest)."""
+    is not repeated (by digest). Every checkout is read, not ``SIBLING_MAX`` of them: an approval
+    whose answer lies in one left out counts for nothing (SR-710)."""
     out: list[LogEntry] = []
     seen: set[str] = set()
-    for other in _worktree_roots(paths):
-        folder = state_dir(other) / "log"
+    cache = paths.cache / "log-words-sound.json"
+    noted = _read_json(cache)
+    sound = dict(noted) if isinstance(noted, dict) else {}
+    for other in sibling_roots(paths):
         for kind in sorted(OWNER_WORDS_KINDS):
             if kinds is not None and kind not in kinds:
                 continue
-            for entry in _folder_words(folder / kind):
+            for entry in _folder_words(other, kind, sound):
                 if entry.digest in seen:
                     continue
                 seen.add(entry.digest)
                 out.append(entry)
+    if sound != noted and sound:
+        _write_json_atomic(cache, {f: key for f, key in sound.items() if os.path.isdir(f)})
     return out
+
+
+def watched(paths: IasoPaths) -> list[str]:
+    """Every folder whose time moves when a read of the events would find something new: this
+    checkout's kinds, the owner's words of every other checkout, and the lists of both; and the
+    remote's branches as last fetched, whose default one vouches for an approval (SR-710)."""
+    from iaso.levels import _git_dir
+
+    git = _git_dir(paths.root, common=True)
+    out = [str(paths.log_dir),
+           *([str(git / "worktrees"), str(git / "refs/remotes/origin")] if git else []),
+           *(path for _, path in _kind_dirs(paths, "events"))]
+    for other in sibling_roots(paths):
+        folder = os.path.join(state_dir(other), "log")
+        out.append(folder)      # moves when a first entry of a kind makes its folder
+        with contextlib.suppress(OSError):
+            out += [os.path.join(folder, k) for k in os.listdir(folder) if k in OWNER_WORDS_KINDS]
+    return out
+
+
+def signs(folders: Iterable[str]) -> list[int]:
+    """When each folder last got a file (0: not there). An entry's file is never changed, so
+    its folder is enough to see another process's new one."""
+    def moved(folder: str) -> int:
+        try:
+            return os.stat(folder).st_mtime_ns
+        except OSError:
+            return 0
+
+    return [moved(folder) for folder in folders]
 
 
 def waivers_of_other_checkouts(paths: IasoPaths) -> list[LogEntry]:
@@ -849,16 +925,19 @@ def waivers_of_other_checkouts(paths: IasoPaths) -> list[LogEntry]:
     return kinds_of_other_checkouts(paths, ("waiver",))
 
 
-def kinds_of_other_checkouts(paths: IasoPaths, kinds: Collection[str]) -> list[LogEntry]:
+def kinds_of_other_checkouts(paths: IasoPaths, kinds: Collection[str],
+                             since: str = "") -> list[LogEntry]:
     """The entries of ``kinds`` the repository's other checkouts logged, read-only. A merge is
     checked in the main checkout, whose own log never holds what a branch's worktree logged
-    before the landing: a waiver (report-bfc940e8), an evaluator's verdict on the branch."""
+    before the landing: a waiver (report-bfc940e8), an evaluator's verdict on the branch.
+    ``since`` (YYYYMMDD): only the entries written from that day on."""
     out: list[LogEntry] = []
     for other in sibling_roots(paths):   # every one, as the full runs: not capped
         for kind in sorted(kinds):
             folder = IasoPaths(other).log_kind_dir(kind)
             try:
-                names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
+                names = sorted(n for n in os.listdir(folder)
+                               if n.endswith(".json") and n >= since)
             except OSError:
                 continue
             for name in names:
@@ -1199,15 +1278,19 @@ def _chain_row(raw: Mapping[str, Any] | None) -> list[str] | None:
             str(raw.get("digest", ""))[-16:], str(raw.get("prev") or "")[-16:]]
 
 
-def chain_order(paths: IasoPaths, stream: LogStream,
-                since_offset: int = 0) -> list[tuple[str, str, int]]:
+def chain_order(paths: IasoPaths, stream: LogStream, since_offset: int = 0, *,
+                bulk: bool = True) -> list[tuple[str, str, int]]:
     """``(name, kind, offset)`` of every entry of ``stream``, in the full read's order (by ``at``,
     the
     chain through every kind, the name; the same keys and dedup as ``_all_entries``), through
     a cache of those fields alone (``log_chain_pack``): a read of some kinds is ordered
     exactly as the full read without holding the other kinds' payloads (report-30e224a3).
-    An entry counts under its own ``kind`` field, whatever folder holds it."""
-    pack = _read_json(paths.log_chain_pack(stream))
+    An entry counts under its own ``kind`` field, whatever folder holds it. Not ``bulk``: without
+    the folders of ``BULK_KINDS``, through a cache of its own, so the time does not grow with them.
+    shortcut: two entries of one second chained through a bulk one are then ordered by name (its
+    microseconds); keep the bulk rows' chain if a clock is ever seen running back."""
+    pack_path = paths.log_chain_pack(stream if bulk else f"{stream}-lean")
+    pack = _read_json(pack_path)
     valid = isinstance(pack, dict) and pack.get("v") == PACK_VERSION
     cached = pack["files"] if valid and isinstance(pack.get("files"), dict) else {}
     cached_segments = (pack["segments"] if valid and isinstance(pack.get("segments"), dict)
@@ -1216,6 +1299,8 @@ def chain_order(paths: IasoPaths, stream: LogStream,
     segments: dict[str, Any] = {}
     misses: list[tuple[str, str, int]] = []
     for kind, directory in _kind_dirs(paths, stream):
+        if not bulk and kind in BULK_KINDS:
+            continue
         for item in _entry_files(directory):
             try:
                 st = item.stat()
@@ -1314,21 +1399,24 @@ def chain_order(paths: IasoPaths, stream: LogStream,
         data: dict[str, Any] = {"v": PACK_VERSION, "files": fresh, "segments": segments}
         if not legacy_present:  # the order rests on the entry files alone: keep it
             data.update(live=LIVE_ONLY, order=[[name, kind] for name, kind, _ in ordered])
-        _write_json_atomic(paths.log_chain_pack(stream), data)
+        _write_json_atomic(pack_path, data)
     return ordered
 
 
 def read_kinds(paths: IasoPaths, stream: LogStream, kinds: Iterable[str],
                since_offset: int = 0, *,
-               order: Sequence[tuple[str, str, int]] | None = None) -> list[LogEntry]:
+               order: Sequence[tuple[str, str, int]] | None = None,
+               having: Collection[str] = ()) -> list[LogEntry]:
     """``read(paths, stream, kinds)`` in the same order, loading the payloads of ``kinds``
     only: an entry file through its folder's own pack cache (a file of a wanted kind in
     another folder is read alone), an archived or legacy line from its file. For a reader
     that lives long while the log grows (the worker, report-30e224a3). ``order``: a
-    ``chain_order`` the caller already holds."""
+    ``chain_order`` the caller already holds. ``having``: an archived line with none of these
+    texts is left out unread; the caller still looks at what it gets."""
+    texts = [t.encode("utf-8") for t in having]
     wanted = set(kinds)
     if order is None:
-        order = chain_order(paths, stream, since_offset)
+        order = chain_order(paths, stream, since_offset, bulk=bool(wanted & BULK_KINDS))
     chosen = [item for item in order if item[1] in wanted]
     raws: dict[str, Any] = {}
     folders: set[str] = set()
@@ -1352,7 +1440,7 @@ def read_kinds(paths: IasoPaths, stream: LogStream, kinds: Iterable[str],
     if archived:
         for kind, part, number, line in segment_lines(paths, stream, archived):
             name = f"{kind}/{part}:{number}"
-            if name in names:
+            if name in names and (not texts or any(t in line for t in texts)):
                 raws[name] = _parse_entry(line)
     if any("/" not in name for name in names):
         legacy = paths.log_path(stream).name
@@ -1385,12 +1473,12 @@ def _raw_named(paths: IasoPaths, stream: LogStream, name: str,
 
 
 def last_of(paths: IasoPaths, stream: LogStream, kinds: Collection[str],
-            match: Callable[[LogEntry], bool], *,
-            order: Sequence[tuple[str, str, int]] | None = None) -> LogEntry | None:
+            match: Callable[[LogEntry], bool]) -> LogEntry | None:
     """The latest entry of ``kinds`` in the full read's order that ``match`` accepts, read one
     entry at a time from the newest: the latest of a large kind without loading the kind."""
     archives: dict[tuple[str, str], list[bytes]] = {}
-    for name, kind, offset in reversed(order or chain_order(paths, stream)):
+    order = chain_order(paths, stream, bulk=not BULK_KINDS.isdisjoint(kinds))
+    for name, kind, offset in reversed(order):
         if kind not in kinds:
             continue
         raw = _raw_named(paths, stream, name, archives)
@@ -1442,26 +1530,26 @@ def stage_written(root: Path | str, timeout: float | None = None) -> list[str]:
     """Stage the entries ``written_here`` names that git does not ignore, and the change or
     removal of an entry git already tracks. An untracked entry this process did not write is
     never staged. Returns the entries staged."""
-    import subprocess
+    from iaso import gitrun
 
     root = Path(root)
     rel = f"{state_dir(root).name}/log"
     if not (root / rel).exists():
         return []
     env = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}
-    subprocess.run(["git", "add", "-u", "--", rel], cwd=root, capture_output=True,
-                   timeout=timeout, env=env)
+    gitrun.run(["git", "add", "-u", "--", rel], cwd=root, capture_output=True,
+               timeout=timeout, env=env)
     own = written_here(root)
     if not own:
         return []
     # an ignored entry (telemetry) named to ``git add`` would fail the whole call
-    listed = subprocess.run(["git", "ls-files", "-o", "--exclude-standard", "-z", "--", *own],
-                            cwd=root, capture_output=True, text=True, encoding="utf-8",
-                            errors="replace", timeout=timeout, env=env).stdout
+    listed = gitrun.run(["git", "ls-files", "-o", "--exclude-standard", "-z", "--", *own],
+                        cwd=root, capture_output=True, text=True, encoding="utf-8",
+                        errors="replace", timeout=timeout, env=env).stdout
     own = sorted(p for p in listed.split(chr(0)) if p)
     if own:
-        subprocess.run(["git", "add", "--", *own], cwd=root, capture_output=True,
-                       timeout=timeout, env=env)
+        gitrun.run(["git", "add", "--", *own], cwd=root, capture_output=True,
+                   timeout=timeout, env=env)
     return own
 
 
@@ -1489,14 +1577,12 @@ def _on_default(root: Path) -> bool:
 
 
 def _run_git(root: Path, *args: str, paths: Sequence[str] = ()) -> str:
-    import subprocess
+    from iaso import gitrun, timebox
 
-    from iaso import timebox
-
-    done = subprocess.run(["git", *args, *(["--", *paths] if paths else [])], cwd=root,
-                          env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"},
-                          timeout=timebox.cap(10.0),
-                          capture_output=True, text=True, encoding="utf-8", errors="replace")
+    done = gitrun.run(["git", *args, *(["--", *paths] if paths else [])], cwd=root,
+                      env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"},
+                      timeout=timebox.cap(10.0),
+                      capture_output=True, text=True, encoding="utf-8", errors="replace")
     if done.returncode:
         raise RuntimeError(f"git {args[0]}: {done.stderr.strip()[:200]}")
     return done.stdout
@@ -1587,9 +1673,19 @@ def commit_written(root: Path | str | None = None) -> list[str]:
     """End of one unit of work (a command, a hook, a worker job): in a main checkout on the
     default branch, one commit of exactly the record files and shared log entries this process
     wrote and git does not ignore (DEC-634). Never another session's file, never other staged
-    work, never a local kind. A commit skipped earlier in ``root`` is made now. Never raises:
-    returns one line for each checkout where something stays uncommitted."""
+    work, never a local kind. A commit skipped earlier in ``root`` is made now. In a work copy:
+    iaso's own results only (``ownresults.save``). Never raises: returns one line for each
+    checkout where something stays uncommitted."""
+    from iaso import ownresults
+
     lines = []
+    for key in sorted({*_WRITTEN, *([os.path.realpath(root)] if root else [])}):
+        try:
+            line = ownresults.save(key)
+        except Exception as exc:  # noqa: BLE001 - as below
+            line = f"iaso: its own results in {key} stay unsaved for now: {exc}"
+        if line:
+            lines.append(" ".join(line.split()))
     for key in _keys(root):
         try:
             line = _commit_in(Path(key))
@@ -1842,6 +1938,8 @@ def append_many(paths: IasoPaths, stream: LogStream,
     by that time; the entries start a chain of their own and the head stays where it is, since
     an entry never sorts before the one it chains to.
     """
+    from iaso import ownresults
+
     if stream not in STREAMS:
         raise ValueError(f"unknown log stream: {stream}")
     pending: list[tuple[str, dict[str, Any]]] = []
@@ -1889,7 +1987,7 @@ def append_many(paths: IasoPaths, stream: LogStream,
                 prev = entry["digest"]
                 if at is None:
                     data[stream] = {"digest": prev, "name": name}
-                if OWNER_HOOK:
+                if OWNER_HOOK or ownresults.by_worker(paths.root, kind, payload):
                     from iaso import ownerstore
 
                     ownerstore.record(paths.root, entry)
@@ -1900,16 +1998,15 @@ def append_many(paths: IasoPaths, stream: LogStream,
 
 
 def read(paths: IasoPaths, stream: LogStream, kinds: Iterable[str] | None = None,
-         since_offset: int = 0, *, since: Collection[str] | None = None) -> Iterator[LogEntry]:
+         since_offset: int = 0, *, since: Collection[str] | None = None,
+         having: Collection[str] = ()) -> Iterator[LogEntry]:
     """Entries of both formats, deduplicated by digest, in order (by ``at``, then the chain,
     then the name), optionally only of ``kinds``. ``since`` skips the names already applied;
-    ``since_offset`` skips legacy lines before that byte offset. Bad files and lines are
-    skipped (``verify_chain`` reports them)."""
-    wanted = set(kinds) if kinds is not None else None
+    ``since_offset`` skips legacy lines before that byte offset; ``having``: ``read_kinds``.
+    Bad files and lines are skipped (``verify_chain`` reports them)."""
     skip = set(since) if since else None
-    for entry in _all_entries(paths, stream, since_offset):
-        if wanted is not None and entry.kind not in wanted:
-            continue
+    for entry in (_all_entries(paths, stream, since_offset) if kinds is None
+                  else read_kinds(paths, stream, kinds, since_offset, having=having)):
         if skip is not None and entry.name in skip:
             continue
         yield entry
@@ -1960,8 +2057,6 @@ def verify_chain(paths: IasoPaths, stream: LogStream) -> list[str]:
     name whose
     suffix does not match its digest. A ``prev`` naming no entry here is no problem (SR-322)."""
     problems: list[str] = []
-    files: list[tuple[str, dict[str, Any]]] = []
-    digests: set[str] = set()
     for kind, directory in _kind_dirs(paths, stream):
         for item in sorted(_entry_files(directory), key=lambda e: e.name):
             name = f"{kind}/{item.name}"
@@ -1988,23 +2083,38 @@ def verify_chain(paths: IasoPaths, stream: LogStream) -> list[str]:
             if raw.get("kind") != kind:
                 problems.append(f"{name}: kind {raw.get('kind')!r} does not match its "
                                 "directory")
-            if isinstance(digest, str):
-                digests.add(digest)
-            files.append((name, raw))
-    for kind, part, number, line in segment_lines(paths, stream):
-        name = f"{kind}/{part} line {number}"
-        raw = _parse_entry(line)
-        if raw is None:
-            problems.append(f"{name}: not a JSON object")
-            continue
-        if raw.get("digest") != entry_digest(raw):
-            problems.append(f"{name}: digest {str(raw.get('digest'))[:19]} does not match the "
-                            "entry (modified entry)")
-        if raw.get("kind") != kind:
-            problems.append(f"{name}: kind {raw.get('kind')!r} does not match its directory")
-        if isinstance(raw.get("digest"), str):
-            digests.add(raw["digest"])
-        files.append((name, raw))
+    # nearly the whole log is in archive segments, which only grow at a landing: one found sound
+    # is known by its content's hash, so any change to it is read line by line again
+    pack = paths.cache / f"log-sound-{stream}.json"
+    held = _read_json(pack)
+    known = set(held["parts"]) if isinstance(held, dict) and held.get("v") == PACK_VERSION \
+        and isinstance(held.get("parts"), list) else set()
+    sound: set[str] = set()
+    for kind, directory in _kind_dirs(paths, stream):
+        for part in segment_parts(directory):
+            try:
+                data = part.read_bytes()
+            except OSError:
+                continue
+            key, before = f"{kind}:{sha256_bytes(data)}", len(problems)
+            for number, line in enumerate(() if key in known else data.splitlines(), 1):
+                if not line.strip():
+                    continue
+                name = f"{kind}/{part.name} line {number}"
+                raw = _parse_entry(line)
+                if raw is None:
+                    problems.append(f"{name}: not a JSON object")
+                    continue
+                if raw.get("digest") != entry_digest(raw):
+                    problems.append(f"{name}: digest {str(raw.get('digest'))[:19]} does not "
+                                    "match the entry (modified entry)")
+                if raw.get("kind") != kind:
+                    problems.append(f"{name}: kind {raw.get('kind')!r} does not match its "
+                                    "directory")
+            if len(problems) == before:
+                sound.add(key)
+    if sound != known:
+        _write_json_atomic(pack, {"v": PACK_VERSION, "parts": sorted(sound)})
     legacy: list[tuple[int, dict[str, Any] | None, str]] = []
     legacy_name = paths.log_path(stream).name
     for number, _, line in _legacy_lines(paths, stream):

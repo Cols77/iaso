@@ -210,6 +210,11 @@ export function openOverview(io: Io, link: IasoLink): Promise<Ran> {
   return iasoMod(io, link, 'room', { key: link.key }, ['--overview'])
 }
 
+/** The owner pressed the band's loop map button (SR-715): the browser room opens on the loop's page. */
+export function openLoopMap(io: Io, link: IasoLink): Promise<Ran> {
+  return iasoMod(io, link, 'room', { key: link.key }, ['--loop-map'])
+}
+
 /** What iaso said when it refused a pane press (`iaso mod <action>: <reason>` on stderr), '' when
  * it said nothing. */
 export function refusal(ran: Ran): string {
@@ -269,7 +274,8 @@ export async function known(io: Io, link: IasoLink, seen: string): Promise<IasoK
   }
 }
 
-export const NO_SETTINGS: IasoSettings = { tabs: [], evaluator_mode: 'ask', models: [], self_fix: 'wait', default_agent: {}, agents: [], providers: [] }
+export const NO_SETTINGS: IasoSettings = { tabs: [], evaluator_mode: 'ask', models: [], self_fix: 'wait', default_agent: {}, agents: [], providers: [],
+  checks: { now: '', own: 0, problem: '', choices: [] } }
 
 /** The settings pane's values (SR-543), from `iaso mod settings --json`; a `change` ({tab, ...})
  * is saved first, with the panel's key (the owner's press, never an agent's shell). The

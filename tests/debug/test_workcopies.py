@@ -87,7 +87,7 @@ def test_sr401_ex1_a_landing_removes_an_idle_copy_and_names_it(
     sha, before = land_branch(main, lambda r: docs(r, "x.md"))
     line = landing.land(main, sha, before)
     assert not tree.exists() and "debug/case-a" in run_git(main, "branch").stdout
-    assert "removed unused work copies debug-case-a" in str(line)
+    assert "removed unused work copies debug-case-a (1 in all)" in str(line)
 
 
 @pytest.mark.sr("SR-402")
@@ -190,7 +190,10 @@ def test_sr517_ex9_a_resolved_case_copy_with_an_unmerged_commit_goes_and_its_bra
 def test_sr517_a_resolved_copy_holding_an_open_case_of_its_own_is_kept(main: Path) -> None:
     tree = copy(main, "case-a")
     _resolved(main, "case-a", proven="2026-12-01")
-    debug.open_case(tree, id="inner", kind="report", target="x", detail="a fixer started here")
+    # a case file of before SR-658, when a copy's cases were written in the copy
+    inner = debug._folder(tree) / "inner.json"
+    inner.parent.mkdir(parents=True, exist_ok=True)
+    inner.write_text('{"id": "inner", "kind": "report", "target": "x", "state": "open"}', "utf-8")
     (tree / "README.md").write_text("an attempt\n", encoding="utf-8")
     sha, before = land_branch(main, lambda r: docs(r, "x.md"))
     line = landing.land(main, sha, before)["line"]

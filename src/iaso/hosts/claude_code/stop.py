@@ -31,6 +31,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, TextIO
 
+from iaso import gitrun
 from iaso.hosts.claude_code.hookio import (
     BudgetExceeded,
     Deadline,
@@ -97,9 +98,9 @@ def git_changed(root: Path, timeout: float = GIT_TIMEOUT_S) -> list[str]:
 def _git_status(root: Path, timeout: float) -> list[str] | None:
     """Like ``git_changed``; None when the call timed out (a loaded machine)."""
     try:
-        result = subprocess.run(["git", "status", "--porcelain", "-z", "--untracked-files=all"],
-                                cwd=root, capture_output=True, timeout=max(timeout, 0.05),
-                                check=False)
+        result = gitrun.run(["git", "status", "--porcelain", "-z", "--untracked-files=all"],
+                            cwd=root, capture_output=True, timeout=max(timeout, 0.05),
+                            check=False)
     except subprocess.TimeoutExpired:
         return None
     except (OSError, subprocess.SubprocessError):
@@ -126,6 +127,16 @@ def _git_status(root: Path, timeout: float) -> list[str] | None:
     return out
 
 
+def _turn_status(root: Path, timeout: float) -> list[str] | None:
+    """``_git_status``, with nothing in it while the landing job writes here: its files are no
+    session's. Looked at on both sides of the call, for a job that starts or ends meanwhile."""
+    from iaso.background import landing_runs
+
+    before = landing_runs(root)
+    found = _git_status(root, timeout)
+    return [] if before or landing_runs(root) else found
+
+
 class GitStatusJob:
     """``git status`` running beside the work that does not need it (the record index), so
     a loaded machine pays for the two at once; ``changed_paths`` collects the answer."""
@@ -139,7 +150,7 @@ class GitStatusJob:
 
     def _run(self, root: Path, timeout: float) -> None:
         try:
-            self.result = _git_status(root, timeout)
+            self.result = _turn_status(root, timeout)
         except Exception:  # noqa: BLE001 - no answer reads as a timeout, named in the notice
             self.result = None
 
@@ -159,7 +170,7 @@ def changed_paths(root: Path, touched_file: Path, turn_start: float,
         if not _ignored(rel):
             seen.setdefault(rel, None)
     if turn_start > 0:
-        status = job.wait() if job is not None else _git_status(root, timeout)
+        status = job.wait() if job is not None else _turn_status(root, timeout)
         if status is None and skipped is not None:
             skipped.append(GIT_SKIPPED)
         for rel in status or ():
@@ -354,6 +365,26 @@ def _verification(ctx: HookContext, core: Any, verify: Any, index: Any, all_stat
 
 
 def handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> HookOutput | None:
+    """The turn's end; what its checks only warn about here (``levels``) waits for the next
+    prompt, as a stop that blocks nothing tells the agent nothing."""
+    from iaso import levels
+
+    levels.SESSION = ctx.session_id
+    levels.forget()
+    out = None
+    try:
+        out = _handle(ctx, verify=verify, unjudged=unjudged)
+        return out
+    finally:
+        queue_notes(ctx, levels.hints(ctx.root))
+        if not (out and out.block_reason):      # the next message finds the session at rest
+            turn_path = ctx.session_dir / ctx.session_id / "turn.json"
+            turn = read_json(turn_path)
+            if isinstance(turn, dict) and turn:
+                write_json_atomic(turn_path, {**turn, "ended": True})
+
+
+def _handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> HookOutput | None:
     """SR-375, SR-373: the inline work is what the next step needs (this turn's paths, their
     records, the covering selection, the regression check, the one next action, the status
     line); the rest goes to the background worker. ``unjudged`` is accepted for the callers
@@ -365,20 +396,23 @@ def handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Hoo
     turn = turn if isinstance(turn, dict) else {}
     try:
         turn_start = float(turn.get("turn_start") or 0)
+        files_since = max(turn_start, float(turn.get("files_since") or 0))
     except (TypeError, ValueError):
-        turn_start = 0.0
+        turn_start = files_since = 0.0
     asked = turn.get("asked") if isinstance(turn.get("asked"), dict) else {}
     skipped: list[str] = []
     git_timeout = min(GIT_TIMEOUT_S, max(ctx.deadline.remaining_s(), 0.05))
     job = GitStatusJob(ctx.root, git_timeout) if turn_start > 0 else None
     try:   # SR-591: a frozen file changed by other means is reported at the turn's end
-        from iaso import stages
+        from iaso import levels, stages
 
-        got = stages.active(ctx.root)
+        got = None if levels.off("guard.stage", ctx.root) else stages.active(ctx.root)
         changed_frozen = stages.check_fingerprint(ctx.root, got[0]) if got else []
         if changed_frozen:
-            queue_notes(ctx, [f"iaso: frozen files changed by other means at {got[1]}: "
-                              + ", ".join(changed_frozen[:8])])
+            said = (f"iaso: frozen files changed by other means at {got[1]}: "
+                    + ", ".join(changed_frozen[:8]))
+            if levels.stop("guard.stage", said, ctx.root, about=":".join(got)):
+                queue_notes(ctx, [said])
     except Exception:  # noqa: BLE001 - never block the turn on a fingerprint
         pass
     from iaso.api import open_core
@@ -391,7 +425,7 @@ def handle(ctx: HookContext, *, verify: Any = LAZY, unjudged: Any = LAZY) -> Hoo
     core = open_core(ctx.root)
     core.index()  # read while git status runs; both turn paths need it
     ctx.mark("record index")
-    changed = changed_paths(ctx.root, session_dir / "touched.txt", turn_start, git_timeout,
+    changed = changed_paths(ctx.root, session_dir / "touched.txt", files_since, git_timeout,
                             skipped, job)
     ctx.mark("changed paths")
     if not changed:
@@ -487,6 +521,7 @@ def _next_action(ctx: HookContext, core: Any, index: Any, turn: Mapping[str, Any
         stale_reasons, notes = stale_hold(ctx, core, index, turn, turn_start)
         return (HookOutput(block_reason="\n".join(stale_reasons)) if stale_reasons
                 else None), notes
+    from iaso import levels
     from iaso.present.delta import Line, open_emitter
 
     emitter = open_emitter(ctx, "stop", config=core.config)
@@ -499,6 +534,13 @@ def _next_action(ctx: HookContext, core: Any, index: Any, turn: Mapping[str, Any
     reasons = emitter.add(regressions)
     owner = ""
     if reasons:
+        tests = [*v.open_regressions, *(str(m["node"]) for m in v.open_masked)]
+        if not levels.stop("turn.regression", "\n".join(reasons), ctx.root,
+                           about=",".join(tests), hint=(
+                f"{len(tests)} test(s) that passed before now fail: {', '.join(tests[:3])}. Fix "
+                "them, or say in your reply why they fail")):
+            reasons = []
+    if reasons:
         for n in v.open_regressions:
             asked[f"regression:{n}"] = v.regressing[n].last_run or "?"
         for m in v.open_masked:
@@ -509,9 +551,11 @@ def _next_action(ctx: HookContext, core: Any, index: Any, turn: Mapping[str, Any
                      + (f" and {len(titles) - 2} more" if len(titles) > 2 else "")
                      + " worked before and now fails")
     if not reasons and (v.not_run or v.unselected):
-        reasons = emitter.add([Line(tests_instruction(changed,
-                                                      float(core.config.verify.turn_budget_s)),
-                                    subject="tests", must=True, per_turn=True)])
+        said = tests_instruction(changed, float(core.config.verify.turn_budget_s))
+        if levels.stop("turn.tests", said, ctx.root, about="tests", hint=(
+                "the covering tests of your last changes have not run: "
+                + _tests_command(changed)[0])):
+            reasons = emitter.add([Line(said, subject="tests", must=True, per_turn=True)])
     if not reasons and queued:
         emitter.close()
         return None, []   # R1: never a block; the note waits for the next prompt hook
@@ -552,14 +596,17 @@ def _questions_line(core: Any, session: str) -> list[Any]:
     except Exception:  # noqa: BLE001 - an advisory lane never fails the stop
         return []
     out = []
+    from iaso import levels
+
     if applied:   # SR-362: an earlier answer closed a question as it was filed: said once
         from iaso.hosts.claude_code.question_answer import EARLIER_APPLIED
 
         text = "\n".join(EARLIER_APPLIED.format(answer=" ".join(a.split())[:120],
                                                 new=" ".join(q.split())[:200])
                          for q, a in applied)
-        out.append(Line(text, subject="earlier-applied", must=True,
-                        state=hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]))
+        if levels.stop("ask.judge", text, core.root):
+            out.append(Line(text, subject="earlier-applied", must=True,
+                            state=hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]))
     if keys:
         state = hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest()[:16]
         out.append(Line(ASK_WAITING.format(n=len(keys), s="s" if len(keys) > 1 else ""),
@@ -601,7 +648,10 @@ def owner_output(ctx: HookContext, core: Any) -> HookOutput | None:
             from iaso.understand.summary import ASK_OWNER
 
             titles = "; ".join(f'"{c.title}"' for c in open_conflicts(core))
-            queue_notes(ctx, [f"{ASK_OWNER} {titles}"] if titles else [])
+            from iaso.awareness.answer import MERGE_HINT, version_asks
+
+            queue_notes(ctx, version_asks(core.root, [f"{ASK_OWNER} {titles}"] if titles else [],
+                                          MERGE_HINT.format(titles=titles)))
     except Exception:  # noqa: BLE001 - an advisory lane never fails the stop
         line = ""
     return HookOutput(system_message=line) if line else None
@@ -627,8 +677,11 @@ def early_asks(ctx: HookContext, core: Any, turn: Mapping[str, Any]) -> list[str
     """SR-259, SR-295: the fallback for each early conflict of this turn the agent did not ask
     (DEC-742: the ask is handed on right after the write; this one waits for the next prompt):
     asked means the owner answered, this turn, a question ``iaso conflict ask`` filed for it.
-    Never fails the stop."""
-    from iaso.awareness.answer import ask_now
+    One another session's change raised is that session's. Where the owner is not asked, it is only
+    counted here: the agent whose change raised it was told at that step, and no other can act on
+    it. Never fails the stop."""
+    from iaso import levels
+    from iaso.awareness.answer import ask_now, early_hint, version_asks
 
     conflicts = early_conflicts(ctx, core, turn)
     if not conflicts:
@@ -648,7 +701,15 @@ def early_asks(ctx: HookContext, core: Any, turn: Mapping[str, Any]) -> list[str
                 for b in e.branches}
     except Exception:  # noqa: BLE001 - every conflict is said, as before
         done = set()
-    return [ask_now(c) for c in conflicts if (c.record, c.branch) not in done]
+    lines: list[str] = []
+    for c in conflicts:
+        if (c.record, c.branch) in done or c.session not in ("", ctx.session_id):
+            continue
+        if levels.level("ask.version", core.root) != levels.BLOCK:
+            levels.count_once("ask.version", ask_now(c), core.root, f"{c.record} {c.branch}")
+            continue
+        lines += version_asks(core.root, [ask_now(c)], early_hint(c))
+    return lines
 
 
 def queue_notes(ctx: HookContext, notes: Sequence[str]) -> None:
@@ -705,9 +766,11 @@ def stale_hold(ctx: HookContext, core: Any, index: Mapping[str, Any],
     else queued for the next prompt hook (``stale.take_before``). Without a baseline of this
     turn nothing is held. Never fails the stop."""
     try:
-        from iaso import main_guard, stale
+        from iaso import levels, main_guard, stale
         from iaso.mergedriver.driver import git_operation
 
+        if levels.off("turn.links", ctx.root):
+            return [], []
         cwd = Path(ctx.root) / str(ctx.data.get("cwd") or ".")
         if any(main_guard.main_checkout(d, ctx.root) for d in {cwd, Path(ctx.root)}):
             # SR-384: in main's checkout a stale link is resolved on a branch; the repins
@@ -720,6 +783,14 @@ def stale_hold(ctx: HookContext, core: Any, index: Mapping[str, Any],
         state = stale.turn_state(core, ctx.session_id, str(turn_id) if turn_id else None,
                                  check=lambda: deadline.check("stale links"))
         if not state.valid:
+            return [], []
+        if levels.level("turn.links", ctx.root) != levels.BLOCK:
+            # moved links wait for the landing's refresh: no test run and no model here
+            stale.ask_lost_tests(core, ctx.session_id)
+            moved = stale.unresolved(core, ctx.session_id, state)
+            levels.stop("turn.links", ", ".join(r.link for r in moved), ctx.root, about="links",
+                        hint=f"your changes moved the code of {len(moved)} link(s) to "
+                             "requirements; the landing refreshes them")
             return [], []
         before = []
         key = "before:" + ",".join(r.link for r in state.before)
@@ -800,15 +871,18 @@ def _quote(path: str) -> str:
     return f'"{path}"' if any(c.isspace() for c in path) else path
 
 
-def tests_instruction(changed: Sequence[str], budget: float) -> str:
-    """The test command for this turn: ``--paths`` names the turn's own changed paths, so
-    other uncommitted work in the tree cannot crowd its covering tests out of the budget
-    (``--changed`` covers every uncommitted path); ``--changed`` only for a long list."""
+def _tests_command(changed: Sequence[str]) -> tuple[str, str]:
+    """The test command for this turn and what it covers: ``--paths`` names the turn's own
+    changed paths, so other uncommitted work in the tree cannot crowd its covering tests out of
+    the budget (``--changed`` covers every uncommitted path); ``--changed`` for a long list."""
     if 0 < len(changed) <= MAX_INSTRUCTION_PATHS:
-        command = "iaso tests run --paths " + " ".join(_quote(p) for p in changed)
-        scope = "covering tests of this turn"
-    else:
-        command, scope = "iaso tests run --changed", "covering tests"
+        return ("iaso tests run --paths " + " ".join(_quote(p) for p in changed),
+                "covering tests of this turn")
+    return "iaso tests run --changed", "covering tests"
+
+
+def tests_instruction(changed: Sequence[str], budget: float) -> str:
+    command, scope = _tests_command(changed)
     return f"iaso: run '{command}' ({scope}, budget {budget:g} s), then finish your reply."
 
 

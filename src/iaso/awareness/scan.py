@@ -262,11 +262,13 @@ COLD_SCAN_S = 0.15  # with no branch cache yet, one session start scans no longe
 
 
 def _diff(root: Path, default: str, tip: str) -> list[str] | None:
+    from iaso import gitrun
+
     try:
-        result = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z",
-                                 f"{default}...{tip}"], cwd=root, capture_output=True,
-                                text=True, encoding="utf-8", errors="replace",
-                                timeout=GIT_TIMEOUT_S)
+        result = gitrun.run(["git", "diff", "--name-only", "--no-renames", "-z",
+                             f"{default}...{tip}"], cwd=root, capture_output=True,
+                            text=True, encoding="utf-8", errors="replace",
+                            timeout=GIT_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError):
         return None
     if result.returncode != 0:
@@ -326,7 +328,7 @@ def refresh_branches(core: Any, *, deadline: Any = None, skip: Iterable[str] = (
             continue
         branches[branch] = {"tip": tips[branch], "paths": paths,
                             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-    data = {"branches": branches, "default": default}
+    data = {**cache, "branches": branches, "default": default}
     if data != cache:
         _write_branch_cache(root, data)
     return data
@@ -410,7 +412,25 @@ def _linked(core: Any, index: Mapping[str, Any], paths: list[str]
     return found, loose
 
 
-def status_scan(core: Any) -> dict[str, Any]:
+def ask_uncommitted(core: Any) -> dict[Path, Any]:
+    """``{worktree: what _uncommitted will answer}`` for each other worktree with no fresh list
+    of its own (``overlaps`` reads those), asked in the background: one git process each, a
+    hundred took 5 s in turn, and ``iaso status`` has other things to work out meanwhile."""
+    from concurrent.futures import ThreadPoolExecutor  # here: the hooks import this module
+
+    config, root = _config(core), Path(core.root)
+    if not config.enabled or gitfiles.current(root) is None:
+        return {}
+    max_age_s = float(config.max_age_days) * 86400.0
+    with_none = [wt for wt in gitfiles.worktrees(root) if not gitfiles.same_path(wt.path, root)
+                 and not _fresh_list(wt, max_age_s, time.time())]
+    pool = ThreadPoolExecutor(8)
+    asked = {wt.path: pool.submit(_uncommitted, wt) for wt in with_none}
+    pool.shutdown(wait=False)
+    return asked
+
+
+def status_scan(core: Any, asked: dict[Path, Any] | None = None) -> dict[str, Any]:
     """``iaso status`` (report-6b5d0287): asked for by hand, so it reads what the hooks'
     budget leaves out and says what it could not read, never "nothing" over work it did not
     look at. ``overlaps``: ``overlaps`` with every moved branch rescanned, plus the records
@@ -418,7 +438,8 @@ def status_scan(core: Any) -> dict[str, Any]:
     for ``awareness.max_age_days``: its commits are compared with the default branch, one
     ``git diff`` here, and its uncommitted files listed, one ``git status`` there, nothing
     written). ``unlinked``: per branch, the changed files linked to no record (new tests, new
-    code). ``unread``: the branches whose changes could not all be listed."""
+    code). ``unread``: the branches whose changes could not all be listed. ``asked``:
+    ``ask_uncommitted``, when the caller asked ahead."""
     from concurrent.futures import ThreadPoolExecutor  # here: the hooks import this module
 
     index = core.index()
@@ -431,23 +452,30 @@ def status_scan(core: Any) -> dict[str, Any]:
     if not config.enabled or me is None:
         return out
     default = default_branch(core)
-    now = time.time()
-    max_age_s = float(config.max_age_days) * 86400.0
     seen = {(o.record, o.branch) for o in found}
     held = merged_tips(root, tip(root, default)) or set()
     trees = gitfiles.worktrees(root)
     with_worktree = {wt.branch for wt in trees if wt.branch}
-    # a worktree with a fresh list of its own is read by ``overlaps``
-    trees = [wt for wt in trees if not gitfiles.same_path(wt.path, root)
-             and not _fresh_list(wt, max_age_s, now)]
-    with ThreadPoolExecutor(8) as pool:     # one git process each: a hundred took 5 s in turn
-        uncommitted = list(pool.map(_uncommitted, trees))
-    for wt, pending in zip(trees, uncommitted, strict=True):
+    asked = ask_uncommitted(core) if asked is None else asked
+    trees = [wt for wt in trees if wt.path in asked]
+    # what a head committed is kept until it moves, as a branch's list is (``refresh_branches``)
+    cache = read_branch_cache(root)
+    kept = cache.get("heads") if cache.get("default") == default else None
+    kept = kept if isinstance(kept, dict) else {}
+    # merged: nothing it committed is missing from the default branch
+    heads = {wt.head for wt in trees if wt.head and wt.head not in held and wt.branch != default}
+    new = sorted(heads - set(kept))
+    with ThreadPoolExecutor(8) as pool:
+        found_new = dict(zip(new, pool.map(lambda h: _diff(root, default, h), new), strict=True))
+    committed_at = {h: kept[h] if h in kept else found_new[h] for h in heads}
+    known = {h: paths for h, paths in committed_at.items() if paths is not None}
+    if known != (cache.get("heads") or {}):
+        _write_branch_cache(root, {**cache, "default": default, "heads": known})
+    for wt in trees:
+        pending = asked[wt.path].result()
         branch = wt.branch or (f"detached {wt.head[:7]}" if wt.head else wt.path.name)
         where = wt.path.as_posix()
-        # merged: nothing it committed is missing from the default branch
-        committed = ([] if wt.head in held or wt.branch == default
-                     else _diff(root, default, wt.head) if wt.head else None)
+        committed = committed_at.get(wt.head, []) if wt.head else None
         if committed is None or pending is None:
             out["unread"].append({"branch": branch, "worktree": where})
         records, loose = _linked(core, index, sorted({*(committed or []), *(pending or [])}))

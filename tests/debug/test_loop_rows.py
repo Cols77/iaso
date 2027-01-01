@@ -57,12 +57,13 @@ def test_ex2_landed_not_checked_live(tmp_path: Path) -> None:
     assert not row["live"]
 
 
-def test_ex3_a_report_or_owner_question_waits_for_the_owner(tmp_path: Path) -> None:
+def test_ex3_only_a_question_waits_for_the_owner(tmp_path: Path) -> None:
+    # SR-657 EX-4: a report with no question names what it waits on instead
     _case(tmp_path, "r", report="Missing: a test")
     _case(tmp_path, "o", stage="owner")
     rows = debug.loop_rows(tmp_path)
-    assert [r["waits"] for r in rows] == ["the owner", "the owner"]
-    assert {r["progress"] for r in rows} == {"waits for the owner"}
+    assert [r["waits"] for r in rows] == ["the owner", "a test"]
+    assert [r["progress"] for r in rows] == ["waits for the owner", "waits on a test"]
 
 
 def test_ex4_resolved_and_proven_is_not_listed(tmp_path: Path) -> None:
@@ -142,10 +143,10 @@ def test_fix_end_clears_the_stage(iaso_repo: Path) -> None:
     assert fixed["stage"] == "" and fixed["pid"] == 0
 
 
-def test_a_reported_fix_clears_the_stage_and_waits_for_the_owner(iaso_repo: Path) -> None:
+def test_a_stopped_case_clears_the_stage_and_waits_for_the_owner(iaso_repo: Path) -> None:
     case = _after(iaso_repo, Fixer(fixes_nothing), Meaning(True, "same"), rounds=1)
     assert case["stage"] == "" and case["pid"] == 0
-    assert debug.loop_rows(iaso_repo)[0]["waits"] == "the owner"
+    assert "waits for the owner" in str(debug.loop_rows(iaso_repo)[0])
 
 
 def test_an_owner_outcome_leaves_stage_owner(iaso_repo: Path) -> None:

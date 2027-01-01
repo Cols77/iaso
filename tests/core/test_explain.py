@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from iaso import cli
+from iaso import approvals, cli
 from iaso.api import open_core
 from iaso.contracts import Target
 
@@ -68,6 +68,18 @@ def test_explain_by_id(records: Path, capsys) -> None:
     assert "example EX-1: given lines 0.105 and 0.2, when totalled, then the total is 0.31" \
         in text
     assert "code: src/billing.py" in text
+
+
+def test_a_replaced_record_names_what_stands_in_its_place(records: Path, write_record,
+                                                          capsys) -> None:
+    """report-98bfa5d5: it was said to wait on a judge that will never read it."""
+    write_record(records, SR.replace("SR-001", "SR-003"))
+    open_core(records).add_link("SR-003", "supersedes", Target(record="SR-001"))
+    _code, data = _explain(records, capsys, "SR-001")
+    assert "waiting on a judge" in data["lines"][0]         # an unapproved one replaces nothing
+    approvals.approve(open_core(records), ["SR-003"])
+    _code, data = _explain(records, capsys, "SR-001")
+    assert "(replaced by SR-003)" in data["lines"][0]
 
 
 def test_explain_by_path(records: Path, capsys) -> None:

@@ -241,7 +241,11 @@ if [ "$event" = pre-tool ]; then
       # SR-384: the main-checkout guard (Python) looks at an edit, or a shell command that could
       # write, of a primary checkout; `ls` starts no Python (SR-279). A linked worktree (its .git
       # is a file) or merge.guard_main: false skips it. A false match only costs the Python start.
-      [ -d "$root/.git" ] || exit 0
+      # In a linked worktree only a commit is looked at: what its files are bound by (SR-374).
+      [ -d "$root/.git" ] || case $ti in
+        *git*commit*) ;;
+        *) exit 0 ;;
+      esac
       case $ti in
         *'"command"'*)
           case $ti in

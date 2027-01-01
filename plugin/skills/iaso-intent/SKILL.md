@@ -21,13 +21,21 @@ A phase's gate agent ends by reporting its gate to the owner's band:
 the phase's place among the script's n phases); the band draws only that, the workflow view
 keeps the agents.
 
-What you tell the owner is in plain words: never an iaso command, flag or file name
-(`capture --prompt`), never your own steps or retries; a word of iaso's (judge, record,
-loop, repin) is explained in a few words the first time you use it.
+What you tell the owner is in plain words: never an iaso command, flag or file name (`capture
+--prompt`), never your own steps or retries; a word of iaso's (judge, record, loop, repin) is
+explained in a few words the first time you use it. A command you give the owner, in a question
+or in your last message, is one only their eyes or hands can judge. Give it whole, with its
+absolute path (`cd <folder> && ...`), what it shows, why it matters and what they asked for
+that it proves; never a bare `python app.py`.
 
-Open: `iaso intent open --wait` on the owner's words. It drafts the candidates (what will
-be done, what won't, assumptions labelled) and says which check it ran; act on that answer
-as iaso-clarify does (ready, ask, a choice question, couldn't check, waiting).
+Open: `iaso intent open --wait` on the owner's words. It first gives one question, how
+strictly iaso checks this loop; recommend an answer from the models you plan to use, with
+`--profile <trial|landing|full, or a recipe of theirs> --why <reason>`, ask it alone and as
+printed, then open again. A step their recipe skips is not done, and is reported as skipped,
+never as passed.
+It drafts the candidates (what will be done, what won't, assumptions labelled) and says which
+check it ran; act on that answer as iaso-clarify does (ready, ask, a choice question, couldn't
+check, waiting).
 In Codex the loop opens only from this thread's request as Codex's own hook recorded it. When
 `intent open` says none is recorded, tell the owner what it printed and stop: never record the
 message yourself (`iaso turn start`) to open the loop.
@@ -49,12 +57,27 @@ Stage A, clarify and integrate, until `iaso intent gate clarify` passes:
   gaps are derived from it. Explore first, before any record is written, as iaso-records
   says (its references/exploring.md); a labelled assumption is recorded with
   `iaso decide --question Q --chosen <it> --alt B --recommend <it>`.
+- The problem comes first, one question per question-tool call, even when the request repeats
+  an earlier record (ask that after): who it is for, the situation, what hurts, what success
+  looks like, what is out of scope, all five before any detail. Write down only what the owner
+  said; the gate names a topic left out or filled in by you. Where `iaso intent open` says
+  the owner is not asked, work them out from their words instead and write down what you
+  assumed.
+- The project's words: read the titles in `.iaso/concepts/`. A project word of the request that
+  has no note there, or is meant otherwise than its note says: ask which meaning holds, and
+  right after the answer write or correct `.iaso/concepts/<word>.md` (the format is under
+  "Concept notes" in [the design presentation guide](references/design-presentation.md)).
+- Then the design sketch before the clarify gate: when the loop has three or more
+  requirements, adds a feature, or touches a screen or another host, draw it as [the design
+  presentation guide](references/design-presentation.md) says under "Sketch". Else pass the
+  gate with `--no-sketch "<why, in one line>"`.
 - Check each candidate against every live record, confirmed or still proposed:
   `iaso brief --all` lists them, `iaso show <ID>` gives the examples it
   touches, `iaso inflight` the same intent on another branch, and capture prints "may
-  change" and "contradicts" lines. A contradiction or an extension is a question to the
-  owner, naming the earlier intent or requirement and its example, asked before the
-  candidate is written; never a silent choice. On the answer that the new one replaces it,
+  change" and "contradicts" lines. A contradiction, an overlap or an extension is a question
+  to the owner, naming the earlier intent or requirement by title and its example, with
+  replace, keep both and merge as options, asked before the candidate is written; never a
+  silent choice, nor a plain "is this the same?". On the answer that the new one replaces it,
   capture with `"supersedes": ["INT-###"]` in the intent (and in each requirement that
   replaces one); on the answer that both stand, capture a decision with `"decides"` naming
   the earlier record. The clarify gate judges the records itself and refuses while a
@@ -76,7 +99,9 @@ Stage A, clarify and integrate, until `iaso intent gate clarify` passes:
   Otherwise, picked: add `--evaluator` to each `iaso proof --plan` of the loop
   (`"evaluator": true` in a capture document's proof). Declined: nothing changes.
 - Capture with `iaso capture --prompt <digest> --file <doc.json>` (`"mode": "escalated"`
-  in the intent for a big one), naming in `supersedes` every record a new one replaces, and in
+  in the intent for a big one). A record of this loop that an answer changes is corrected in
+  place, under `updates`, the intent's own assumptions and problem too: never capture it again
+  as a new one. Name in `supersedes` every earlier record a new one replaces, and in
   `answer_links` each answer of the owner a record rests on: the judge sees no other answer,
   and asks them again what they already settled (iaso-records, references/capture-doc.md).
   A part the owner agrees to put off, here or in a later stage, goes under `later` with why:
@@ -92,9 +117,11 @@ Stage A, clarify and integrate, until `iaso intent gate clarify` passes:
   is about structure or flow). The band shows it; the owner accepts it at a depth or says not
   now, and chooses, not you.
 - Findings for the gate, in a file: open conflicts (high), unanswered blocking questions
-  (high), "may change" flags with no decision and no supersedes link (medium), weak edges
-  from `iaso align` (low). Fix and judge again until only low remain, then
-  `iaso intent gate clarify --findings <file>`.
+  (high), "may change" flags with no decision and no supersedes link (medium), weak edges from
+  `iaso align` (low). Fix and judge again until only low remain, then `iaso intent gate
+  clarify --findings <file>`. An important suggestion it prints is asked before you go on, any
+  other is listed in your reply and not asked: the step stays passed, and you go back to it
+  only when the owner takes the suggestion.
 
 Stage B, update records and plans, only once `iaso intent status` shows clarify passed,
 until `iaso intent gate plan` passes: apply the record updates (`iaso relink` moves
@@ -111,6 +138,30 @@ Run the two-pass read in the same plan review. Before the gate, check the plan s
 optional study with `iaso study candidates --json`. Use `iaso study propose` if a
 separate topic is worth studying. If the reviewed brief itself needs a narrated walkthrough,
 reserve this step's study for the linked offer described in the guide.
+
+Verification plan, after clarify passes and before the plan gate: run `iaso intent verify
+--intent <intent> --show`. It has one line per requirement and per labelled assumption of the
+intent (its listed assumptions and the decisions recorded with `iaso decide`); write down any
+assumption it misses first. For each assumption say, before the owner sees the plan, whether it
+depends on the real environment (a terminal UI or drawing on screen, another host such as Codex
+or Hermes, another operating system): `verify --line <ID> --env` or `--no-env`; the plan gate
+refuses while one is unsaid. `--env` makes it a probe before planning. Run the probe in that
+environment itself, in a throwaway: for a terminal, one that draws (a tmux pane read back with
+`capture-pane -e`; where tmux is missing or refused, a small script on Python's `pty` module
+with the window size set), never output sent to a file. Both are a real terminal: when the
+owner asks for one, either answers it, and a refused tool is no question to the owner (never
+ask them to change a permission); use the other way. Try what the project draws today too, in a
+window of 80 columns by 24 lines, and record everything that looks wrong there, not only the
+assumption. Change no source before the plan gate passes; the gate refuses until the result is
+recorded (`--probe-summary`, `--probe-output`, `--runs-on
+this-machine|cloud-vm|docker|unavailable`). `--show` ends with a question: put exactly that
+question to the owner in the question tool, word for word, never one of your own; it is where
+they change any check, and there is no other approval. Make each change they ask for with
+`verify --line <ID> --check --by --when`, then `--show` again and put the new plan through the
+question tool again: the plan gate passes only on their yes to that question. A probe is
+skipped only on the owner's yes: `verify --line <ID> --ask-skip --reason --cost --unchecked`
+prints the question to put to the owner. Where iaso prints no question, the owner is not
+asked: choose the checks yourself and note the choice in one line.
 
 Pass the revision-bound findings through
 `iaso intent gate plan --findings <file> --intent <intent> --plan-file <plan>

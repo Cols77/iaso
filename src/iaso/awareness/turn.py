@@ -121,9 +121,9 @@ def claim_changes(core: Any, data: Mapping[str, Any] | None, *,
     from iaso.awareness.early import claim
 
     new = _created(core, register, data, {i: changed[i] for i in missing})
-    claim(core, sorted(missing), summary=titles, intent=None, new=new,
-          backend=backend if backend is not None else _hook_backend(core) if new
-          else None)
+    claim(core, sorted(missing), summary=titles, intent=None, new=new, session="",
+          backend=backend if backend is not None else _hook_backend(core)
+          if new else None)
     return True
 
 
