@@ -940,8 +940,9 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
     go = getattr(args, "go", False)
     raised = data.setdefault("coverage_raised", [])
     asked = levels.level("ask.problem", core.root) == levels.BLOCK
-    if go and held is not None:
-        found = held
+    if go and held is not None:     # EX-4: only what is still open becomes an assumption
+        found = [f for f in held if f.get("kind") == "unwritten" or not verification.answered(
+            core, str(f.get("question") or ""), since=str(data.get("at") or ""))]
     else:   # a judge that forgot its earlier rounds found something else each time (2026-12-23)
         found = _stage_judge(core, args, path, data, extra={
             **({"raised_before": list(raised)} if raised else {}),
