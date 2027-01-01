@@ -129,6 +129,22 @@ def test_ex4_code_added_to_a_linked_file_is_checked_against_its_requirement(
     assert _fix_commits(iaso_repo) == "0"
 
 
+@pytest.mark.parametrize("code", [
+    "minus = lambda a, b: a - b", "async def minus(a, b):\n    return a - b",
+    "class Minus:\n    pass"])
+def test_ex4_a_new_function_is_read_however_it_is_written(iaso_repo: Path, code: str) -> None:
+    """INT-153's evaluator: a function added as a lambda was committed and no judge read it."""
+    def adds(wt: Path) -> None:
+        fixes_add(wt)
+        with (wt / "src" / "iaso" / "calc.py").open("a", encoding="utf-8") as handle:
+            handle.write(f"\n\n{code}\n")
+
+    judge = GuardJudge(within=False)
+    out, _, _ = _gfix(iaso_repo, Fixer(adds), judge)
+    assert judge.within_asked and code.splitlines()[0] in str(judge.within_asked[0])
+    assert out.state == "waiting" and _fix_commits(iaso_repo) == "0"
+
+
 def test_ex4_added_code_within_the_requirement_passes(iaso_repo: Path) -> None:
     judge = GuardJudge(within=True)
     out, _, _ = _gfix(iaso_repo, Fixer(adds_inside_linked_file), judge)

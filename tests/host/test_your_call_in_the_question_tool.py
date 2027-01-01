@@ -138,3 +138,24 @@ def test_sr223_ex17_a_gap_left_to_iaso_is_asked_again_only_with_nothing_recommen
     assert list(_answers(repo))[-1].payload["non_answer"] is True, "no pick of the owner's"
     assert not [e for e in after.events() if e.kind == "approval"]
     assert bool(clarify.gap_questions(after, SESSION)) is (best == BEST)
+
+
+@pytest.mark.sr("SR-223")
+@pytest.mark.parametrize("said", ["whatever works", "either is fine"])
+@pytest.mark.parametrize("recommended", [1, None])
+def test_sr223_ex17_the_clarifiers_question_asked_as_it_comes_can_be_left_to_iaso(
+        repo, hook_input, core, reader, said, recommended):
+    """The evaluator on Codex: the clarifier's own labels never said which one it recommended."""
+    from iaso.understand import clarify
+
+    gap = {"id": "limit", "question": LIMIT, "suggestions": [OTHER, BEST],
+           "consequences": ["a", "b"], "recommended": recommended}
+    clarify.store_gap_questions(repo, SESSION, "sha256:" + "a" * 64,
+                                [clarify._gap_question(gap, 1)])
+    row, = clarify.gap_questions(core, SESSION)
+    reply(repo, hook_input, said, {**{k: row[k] for k in ("question", "header", "options")},
+                                   "multiSelect": False})
+    after = open_core(repo)
+    assert list(_answers(repo))[-1].payload["non_answer"] is True, "no pick of the owner's"
+    assert not [e for e in after.events() if e.kind == "approval"]
+    assert bool(clarify.gap_questions(after, SESSION)) is (recommended is None)

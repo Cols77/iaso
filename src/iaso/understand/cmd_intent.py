@@ -505,6 +505,9 @@ def own_session() -> str | None:
 
 
 NO_LOOP = "iaso: No intent loop opened: the latest message is not a /iaso intent command."
+NO_CHANGE = ("iaso: No intent loop opened: these words ask for no change to what is built. Do what "
+             "they ask, or answer them; ask the owner nothing and write no record. If you do read "
+             "a change in them, say so in one line, so that the owner can type it as one.")
 LOOP_GOES_ON = ("iaso: this session's intent loop is already open ({intent}), at its {step} step: "
                 "go on with it there; the latest message opens no second one.")
 
@@ -552,8 +555,14 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
     outcome = cmd_clarify.wait(core, session, timeout=args.timeout, stream=sys.stderr)
     logged = cmd_clarify.latest_prompt(core, session)
     opened = None
+    checked = gate.state(root, str((logged or {}).get("session") or session or "default"))
+    no_change = bool(outcome.digest) and (checked.message_digest, checked.reason) == (
+        outcome.digest, clarify.NO_REQUEST)
+    if no_change:       # SR-223 EX-7; the question on the checks may have made its file already
+        loop_path(root, str(logged.get("session") or session or "default"),
+                  outcome.digest).unlink(missing_ok=True)
     # SR-193 EX-4: an ordinary message opens no loop
-    if logged is not None and logged.get("digest") == outcome.digest and outcome.digest \
+    elif logged is not None and logged.get("digest") == outcome.digest and outcome.digest \
             and clarify.commanded_words(str(logged.get("text") or "")) is not None:
         opened = open_loop(root, str(logged.get("session") or session or "default"),
                            outcome.digest, str(logged.get("at") or ""))
@@ -570,7 +579,7 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
                 lines.append(f"iaso: {exc}")
         lines += [*filter(None, [levels.notice(root)]), *levels.hints(root)]
     else:   # report-b04c212a: with no loop, never "start building"
-        said = NO_LOOP
+        said = NO_CHANGE if no_change else NO_LOOP
         if held := [d for _, d in loops(root, session) if session and not d.get("handed_to")
                     and not _passed(d, "build")]:
             step = next((s for s in STAGES if not _over(held[-1], s)), STAGES[-1])
@@ -654,9 +663,12 @@ def cmd_verify(core: Any, args: argparse.Namespace) -> int:
     root = Path(core.root)
     args.intent = _live_intent(core, args.intent, _session(args, root))
     path, data = _find(root, _session(args, root), args.intent)
+    if args.probe_output and not Path(args.probe_output).is_file():
+        raise ValueError(f"--probe-output {args.probe_output}: no such file")
     if args.line:
         verification.change(core, args.intent, data, args.line, check=args.check, by=args.by,
-                            when=args.when, summary=args.probe_summary, runs_on=args.runs_on,
+                            when=args.when, reason=None if args.ask_skip else args.reason,
+                            summary=args.probe_summary, runs_on=args.runs_on,
                             env=args.env,
                             output=str(Path(args.probe_output).resolve())
                             if args.probe_output else None)
@@ -928,8 +940,9 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
     go = getattr(args, "go", False)
     raised = data.setdefault("coverage_raised", [])
     asked = levels.level("ask.problem", core.root) == levels.BLOCK
-    if go and held is not None:
-        found = held
+    if go and held is not None:     # EX-4: only what is still open becomes an assumption
+        found = [f for f in held if f.get("kind") == "unwritten" or not verification.answered(
+            core, str(f.get("question") or ""), since=str(data.get("at") or ""))]
     else:   # a judge that forgot its earlier rounds found something else each time (2026-12-23)
         found = _stage_judge(core, args, path, data, extra={
             **({"raised_before": list(raised)} if raised else {}),

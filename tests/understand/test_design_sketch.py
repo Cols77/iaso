@@ -153,6 +153,17 @@ def test_ex9_an_unanswered_sketch_holds_until_the_owners_go(loop, capsys):
 
 
 @pytest.mark.sr("SR-631")
+@pytest.mark.parametrize(("said", "passes"), [
+    (f"{sketch.MATCHES} (Recommended)", True), (f"{sketch.MATCHES} (but not the pane)", False)])
+def test_the_mark_an_agent_puts_on_an_option_is_not_a_correction(loop, said, passes):
+    """Live, 2027-01-01: the agent recommended "It matches", the owner picked it, and the gate
+    asked for a new drawing for good."""
+    assert loop.draw() == 0
+    loop.say(said)
+    assert (loop.gate() == 0) is passes
+
+
+@pytest.mark.sr("SR-631")
 def test_ex10_a_rejected_sketch_asks_why_and_waits_for_the_next(loop, capsys):
     assert loop.draw() == 0
     loop.say(sketch.REJECTED)

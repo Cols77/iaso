@@ -625,7 +625,7 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
                 and not levels.off("gate.fix-scope", core.root):
             added = [ln for ln in _git(wt, "diff", "--cached", "-U0", base, "--", path)
                      .splitlines() if ln.startswith("+") and not ln.startswith("+++")]
-            if any(re.match(r"\+\s*(def|class) ", ln) for ln in added):   # new behaviour
+            if any(NEW_CODE.search(ln) for ln in added):   # new behaviour
                 meaning = asker(requirement="\n\n".join(
                                     f"{i}:\n{_requirement_text(r)}" for i, r in records.items()),
                                 path=path,
@@ -642,6 +642,9 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
     return ""
 
 
+# shortcut: new behaviour written as plain lines inside an old function is left to the repin's
+# judge; ask about those too once within.md no longer answers "changed" on any doubt
+NEW_CODE = re.compile(r"^\+\s*(async\s+def|def|class)\s|\blambda\b|\bfunction\b|=>")
 UNJUDGED = "no judge could read the record the fix adds; nothing is committed"
 WORDS = ("title", "statement", "examples", "will", "wont", "assumptions")
 
