@@ -27,6 +27,7 @@ from iaso.understand.typed import PREFIX
 kind = "clarify"
 SCHEMA_ID = "clarify.v1"
 HERE = Path(__file__).resolve().parent
+NO_REQUEST = "your message carries no new request"     # the gate's reason; opens no loop (EX-7)
 GAP_FILE = "clarify_gaps.json"   # SR-223 EX-15: the gaps to ask, written by ``apply``
 GO_TEXT = re.compile(r"^" + PREFIX + r"[ \t]+go$")   # SR-120: /iaso go or /iaso:iaso go
 
@@ -421,12 +422,14 @@ def _gap_question(gap: Mapping[str, Any], n: int) -> ClarifyQuestion:
     suggestions = _clean(gap.get("suggestions"))
     lines = [*_clean(gap.get("consequences")), *[""] * len(suggestions)][:len(suggestions)]
     try:
-        first = int(gap.get("recommended") or 0)
-    except (TypeError, ValueError):
-        first = 0
-    if 0 < first < len(suggestions):
+        first = int(gap["recommended"])
+    except (KeyError, TypeError, ValueError):
+        first = -1
+    if 0 <= first < len(suggestions):   # marked: "whatever works" takes only a marked one (EX-17)
         suggestions.insert(0, suggestions.pop(first))
         lines.insert(0, lines.pop(first))
+        if "(recommended)" not in suggestions[0].lower():
+            suggestions[0] += " (Recommended)"
     ident = re.sub(r"[^a-z0-9_-]+", "-", str(gap.get("id") or "").lower()).strip("-") or f"q{n}"
     return ClarifyQuestion(
         id=ident, text=str(gap.get("question") or "").strip(), resolutions=tuple(suggestions),
@@ -471,7 +474,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
         if not (str(said.get("also") or "").strip() and str(answer.get("intent")) == "yes"):
             return early      # SR-187: the whole message was the answer
     if str(answer.get("intent")) != "yes":
-        gate.open(core, session, digest, "clarify", "your message carries no new request")
+        gate.open(core, session, digest, "clarify", NO_REQUEST)
         return Applied(job=job.id)
     answered = [a for a in job.inputs.get("answered") or () if isinstance(a, Mapping)]
     gaps = [(g, _gap_question(g, n)) for n, g in enumerate(answer.get("gaps") or (), 1)
