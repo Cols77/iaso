@@ -45,6 +45,7 @@ def agent(engine_standins: Any, hook_input: Any, monkeypatch: pytest.MonkeyPatch
         def __call__(self, binary: str, scratch: Path, message: str, *, ask: dict, model: str,
                      **_: Any) -> dict[str, Any]:
             self.said.append((model, message))
+            self.turns = self.turns + 1 if _["session_id"] else 1   # the session's total so far
             if message.startswith(recipe.LEAD):
                 digest = _say(scratch, message)
                 capsys.readouterr()
@@ -60,7 +61,7 @@ def agent(engine_standins: Any, hook_input: Any, monkeypatch: pytest.MonkeyPatch
                 # a loop that is done leaves no state behind
                 cmd_intent.loop_path(scratch, SESSION, digest).unlink()
             return {"text": "ok", "session_id": "s", "error": "", "capped": False,
-                    "raw": json.dumps({"total_cost_usd": 0.25})}
+                    "raw": json.dumps({"total_cost_usd": 0.25 * self.turns})}
     return Agent()
 
 
