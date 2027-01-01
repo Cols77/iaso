@@ -200,6 +200,115 @@ def _without_heredocs(text: str) -> str:
     return "\n".join(out)
 
 
+# ; && || and a lone & end a statement; a pipe does not, so `cat <<X | bash` stays one
+_STATEMENT = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|(&&|\|\||;|(?<![<>|])&(?!>))""")
+_REDIRECT = re.compile(r"""\d*(?:<<-?\s*['"]?\w+['"]?|&?>>?&?\s*[^\s;&|<>]+|<\s*[^\s;&|<>]+)""")
+_COMMENT = re.compile(r"""('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")|(?<![^\s;])#[^\n]*""")
+_MARK = "__heredoc__"
+
+
+_KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "coproc"}
+# they run a command named further on, after options of their own
+_WRAPPERS = _PREFIX_WORDS | {"rtk", "proxy", "timeout", "stdbuf", "setsid", "ionice", "flock",
+                             "uv", "uv.exe", "uvx", "uvx.exe"}
+
+
+def _reads_script(words: Sequence[str]) -> str:
+    """``"python"`` or ``"shell"`` when this simple command runs its standard input as a
+    script, else ``""`` (it names a script, ``-c`` or ``-m``: its input is data). shortcut:
+    perl, node, a group (``{ python3 -; } <<X``) and a script written to a file first are not
+    seen; the merge check names a made-up entry whatever wrote it."""
+    rest = list(words)
+    while rest and (_ASSIGN.match(rest[0]) or rest[0] in _KEYWORDS):
+        rest.pop(0)
+    if not rest:
+        return ""
+    if _base(rest[0]) in _WRAPPERS or (iaso_args(rest) or [])[:1] == ["heavy"]:
+        # whichever options take a value, any interpreter further on may be the one run
+        return next(filter(None, (_stdin_script(rest[n:]) for n in range(1, len(rest)))), "")
+    return _stdin_script(rest)
+
+
+def _stdin_script(words: Sequence[str]) -> str:
+    """``_reads_script`` for a command that starts at the interpreter itself."""
+    head = _base(words[0])
+    if not (_PY.match(head) or _SHELLS.match(head)):
+        return ""
+    kind = "python" if _PY.match(head) else "shell"
+    # options whose value is the next word, also at the end of a cluster (``-euo pipefail``)
+    valued = r"-[A-Za-z]*[WX]" if kind == "python" else r"[-+][A-Za-z]*[oO]|--rcfile|--init-file"
+    args = iter(words[1:])
+    for word in args:
+        if word == "-" or (kind == "shell" and re.fullmatch(r"-[A-Za-z]*s[A-Za-z]*", word)):
+            return kind
+        if (kind == "python" and word[:2] in ("-c", "-m")) \
+                or (kind == "shell" and re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", word)):
+            return ""
+        if re.fullmatch(valued, word):
+            next(args, None)
+        elif not word.startswith(("-", "+") if kind == "shell" else "-"):
+            return ""
+    return kind
+
+
+def _fed_to(line: str, start: int) -> str:
+    """What runs the here-document opened at ``line[start:]``: the command it is written on,
+    or one that command is piped into (``_reads_script``)."""
+    marked = f"{line[:start]} {_MARK} {line[start:]}"
+    cuts = [0, *(m.start(1) for m in _STATEMENT.finditer(marked) if m.group(1)), len(marked)]
+    for begin, end in zip(cuts, cuts[1:], strict=False):
+        statement = marked[begin:end].lstrip(";&| ")
+        if _MARK not in statement:
+            continue
+        fed = False
+        for segment in _segments(statement):
+            fed = fed or _MARK in segment
+            if fed:
+                kind = _reads_script(_words(_REDIRECT.sub(" ", segment.replace(_MARK, " "))))
+                if kind:
+                    return kind
+    return ""
+
+
+def _with_scripts(text: str) -> str:
+    """``_without_heredocs``, but a body an interpreter runs stays, without its comments: it
+    is part of the command. For the checks that look for a path."""
+    out: list[str] = []
+    waiting: list[tuple[str, bool, str]] = []
+    body: list[str] = []
+    opener = ""
+
+    def close() -> None:
+        kind = waiting.pop(0)[2]
+        if kind:
+            script = "\n".join(body)
+            if kind == "shell":
+                script = _with_scripts(script)   # it may hold data here-documents of its own
+            out.append(_COMMENT.sub(lambda m: m.group(1) or "", script))
+        body.clear()
+
+    for line in text.split("\n"):
+        if waiting:
+            delim, strip_tabs, _ = waiting[0]
+            if (line.lstrip("\t") if strip_tabs else line).strip() == delim:
+                close()
+            else:
+                body.append(line)
+            continue
+        out.append(line)
+        if line.endswith("\\") and not _HEREDOC.search(line):
+            opener += line[:-1]
+            continue
+        whole, opener = opener + line, ""
+        for match in _HEREDOC.finditer(line):
+            start = len(whole) - len(line) + match.start()
+            waiting.append((match.group(2), match.group(0).startswith("<<-"),
+                            _fed_to(whole, start)))
+    while waiting:   # never closed: the shell feeds the rest in all the same
+        close()
+    return "\n".join(out)
+
+
 def _segments(text: str) -> list[str]:
     """Split a command line into simple commands at ``;``, ``&&``, ``||``, ``|``, ``&``,
     newlines and parentheses outside quotes, and at ``$( )`` and backquotes anywhere but
@@ -313,7 +422,9 @@ def _row_for(args: Sequence[str]) -> Row | None:
 
 _OWNER_PATHS = re.compile(r"\.iaso/log\b|iaso-owner")
 STORE_REASON = ("iaso: refused: a shell command naming iaso's log (.iaso/log) or the owner "
-                "store is the owner's and iaso's alone; the agent never runs one.")
+                "store is the owner's and iaso's alone; the agent never runs one. To change a "
+                "source file or a test that only mentions them, use the edit or write tool, not a "
+                "script in a here-document.")
 
 
 IDEAS_REASON = ("iaso: refused: the idea ledger is written by iaso alone, so nobody passes an idea "
@@ -339,12 +450,12 @@ def denied_command(text: str) -> str | None:
     """The plain reason the shell command ``text`` is refused, or ``None``."""
     if MARKER_NAME in (text or ""):
         return MARKER_REASON
-    if _LEVELS_FILE.search(_without_heredocs(text or "").replace("\\", "/")) \
-            and not _LEVELS_READ.fullmatch(text):
+    run = _with_scripts(text or "")
+    if _LEVELS_FILE.search(run.replace("\\", "/")) and not _LEVELS_READ.fullmatch(text):
         return LEVELS_REASON
-    if _OWNER_PATHS.search(_without_heredocs(text or "").replace("\\", "/")):   # SR-538
+    if _OWNER_PATHS.search(run.replace("\\", "/")):   # SR-538
         return STORE_REASON
-    if "iaso-ideas.json" in _without_heredocs(text or ""):   # SR-646
+    if "iaso-ideas.json" in run:   # SR-646
         return IDEAS_REASON
     for words in commands(text):
         args = iaso_args(words)

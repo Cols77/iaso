@@ -43,6 +43,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from iaso import ownerstore
 from iaso.capture.records import CaptureError
 from iaso.normalize import scrub_paths
 
@@ -464,12 +465,20 @@ def _open_to_guided(core: Core, record: Any) -> None:
                            f"not check for these words: run iaso evaluate proof {record.id}")
 
 
+def _outcomes(core: Core, kinds: Sequence[str], record_id: str) -> list[Any]:
+    """The entries of ``kinds`` on ``record_id``, in order. What lets a proof go further (the
+    evaluator's yes, or its could not check) counts only with a receipt or from the shared
+    default branch: anyone can write a file of that shape."""
+    named = [e for e in core.events() if e.kind in kinds and e.payload.get("record") == record_id]
+    own = {e.name for e in ownerstore.counted(
+        core.root, [e for e in named if e.kind in (VERIFIED, UNCHECKED)])}
+    return [e for e in named if e.kind not in (VERIFIED, UNCHECKED) or e.name in own]
+
+
 def _last_verdict(core: Core, record: Record) -> str | None:
     last = None
-    for entry in core.events():
-        p = entry.payload
-        if entry.kind in (VERIFIED, NOT_VERIFIED, OVERRULED, UNCHECKED) \
-                and p.get("record") == record.id and p.get("hash") == record.hash:
+    for entry in _outcomes(core, (VERIFIED, NOT_VERIFIED, OVERRULED, UNCHECKED), record.id):
+        if entry.payload.get("hash") == record.hash:
             last = entry.kind
     return last
 
@@ -672,9 +681,10 @@ def propose_post_merge(core: Core, sr_id: str, session: str, reason: str) -> dic
 def _limit_state(core: Core, record: Record) -> tuple[bool, str]:
     """(the last evaluator run ended on its own sandbox limit, the attempt that confirmed it)."""
     limited, attempt = False, ""
-    for e in core.events():
+    for e in _outcomes(core, (VERIFIED, NOT_VERIFIED, OVERRULED, UNCHECKED, LIMIT_CONFIRMED),
+                       record.id):
         p = e.payload
-        if p.get("record") != record.id or p.get("hash") != record.hash:
+        if p.get("hash") != record.hash:
             continue
         if e.kind in (VERIFIED, NOT_VERIFIED, OVERRULED, UNCHECKED):
             limited, attempt = e.kind == UNCHECKED and p.get("limit") is True, ""
@@ -709,8 +719,9 @@ def ask_sandbox_exception(core: Core, sr_id: str, session: str) -> dict[str, Any
 
 def sandbox_allowed(core: Core, record: Record) -> bool:
     """The owner said yes to landing ``record`` unseen, for its current words."""
-    return any(e.payload.get("record") == record.id and e.payload.get("hash") == record.hash
-               for e in core.log_read("events", kinds=[SANDBOX_ALLOWED]))
+    return any(True for _ in ownerstore.counted(core.root, [
+        e for e in core.log_read("events", kinds=[SANDBOX_ALLOWED])
+        if e.payload.get("record") == record.id and e.payload.get("hash") == record.hash]))
 
 
 def apply_agreed(core: Core, tag: Mapping[str, Any]) -> None:
@@ -759,10 +770,8 @@ def evaluator_said_no(core: Core, record: Any) -> bool:
     ``not verified``. Hand-recorded passing evidence does not turn it into an owner yes/no:
     only another evaluator run (or a change of the requirement) opens it again."""
     last = None
-    for entry in core.events():
-        p = entry.payload
-        if entry.kind in (VERIFIED, NOT_VERIFIED, OVERRULED) and p.get("record") == record.id:
-            last = (entry.kind, p.get("hash"))
+    for entry in _outcomes(core, (VERIFIED, NOT_VERIFIED, OVERRULED), record.id):
+        last = (entry.kind, entry.payload.get("hash"))
     return last is not None and last[0] == NOT_VERIFIED and last[1] == record.hash
 
 
@@ -822,7 +831,8 @@ def owner_confirmed(core: Core, record_id: str) -> bool:
     """DEC-257, DEC-116: a ``proof-confirmed`` entry (committed: the outcome only) or a
     question-answer entry (local: the owner's words), both written by the question-answer hook,
     says the owner saw ``record_id`` working at its current hash and evidence (``record``,
-    ``hash``, ``evidence_at``, answer ``YES``). A yes given under the old id of a
+    ``hash``, ``evidence_at``, answer ``YES``), and counts as the owner's word does: with its
+    receipt, or from the shared default branch (SR-537). A yes given under the old id of a
     renumber (``ids.approval_aliases``) counts while the words are still the ones it saw."""
     from iaso.ids import approval_aliases
 
@@ -835,6 +845,7 @@ def owner_confirmed(core: Core, record_id: str) -> bool:
     carried = approval_aliases(core).get((record_id, record.hash))
     if carried:
         seen.add(carried)
+    yes = []
     for entry in core.events():
         # DEC-116: the committed ``proof-confirmed`` outcome; a ``question-answer`` carrying the
         # tag is the same yes on the machine that heard it
@@ -843,8 +854,8 @@ def owner_confirmed(core: Core, record_id: str) -> bool:
         if isinstance(proof, Mapping) and (proof.get("record"), proof.get("hash")) in seen \
                 and proof.get("evidence_at") == at \
                 and entry.payload.get("answer") == YES:
-            return True
-    return False
+            yes.append(entry)
+    return any(True for _ in ownerstore.counted(core.root, yes))
 
 
 def unverified(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
@@ -865,7 +876,8 @@ def unverified(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
 def evaluator_confirmed(core: Core, record_id: str) -> bool:
     """SR-397: the last ``proof-verified`` / ``proof-overruled`` entry for ``record_id`` at its
     current hash (or the one a renumber carries) and current evidence is ``proof-verified``.
-    Hand-recorded evidence that differs changes ``at`` and a reword the hash: both end it."""
+    Hand-recorded evidence that differs changes ``at`` and a reword the hash: both end it. A
+    yes counts only with its receipt or from the shared default branch, as in ``_outcomes``."""
     from iaso.ids import approval_aliases
 
     record = core.index().get(record_id)
@@ -881,13 +893,10 @@ def evaluator_confirmed(core: Core, record_id: str) -> bool:
     # overrule that follows it in the same second
     entries = sorted((*core.events_of((VERIFIED, OVERRULED)), *_sibling_verdicts(core)),
                      key=lambda e: (e.at, e.name.rpartition("/")[2]))
-    last = None
-    for entry in entries:
-        p = entry.payload
-        if entry.kind in (VERIFIED, OVERRULED) and (p.get("record"), p.get("hash")) in seen \
-                and p.get("evidence_at") == at:
-            last = entry.kind
-    return last == VERIFIED
+    named = [e for e in entries if (e.payload.get("record"), e.payload.get("hash")) in seen
+             and e.payload.get("evidence_at") == at]
+    last = next((n for n in range(len(named), 0, -1) if named[n - 1].kind == OVERRULED), 0)
+    return any(True for _ in ownerstore.counted(core.root, named[last:]))
 
 
 def _sibling_verdicts(core: Core) -> list[Any]:
@@ -896,7 +905,6 @@ def _sibling_verdicts(core: Core) -> list[Any]:
     in the main checkout. Only those the owner store holds count (SR-537), as for waivers:
     ``record_verdict`` keeps each one there, outside every work copy, so a file written into a
     sibling's log does not count (tamper-evident, not tamper-proof). Read once per log pass."""
-    from iaso import ownerstore
     from iaso.log import kinds_of_other_checkouts
 
     key = ("_sibling_verdicts", getattr(core, "_log_generation", 0))
@@ -919,8 +927,6 @@ def record_verdict(core: Core, sr_id: str, verdict: str, summary: str,
     ``verified`` records passing evidence and logs ``proof-verified``; ``not verified`` records
     failing evidence and logs ``proof-not-verified`` (``retry_left`` only on the first);
     ``could not check`` leaves the record as it is and logs ``proof-unchecked``."""
-    from iaso import ownerstore
-
     if verdict == "could not check":
         record = _requirement(core, sr_id)
         ownerstore.record(core.root, core.log_append(
@@ -958,8 +964,6 @@ def overrule(core: Core, sr_id: str) -> None:
     if not evaluator_confirmed(core, sr_id):
         raise CaptureError(f"{sr_id} has no evaluator verdict to overrule")
     record = core.index()[sr_id]
-    from iaso import ownerstore
-
     ownerstore.record(core.root, core.log_append("events", OVERRULED, {
         "record": sr_id, "hash": record.hash,
         "evidence_at": _flat(evidence_of(record).get("at"))}))

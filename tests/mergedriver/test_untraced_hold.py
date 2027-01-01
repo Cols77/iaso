@@ -71,6 +71,17 @@ def test_ex14_a_branch_a_loop_closed_only_lists_the_untraced_path(tmp_path: Path
     assert "src/mul.py" in report.untraced      # still listed, never held
 
 
+def test_a_close_with_no_receipt_lets_nothing_through(tmp_path: Path, monkeypatch) -> None:
+    """A script can write the entry; only what iaso itself logged at the loop's end counts."""
+    from iaso import log
+
+    root, head = _lanes(tmp_path, {"src/mul.py": MUL})
+    monkeypatch.setattr(log, "OWNER_HOOK", False)
+    open_core(root).log_append("events", "intent-closed",
+                               {"intent": "INT-001", "branch": "feat", "head": head})
+    assert _merge(root).exit == 1
+
+
 def test_ex7_a_path_under_trace_exempt_is_untraced_and_held(tmp_path: Path) -> None:
     root, _ = _lanes(tmp_path, {"src/mul.py": MUL}, config='trace:\n  exempt: ["src/mul.py"]\n')
     report = _merge(root)

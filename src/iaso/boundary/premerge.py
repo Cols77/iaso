@@ -188,7 +188,8 @@ def land_hook_text(interpreter: str) -> str:
 # commit yet) starts it too. ``-a`` and ``--no-renames``: neither a "binary" attribute nor a rename
 # hides an entry.
 _OWNER_WORDS = ("owner", "owner-answer", "owner-words", "agent-relayed", "revocation")
-_JUDGE_WORDS = ("auto-judge", "auto-model")     # only a merge and a push look for them
+# only a merge and a push look for these: the judge's approvals, and what settles a proof
+_JUDGE_WORDS = ("auto-judge", "auto-model")
 _OWNER_WORD = f'"({"|".join(_OWNER_WORDS)})"|' + r"\\u00[2-7]"
 _DIFF = ("GIT_NO_REPLACE_OBJECTS=1 git diff-index --cached --quiet -a --no-renames --no-ext-diff "
          "--no-textconv --diff-filter=")
@@ -832,6 +833,20 @@ JUDGE_NEXT = ("  approval entry {path} says iaso's judge gave it on the owner's 
               "it again if it was its own")
 
 
+NO_ORIGIN = "has no proof of origin"
+PROOF_NEXT = ("  the {what} on {record} (entry {path}) " + NO_ORIGIN + ": this machine has no "
+              "receipt of it and the shared default branch does not hold it. It may be real, from "
+              "another machine, or from before iaso kept receipts. Take it out with `git restore "
+              "--source={base} --staged --worktree --ignore-skip-worktree-bits -- {path}` on that "
+              "branch and commit; then {again}")
+_ASK = "the owner is asked once more: iaso proof {record} --ask"
+PROOF_WHAT = {
+    "proof-verified": ("evaluator's yes",
+                       "the evaluator checks it again: iaso evaluate proof {record}"),
+    "proof-confirmed": ("owner's yes to the proof", _ASK),
+    "proof-sandbox-allowed": ("owner's yes to landing it unseen", _ASK + "-sandbox")}
+
+
 OWNER_GONE = ("is the owner's, and this takes it away, so an earlier word of theirs could count "
               "again; " + PUT_BACK + ", and iaso puts it back; the owner changes their mind by "
               "saying so again, not by removing it")
@@ -857,7 +872,9 @@ def _entries_at(root: Path, places: Sequence[tuple[str, str]], every: bool = Fal
     them all."""
     import json
 
-    names = (*_OWNER_WORDS, *_JUDGE_WORDS)
+    from iaso import ownerstore
+
+    names = (*_OWNER_WORDS, *_JUDGE_WORDS, *ownerstore.PROVES)
     words = [b"\\u00", *(f'"{w}"'.encode() for w in names)]      # a pattern is 10x slower
     asked = [p for p in places if "\n" not in p[1]]     # iaso names no file so: read as no entry
     done = subprocess.run(["git", "cat-file", "--batch"], cwd=root, capture_output=True,
@@ -907,7 +924,8 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
     remote's default branch vouches too; not at a push, which asks the remote. An old one with
     no proof is no exception here: ``ownerstore.archive_old`` takes it out of the default branch
     at the landing, or at the first push, so it holds none (EX-4). An approval of the judge's
-    needs its receipt too (SR-710): a script can log the answer it cites as well."""
+    needs its receipt too (SR-710): a script can log the answer it cites as well. So does what
+    settles a proof (``ownerstore.proves``, SR-721): the evaluator's yes and the owner's."""
     from iaso import ownerstore
 
     root = Path(root)
@@ -935,6 +953,12 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
         elif entry and ownerstore.judges(entry) and not proven(entry, path) \
                 and entry not in _entries_at(root, [(s, path) for s in landed]).values():
             out[path] = JUDGE_NEXT.format(base=base[:12], path=path)
+        elif entry and ownerstore.proves(entry) and not proven(entry, path) \
+                and entry not in _entries_at(root, [(s, path) for s in landed]).values():
+            what, again = PROOF_WHAT[str(entry["kind"])]
+            record = str((entry.get("payload") or {}).get("record"))
+            out[path] = PROOF_NEXT.format(what=what, record=record, path=path, base=base[:12],
+                                          again=again.format(record=record))
     for start in (base,) if starts is None else starts:
         for path, _, before, entry in _changed_entries(root, start, tip, "MTD"):
             if not path:
@@ -1715,8 +1739,12 @@ def _contradictions(core: Any, base: str, paths: Sequence[str], index: Mapping[s
 def owner_lines(report: Any) -> list[str]:
     """SR-539: the ``owner_holds`` of a premerge or a merge-check report."""
     held = list(getattr(report, "owner_holds", ()))
-    return held and ["not the owner's word, held until the owner's own entry covers it:",
-                     *_capped(held)]
+    proofs = [line for line in held if NO_ORIGIN in line]
+    words = [line for line in held if line not in proofs]
+    return [*(words and ["not the owner's word, held until the owner's own entry covers it:",
+                         *_capped(words)]),
+            *(proofs and ["proofs with no proof of origin, held until they are checked again:",
+                          *_capped(proofs)])]
 
 
 def hold_lines(report: Any, into: str) -> list[str]:
