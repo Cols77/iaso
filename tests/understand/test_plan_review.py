@@ -8,12 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from iaso import concepts
+from iaso import concepts, stages
 from iaso.study import brief_check, plan_review
 from iaso.understand import cmd_intent
 from tests.conftest import git
 from tests.understand import test_design_preview
 from tests.understand.test_intent_loop import SESSION, _run, intent  # noqa: F401
+from tests.understand.test_judge_job import log_prompt
 from tests.understand.test_reviewed_presentation import _inputs
 
 pytest_plugins = [test_design_preview.__name__]
@@ -107,9 +108,10 @@ def test_findings_given_to_the_gate_reach_the_next_review(plan, capsys):
 def test_a_gap_named_only_beside_its_example_holds_and_reaches_the_next_review(plan, capsys):
     root, answer, _, _, _ = plan
     out, gate = _inputs(plan, BRIEF, capsys)
-    review = {"revision": out["revision"], "examples": {
-        "SR-040/EX-1": "the old name is not checked", "SR-040/EX-2": "All checked.",
-        "SR-040/EX-3": "the count is not checked"},
+    review = {"revision": out["revision"],
+              "examples": {"SR-040/EX-4": "checked: correct code passes"}, "untested": {
+                  "SR-040/EX-1": "the old name is not checked", "SR-040/EX-2": "None.",
+                  "SR-040/EX-3": "the count is not checked"},
         "findings": [{"level": "low", "what": "Plan, SR-040/EX-3: count them"}]}
     answer.write_text(json.dumps(review), encoding="utf-8")
     assert _run(root, *gate) != 0
@@ -156,6 +158,76 @@ def test_the_reviewer_finds_the_plan_from_another_checkout_or_is_told_where(plan
     other = root.parent / "other"
     git(root, "worktree", "add", "-q", str(other), "-b", "other")
     assert _asked(other, capsys) == {"first": [], "review": out["review"]}
+
+
+def _reviewed(plan, capsys, brief, *findings):
+    """One review of ``brief`` as the reviewer gives it, then the plan gate on its answer."""
+    root, _, body, _, _ = plan
+    body.write_text(brief, encoding="utf-8")
+    got = _asked(root, capsys)
+    revision = Path(got["review"]).read_text(encoding="utf-8").split("- revision: ")[1].split()[0]
+    saved = Path(got["review"]).with_suffix(".answer.json")
+    saved.write_text(json.dumps({"revision": revision, "findings": [
+        {"level": "medium", "what": what, **({"owner": quote} if quote else {})}
+        for what, quote in findings]}), encoding="utf-8")
+    code = _run(root, "gate", "plan", "--intent", "INT-001", "--plan-file",
+                str(body.with_name("plan.md")), "--preview-file", str(body),
+                "--findings", str(saved))
+    return code, capsys.readouterr()
+
+
+@pytest.mark.sr("SR-511")
+def test_after_its_second_review_the_plan_goes_on_with_what_is_open(plan, capsys):
+    root, _, body, _, _ = plan
+    _inputs(plan, BRIEF, capsys)
+    for _ in range(2):      # the same answer handed in twice is one review
+        code, said = _reviewed(plan, capsys, BRIEF, ("the cost is missing", ""))
+        assert code and "1 finding(s) above low remain" in said.err
+    code, said = _reviewed(plan, capsys, BRIEF + " It is free.",
+                           ("the exit status is untested", ""), ("one more", "never said this"))
+    assert code == 0 and "medium: the exit status is untested" in said.out
+    assert _run(root, "status") == 0                # the builder, in a later turn or session
+    assert "medium: one more" in capsys.readouterr().out
+    body.write_text(BRIEF + " Changed after its review.", encoding="utf-8")
+    saved = _asked(root, capsys)["review"].replace(".md", ".answer.json")
+    assert _run(root, "gate", "plan", "--intent", "INT-001", "--plan-file",
+                str(body.with_name("plan.md")), "--preview-file", str(body), "--findings", saved)
+    assert "does not match" in capsys.readouterr().err
+
+
+@pytest.mark.sr("SR-511")
+def test_a_finding_that_quotes_the_owner_still_holds_after_two_reviews(plan, capsys):
+    root, *_ = plan
+    words = "the button never says Draft"
+    log_prompt(root, f"Keep in mind that {words} to a guest.", at="2099-01-01T00:00:00Z")
+    _inputs(plan, BRIEF, capsys)
+    assert words in _second(_asked(root, capsys))       # what the reviewer can quote
+    _reviewed(plan, capsys, BRIEF, ("the cost is missing", ""))
+    code, said = _reviewed(plan, capsys, BRIEF + " Free.", ("it does the opposite", words),
+                           ("the exit status is untested", ""))
+    assert code and "1 finding(s) above low go against the owner's words" in said.err
+    assert "it does the opposite" in said.err and "exit status" not in said.err
+    code, said = _reviewed(plan, capsys, BRIEF + " Free. It agrees now.", ("a detail", ""))
+    assert code == 0 and "medium: a detail" in said.out
+
+
+@pytest.mark.sr("SR-511")
+def test_a_plan_the_loop_went_back_to_gets_two_reviews_again(plan, capsys):
+    root, *_ = plan
+    _inputs(plan, BRIEF, capsys)
+    _reviewed(plan, capsys, BRIEF, ("a", ""))
+    assert _reviewed(plan, capsys, BRIEF + " Free.", ("b", ""))[0] == 0
+    for stage in ("clarify", "plan", "build"):      # main's checkout has no stage of its own
+        stages.set_stage(root, "INT-001", stage)
+    assert _run(root, "reopen", "--intent", "INT-001", "--to", "plan", "--reason", "new") == 0
+    assert _reviewed(plan, capsys, BRIEF + " Another way.", ("c", ""))[0] != 0
+
+
+@pytest.mark.sr("SR-511")
+def test_examples_without_a_test_are_named_before_the_first_review(plan, capsys):
+    _inputs(plan, BRIEF, capsys)
+    out, task = _again(plan, capsys, tests="Look at the button.")
+    assert out["review"] is None and not task and "SR-040/EX-1" in out["first"][0]
 
 
 @pytest.mark.sr("SR-511")

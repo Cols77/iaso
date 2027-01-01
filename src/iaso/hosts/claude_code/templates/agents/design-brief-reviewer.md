@@ -70,9 +70,15 @@ Write the findings as JSON, bound to the revision you reviewed:
 
 ```json
 {"revision": "<the review revision>",
- "examples": {"SR-###/EX-#": "<all checked, or what its test does not check>"},
- "findings": [{"level": "high|medium|low", "what": "<location: likely misreading; evidence; smallest correction>"}]}
+ "examples": ["<every SR-###/EX-# you went through in step 5>"],
+ "untested": {"SR-###/EX-#": "<what it states and its test does not check; no entry when all is>"},
+ "findings": [{"level": "high|medium|low", "what": "<location: likely misreading; evidence; smallest correction>",
+               "owner": "<only when it goes against the owner: their words, word for word>"}]}
 ```
+
+A plan gets two reviews. After the second it is built, and what you still find goes to the builder
+as a list. Only a finding with `owner` still stops it: the plan does something the owner's own
+words rule out. Quote them exactly from the second part, and never for a detail they left open.
 
 - high: the owner would misunderstand what changes or why, or a claim has no evidence.
 - medium: something an example states that its test does not check, a missing section, diagram or concept link, cut text, or the wrong level of detail.

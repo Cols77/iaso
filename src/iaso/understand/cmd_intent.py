@@ -448,13 +448,14 @@ def on_evidence(core: Any, sr_id: str) -> None:
 
 
 def _untested(review: Mapping[str, Any]) -> list[dict[str, str]]:
-    """What the reviewer wrote beside an example and in no finding: seen in a replay, a gap in a
-    test named there alone would have passed the gate and been lost to the next review."""
+    """What the reviewer listed as untested and in no finding: seen in a replay, a gap named
+    there alone would have passed the gate and been lost to the next review. Its notes on the
+    examples are not read: "checked: correct code passes" was once counted as a gap."""
     said = " ".join(str(f.get("what")) for f in review["findings"] if isinstance(f, Mapping))
-    examples = review.get("examples")
+    gaps = review.get("untested")
     return [{"level": "medium", "what": f"{name}: {gap}"}
-            for name, gap in (examples.items() if isinstance(examples, Mapping) else ())
-            if not str(gap).lower().startswith("all checked")
+            for name, gap in (gaps.items() if isinstance(gaps, Mapping) else ())
+            if str(gap or "").strip().lower().rstrip(".") not in ("", "none", "nothing")
             and not re.search(rf"{re.escape(str(name))}(?!\d)", said)]
 
 
@@ -480,8 +481,43 @@ def findings_from(path: str, revision: str = "") -> list[dict[str, str]]:
         level = str(finding.get("level") or "").lower()
         if level not in LEVELS:
             raise ValueError(f"--findings {path}: level is one of {', '.join(LEVELS)}")
-        out.append({"level": level, "what": str(finding.get("what") or "")})
+        out.append({"level": level, "what": str(finding.get("what") or ""),
+                    **({"owner": str(finding["owner"])} if finding.get("owner") else {})})
     return out
+
+
+def _owner_said(core: Any, path: Path, data: dict[str, Any]) -> list[dict[str, str]]:
+    """The owner's messages and answers of this loop: ``words``, and the question ``asked``."""
+    from iaso.understand import coverage
+
+    session, since = path.parent.parent.name, _since(core, data)
+    return [*({"words": w} for w in coverage.owner_words(core, session, since)),
+            *({"asked": a["question"], "words": " ".join(filter(None, [
+                a["answer"], a.get("meaning")]))}
+              for a in coverage._answers(core, session, since))]
+
+
+def _against_their_words(
+        core: Any, path: Path, data: dict[str, Any], blocking: list[dict[str, str]]
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """SR-511 EX-4, EX-5: what still holds a plan after its second review (a finding that quotes
+    the owner's own words), and what goes to its builder. Later reviews kept finding new details
+    and nothing got built (numer-q, 2027-01-01: eight reviews, no end)."""
+    from iaso.approvals import quote_in_prompt
+    from iaso.normalize import normalize_text
+
+    said = [normalize_text(s["words"]) for s in _owner_said(core, path, data)]
+    against = [f for f in blocking if f.get("owner")
+               and any(quote_in_prompt(normalize_text(f["owner"]), s) for s in said)]
+    return against, [f for f in blocking if f not in against]
+
+
+def _say_open(data: Mapping[str, Any]) -> None:
+    left = (data["stages"].get("plan") or {}).get("open")
+    if left:
+        print("iaso: the plan had its two reviews, and these findings are still open. Settle "
+              "each while you build, or say in one line of your reply why it stays:\n"
+              + "\n".join(f"  {f['level']}: {f['what']}" for f in left))
 
 
 # --------------------------------------------------------------------------- verbs
@@ -673,7 +709,7 @@ def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
         except ValueError:
             if args.findings:       # a saved one that is broken or older only narrows nothing
                 raise
-    ready = plan_review.prepare(core, path, found, args)
+    ready = plan_review.prepare(core, path, found, args, _owner_said(core, path, data))
     # the reviewer reads the brief alone first: its own call shows nothing of the plan
     emit({k: ready[k] for k in ("first", "review")} if asked else {**found, **ready}, True)
     _say_hints(core)
@@ -807,11 +843,16 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
               file=sys.stderr)
         return EXIT_FINDINGS
     blocking = [f for f in findings if f["level"] in BLOCKING]
+    low, still_open = len(findings) - len(blocking), []
+    enough = bool(candidate) and plan_review.rounds(path) >= plan_review.ROUNDS
+    if enough:
+        blocking, still_open = _against_their_words(core, path, data, blocking)
     if blocking and _holds(
             core, path, data, "gate.findings",
             f"the {args.stage} gate: {len(blocking)} finding(s) to fix",
             [f"iaso: the {args.stage} gate does not pass: {len(blocking)} finding(s) above low "
-             "remain; fix them and judge again",
+             + ("go against the owner's words" if enough else "remain")
+             + "; fix them and judge again",
              *(f"  {f['level']}: {f['what']}" for f in blocking)],
             f"{len(blocking)} of your own findings are above low; fix them as you go: "
             + "; ".join(f["what"] for f in blocking)):
@@ -889,6 +930,7 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
                                   "left": [f["what"] for f in findings],
                                   **{k: v for k, v in data["stages"][args.stage].items()
                                      if k == "assumptions"},
+                                  **({"open": still_open} if still_open else {}),
                                   **({"let_through": let_through} if let_through else {}),
                                   "check": _check_record(core, args.intent, data, findings,
                                                          verdicts)}
@@ -904,12 +946,13 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
                                               **({"let_through": let_through}
                                                  if let_through else {})})
     print(f"iaso: {args.intent}: the {args.stage} gate passed "
-          f"({len(findings) - len(blocking)} low finding(s) left)"
+          f"({low} low finding(s) left)"
           + (f", with only a hint from: {', '.join(let_through)}" if let_through else ""))
     if skipped:
         print(f"iaso: {PLAN_SKIPPED}")
     if skipped or args.stage == "plan":
         _say_skipped_proof(data)
+        _say_open(data)
     _say_hints(core)
     if preview and (not previous or previous.get("slug") != preview):
         _open_preview(root, preview)
@@ -1075,9 +1118,7 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
         plan = args.plan_file.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         return False
-    index = core.index()
-    bare = [f"{rid}/{e.id}" for rid in requirements_of(core, args.intent)
-            for e in index[rid].examples if f"{rid}/{e.id}" not in plan]
+    bare = plan_review.untested(core.index(), requirements_of(core, args.intent), plan)
     if bare and _holds(core, path, data, "gate.examples",
                        f"the plan gate: {len(bare)} example(s) without an acceptance test",
                        ["iaso: the plan gate does not pass: these examples have no acceptance "
@@ -1667,6 +1708,7 @@ def cmd_status(core: Any, args: argparse.Namespace) -> int:
         states = ", ".join(f"{s} {data['stages'].get(s, {}).get('state', 'open')}" for s in STAGES)
         print(f"{data.get('intent') or data['digest'].removeprefix('sha256:')[:12]}: {states}")
         _say_skipped_proof(data)
+        _say_open(data)
         if data.get("presentation"):
             print("  " + presentation_command(data["presentation"]))
     if not found:
@@ -1916,6 +1958,8 @@ def cmd_reopen(core: Any, args: argparse.Namespace) -> int:
         path, data = next((h for h in held if h[0].parent.parent.name == session), held[-1])
         for stage in STAGES[STAGES.index(got.to):]:
             data["stages"][stage] = {"state": "open"}
+        if got.to != "build":
+            plan_review.anew(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         save(path, data)
     else:

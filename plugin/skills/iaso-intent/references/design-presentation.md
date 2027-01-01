@@ -128,8 +128,8 @@ first. Then run
 with the same session and baseline flags as the gate. The result contains the exact inputs,
 their revision and three more things:
 
-- `first`: links and notes that are wrong. Settle all of them and run it again; until then
-  there is no review.
+- `first`: links and notes that are wrong, and examples the plan names no test for. Settle all
+  of them and run it again; until then there is no review.
 - `terms`: words that look like the project's own, with neither a note nor a link. Link each
   one, or leave it when any reader knows it. Settle these too before you start the reviewer.
 - `review` and `answer`: what the reviewer is given and where it saves what it found. Start
@@ -137,9 +137,12 @@ their revision and three more things:
   nothing else: it asks iaso for the brief, the plan and their revision itself.
 
 Fix every finding in one go, then start the reviewer again with the same line: it gets the
-earlier findings and what changed, and reads only those. Once only low findings remain, pass
-`answer` to `intent gate plan --findings` as it is: an edit for wording makes a new revision,
-which needs another review. A reviewer that could not save its answer returns it: save it
+earlier findings and what changed, and reads only those. A plan gets two reviews at most: once
+only low findings remain, or after the second one whatever it found, change nothing more and
+pass `answer` to `intent gate plan --findings` as it is. Any edit makes a new revision, which
+needs another review. What is still open then is yours to settle while you build: the gate
+prints the list, and `intent status` shows it again. Only a finding that quotes the owner's own
+words still holds the plan. A reviewer that could not save its answer returns it: save it
 unchanged and run the command above with `--findings <that file>`. Keep a brief even when no
 study is offered.
 
