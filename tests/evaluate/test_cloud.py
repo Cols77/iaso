@@ -111,7 +111,8 @@ def test_iaso_fetches_the_answer_and_saves_it_itself(
     assert "what it saw" in capsys.readouterr().out
     kind = {"could not check": "proof-unchecked"}.get(said, "proof-" + said.replace(" ", "-"))
     assert verdicts(copy) == [kind]
-    [name] = run_git(copy, "diff", "--name-only", before, "HEAD").stdout.split()
+    [name] = [n for n in run_git(copy, "diff", "--name-only", before, "HEAD").stdout.split()
+              if not n.endswith(".sig")]
     assert name.split("/")[2] == kind                    # committed by iaso, nobody asked
     assert premerge.owner_holds(copy, before) == []     # with its receipt: no merge asks for more
     assert proof.confirmed(open_core(copy), "SR-001") is (said == "verified")

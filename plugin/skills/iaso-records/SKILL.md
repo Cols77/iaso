@@ -24,8 +24,8 @@ Run iaso as `iaso`. The owner's intent lives in files; read it before acting.
   `iaso proof SR-### --plan ... --kind live-session|hook|command|other`, then `--evidence`.
 - Never run `iaso approve` or `revoke` (both gone), `tests waive`, `ui`,
   `config auto-approve`, `config show`, `workcopy migrate`, `loops repair --apply`,
-  `conflict choose`, `turn start`, `hook prompt`, `owner` or `mod`; `undo` and `go` are typed
-  by the owner and done by the hook. Merges, conflicts: references/merge.md,
+  `conflict choose`, `computers`, `turn start`, `hook prompt`, `owner` or `mod`; `undo`, `go`
+  are typed by the owner and done by the hook. Merges, conflicts: references/merge.md,
   references/conflicts.md. Commits carry an `SR: SR-###` trailer naming what they serve.
 - Asked to change a hook limit ("let hooks run up to N s"): set `hard_limit_s:` under
   `hooks:` in `.iaso/config.yaml` (soft budgets: `budget_ms:` there); never edit
