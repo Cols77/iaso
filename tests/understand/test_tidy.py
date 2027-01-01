@@ -195,3 +195,53 @@ def test_no_model_sorts_the_questions_where_nobody_is_asked_until_the_level_is_b
     _close(world, digest, "remove the worktree but not the branch")
     worker.run_once(open_core(repo), SESSION)
     assert _left(repo) == []
+
+
+def test_a_question_named_with_other_capitals_or_spacing_still_closes(
+        repo: Path, world) -> None:
+    """I-3: one verdict in eight was dropped in silence for it."""
+    digest = _waiting(repo)
+    world.dispatcher.script = {"tidy": {"questions": [
+        {"question": ASKED.upper().replace(" ", "  "), "answer": digest,
+         "quote": "remove the worktree but not the branch"}]}}
+    _tidy(repo)
+    assert _left(repo) == []
+
+
+def test_the_prompt_leaves_examples_out_and_stays_under_its_limit(
+        repo: Path, world, monkeypatch: pytest.MonkeyPatch) -> None:
+    """I-3: nearly every call was just above the size where a token costs five times as much. The
+    records least about the questions go first, then the oldest answers; the questions stay."""
+    import json
+
+    _waiting(repo)
+    near, far = "A landing may delete the branch of a worktree", "Totals are rounded to cents"
+    monkeypatch.setattr(tidy, "_confirmed", lambda core: {"SR-001": near, "SR-002": far})
+    answers = [{"id": f"a{n}", "question": "q", "answer": "x" * 50} for n in range(3)]
+    monkeypatch.setattr(tidy, "_answers", lambda core: answers)
+    core = open_core(repo)
+    monkeypatch.setattr(type(core), "relevant",
+                        lambda self, text, limit=5: [("SR-001", 1.0)] if ASKED in text else [])
+    whole = tidy._inputs(core, SESSION)
+    size = len(json.dumps(whole, ensure_ascii=False))
+
+    def kept(limit: int) -> tuple[list[str], list[str]]:
+        monkeypatch.setattr(tidy, "PROMPT_MAX", limit)
+        got = tidy._inputs(core, SESSION)
+        assert len(got["questions"]) == 1
+        assert len(json.dumps(got, ensure_ascii=False)) <= max(limit, 500)
+        return [c["id"] for c in got["confirmed"]], [a["id"] for a in got["answers"]]
+
+    assert kept(size + 2) == (["SR-001", "SR-002"], ["a0", "a1", "a2"])
+    assert kept(size - 1) == (["SR-001"], ["a0", "a1", "a2"])
+    assert kept(size - 200) == ([], ["a1", "a2"])
+
+
+def test_a_requirement_goes_in_without_its_examples() -> None:
+    from iaso.understand import judge
+
+    example = SimpleNamespace(id="EX-1", given="a", when="b", then="c")
+    record = SimpleNamespace(kind="requirement", title="t", fields={"statement": SAYS},
+                             examples=[example])
+    assert judge.record_text(record) == f"{SAYS}\nEX-1: given a, when b, then c"
+    assert judge.record_text(record, examples=False) == SAYS

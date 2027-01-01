@@ -92,7 +92,7 @@ def _items(raw: Any) -> list[str]:
     return _items(raw)
 
 
-def record_text(record: Any) -> str:
+def record_text(record: Any, *, examples: bool = True) -> str:
     """What a record asserts as the owner's (assumptions are not part of it)."""
     fields = record.fields
     if record.kind == "intent":
@@ -104,7 +104,7 @@ def record_text(record: Any) -> str:
     if record.kind == "requirement":
         lines = [_flat(fields.get("statement") or record.title)]
         lines += [f"{e.id}: given {e.given}, when {e.when}, then {e.then}"
-                  for e in record.examples]
+                  for e in record.examples if examples]
         # SR-500: a path's guard table is part of what the requirement says
         lines += [f"guard {g}: {t}" for g, t in (fields.get("guards") or {}).items()
                   if isinstance(fields.get("guards"), Mapping)]
