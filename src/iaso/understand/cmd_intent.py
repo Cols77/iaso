@@ -542,11 +542,6 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
         if (named := recipes.find(args.profile)) is None:
             raise ValueError(f"there is no recipe {args.profile!r}")
         args.profile = named.name
-    if question := _profile_question(core, session, args):
-        lines = [json.dumps(question, ensure_ascii=False), ASK_PROFILE]
-        emit({"loop": None, "question": question, "lines": lines} if args.as_json else lines,
-             args.as_json)
-        return 0
     # before the loop exists: the check of the request has a level too
     wanted = levels.asked(args.levels, args.models)
     before = levels._open_loop(root)
@@ -558,6 +553,13 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
     checked = gate.state(root, str((logged or {}).get("session") or session or "default"))
     no_change = bool(outcome.digest) and (checked.message_digest, checked.reason) == (
         outcome.digest, clarify.NO_REQUEST)
+    # the words are read from the moment they are typed: with nothing to build, ask nothing
+    if not no_change and (question := _profile_question(core, session, args)):
+        levels.OPENING = {}
+        lines = [json.dumps(question, ensure_ascii=False), ASK_PROFILE]
+        emit({"loop": None, "question": question, "lines": lines} if args.as_json else lines,
+             args.as_json)
+        return 0
     if no_change:       # SR-223 EX-7; the question on the checks may have made its file already
         loop_path(root, str(logged.get("session") or session or "default"),
                   outcome.digest).unlink(missing_ok=True)
@@ -602,8 +604,8 @@ ASK_PROFILE = ("iaso: ask the owner exactly this with the question tool, the tex
 
 
 def _profile_question(core: Any, session: str | None, args: argparse.Namespace) -> Any:
-    """The question a loop opens with, asked before iaso checks anything: that check follows the
-    answer. None when it was asked, when nobody is there, or when no loop was commanded."""
+    """The question a loop opens with, asked before anything else iaso asks or checks: those follow
+    the answer. None when it was asked, when nobody is there, or when no loop was commanded."""
     from iaso import levels, recipes
     from iaso.understand import clarify, cmd_clarify, profile
 

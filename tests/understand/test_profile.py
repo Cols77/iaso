@@ -28,6 +28,7 @@ def opened(repo: Path, engine_standins: Any, monkeypatch: pytest.MonkeyPatch,
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ATTENDED", "1")
     engine_standins.dispatcher.script = {"clarify": NO_GAP}
     digest = _say(repo, "/iaso intent " + WORDS)
+    worker.run_once(open_core(repo), SESSION)       # the words are read as soon as they are typed
     capsys.readouterr()
     assert _run(repo, "open", "--wait", "--profile", "landing", "--why", "Opus builds it",
                 "--models", "claude-opus-5-6") == 0
