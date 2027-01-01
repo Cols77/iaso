@@ -204,7 +204,8 @@ def check_466(tmp: Path) -> None:
            "IASO_HOME": str(tmp / "home"), "PYTHONPATH": str(copy / "src")}
     set_owner(tmp, {"dispatch": "codex"})       # your settings name Codex for every job
     out = subprocess.run([sys.executable, "-m", "iaso", "evaluate", "proof", "INT-143",
-                          "--root", str(copy)], capture_output=True, text=True, env=env)
+                          "--seconds", "inf", "--root", str(copy)],
+                         capture_output=True, text=True, env=env)
     print((out.stdout + out.stderr)[-2500:])
     lowered = (out.stdout + out.stderr).lower()
     say(any(w in lowered for w in ("verified", "could not check")),

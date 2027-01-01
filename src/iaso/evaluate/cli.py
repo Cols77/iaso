@@ -10,8 +10,9 @@ from pathlib import Path
 from typing import Any
 
 
-def _proof(command: str, argv: list[str]) -> int:
-    """SR-397: ``iaso evaluate proof INT-### | SR-### ...``, one evaluator per intent."""
+def _proof(command: str, argv: list[str], own: bool = False) -> int:
+    """SR-397: ``iaso evaluate proof INT-### | SR-### ...``, one evaluator per intent. SR-726:
+    the check is a process of its own (``own``), which this call starts or goes on with."""
     import argparse
 
     from iaso.api import open_core
@@ -21,12 +22,16 @@ def _proof(command: str, argv: list[str]) -> int:
 
     parser = argparse.ArgumentParser(
         prog=f"iaso {command} proof",
-        description="Run the independent evaluator on the proofs the owner picked it for.")
+        description="Run the independent evaluator on the proofs the owner picked it for. While "
+                    "it says still running (exit 3), run the same command again.")
     parser.add_argument("ids", nargs="+", metavar="INT-###|SR-###")
     # no default: the owner's pick for the evaluator (iaso models set evaluator ...), else sonnet
     parser.add_argument("--model", default=None)
     parser.add_argument("--max-minutes", type=int, default=None, metavar="N",
                         help="minutes per evaluator (default: 30 for each proof it checks)")
+    parser.add_argument("--seconds", type=float, default=waiting.LIMIT_S, metavar="N",
+                        help="return after this long while it still runs (default: %(default)g; "
+                             "inf: wait until it ends)")
     parser.add_argument("--cloud", action="store_true",
                         help="on the owner's cloud machine; iaso evaluate fetch saves the answer")
     parser.add_argument("--root", default=None)
@@ -39,41 +44,26 @@ def _proof(command: str, argv: list[str]) -> int:
             print("\n".join(cloud.start(core, args.ids, model=args.model,
                                         minutes=args.max_minutes)))
             return 0
+        if not own:
+            proofcheck.grouped(core, args.ids)      # what is refused starts nothing
     except (ValueError, CaptureError) as exc:
         print(f"iaso: evaluate proof: {exc}")
         return 2
-    end = waiting.start(core.root, args.ids)
-    print(waiting.STARTED.format(ids=" ".join(args.ids)), flush=True)
-    try:
-        rows = proofcheck.evaluate_proofs(core, args.ids, model=args.model,
-                                          minutes=args.max_minutes)
-        said = "\n".join(proofcheck.lines(rows))
-        code = 0 if all(r["verdict"] == "verified" for r in rows) else 1
-    except (ValueError, CaptureError) as exc:
-        said, code = f"iaso: evaluate proof: {exc}", 2
-    end(said, code)
-    print(said)
-    return code
 
+    def work() -> tuple[str, int]:
+        try:
+            rows = proofcheck.evaluate_proofs(core, args.ids, model=args.model,
+                                              minutes=args.max_minutes)
+        except (ValueError, CaptureError) as exc:
+            return f"iaso: evaluate proof: {exc}", 2
+        return "\n".join(proofcheck.lines(rows)), \
+            0 if all(r["verdict"] == "verified" for r in rows) else 1
 
-def _wait(command: str, argv: list[str]) -> int:
-    """SR-726: ``iaso evaluate wait``: what the proof check running here says, within a limit."""
-    import argparse
-
-    from iaso.cliutil import resolve_root
-    from iaso.evaluate import waiting
-
-    parser = argparse.ArgumentParser(
-        prog=f"iaso {command} wait",
-        description="Wait for the proof check running here and print its verdict; exits 3 when "
-                    "it still runs after the limit.")
-    parser.add_argument("--seconds", type=float, default=waiting.LIMIT_S, metavar="N",
-                        help="stop waiting after this long (default: %(default)g)")
-    parser.add_argument("--root", default=None)
-    args = parser.parse_args(argv)
-    said, code = waiting.wait(resolve_root(args.root), args.seconds)
-    print(said)
-    return code
+    if own:
+        return waiting.run(core.root, args.ids, work)
+    return waiting.check(core.root, args.ids, [
+        *(["--model", args.model] if args.model else []),
+        *(["--max-minutes", str(args.max_minutes)] if args.max_minutes else [])], args.seconds)
 
 
 def _fetch(command: str, argv: list[str]) -> int:
@@ -234,10 +224,10 @@ def run(command: str, argv: list[str]) -> int:
 
     if argv[:1] == ["proof"]:
         return _proof(command, argv[1:])
+    if argv[:1] == ["proof-run"]:       # the check's own process (``waiting.start``)
+        return _proof(command, argv[1:], own=True)
     if argv[:1] == ["fetch"]:
         return _fetch(command, argv[1:])
-    if argv[:1] == ["wait"]:
-        return _wait(command, argv[1:])
     if argv[:1] == ["remote"] and len(argv) == 3:    # iaso's own step on the cloud machine
         from iaso.evaluate import cloud
 
