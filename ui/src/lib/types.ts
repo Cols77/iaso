@@ -14,4 +14,4 @@ export type LoopStep = { key: string; title: string; says: string; skip: string;
 export type LoopMap = { steps: LoopStep[]; checks: Record<string, { says: string; fixed: boolean }>; parts: Record<string, { says: string; options: { value: string; recommended: boolean }[] }>; recipes: LoopRecipe[]; problems: string[]; loops: { id: string; title: string; step: string }[] };
 export type LoopDid = { times: number; latest: { at: string; level: string; why: string }[] };
 export type LoopChange = { at: string; step: string; changed: { what: string; from: string; to: string }[] };
-export type RunningLoop = LoopSetup & { id: string; title: string; step: string; stopped: string; over: string[]; skipped: string[]; recipe: string; did: Record<string, LoopDid>; changes: LoopChange[] };
+export type RunningLoop = LoopSetup & { id: string; title: string; step: string; stopped: string; over: string[]; skipped: string[]; recipe: string; did: Record<string, LoopDid>; changes: LoopChange[]; later?: Record<string, string> };
