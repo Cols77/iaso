@@ -16,7 +16,7 @@ from conftest import git
 from mod.helpers import DIGEST, KEY, run_mod
 from present.present_helpers import run_prompt
 
-from iaso import cli
+from iaso import cli, workcopy
 from iaso.api import open_core
 from iaso.approvals import prompt_origin
 from iaso.awareness import inflight
@@ -455,3 +455,15 @@ def test_windows_terminal_keeps_a_semicolon_of_the_brief_and_the_hand_command_is
     assert seen[0] == ["wt", "-d", str(Path("/w")), "claude", "INT-001 x\\; SR-001 y"]
     assert loops._quote(["claude", 'a "b" c'], "win32") == 'claude "a \\"b\\" c"'
     assert loops._quote(["claude", "a b"], "linux") == "claude 'a b'"
+
+
+def test_a_work_copy_another_open_session_has_is_not_given_to_the_loop(
+        repo: Path, write_record: Any, window: Windows) -> None:
+    _commit_records(repo, write_record)
+    _idle_build(repo)
+    (repo / ".iaso" / "session" / "other").mkdir(parents=True)
+    workcopy.make(repo, "intent", "int-001", {"session": "other"}, branch="elsewhere",
+                  free_gb=100)
+    with pytest.raises(ValueError, match="another open session"):
+        loops.reopen(repo, loop=ID)
+    assert window.calls == []

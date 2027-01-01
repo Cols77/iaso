@@ -747,6 +747,8 @@ def reopen(root: Path, *, words: str = "", loop: str = "", asker: str | None = N
 
     try:
         opened = launch(command, cwd, prepare=prepare if make else None)    # call-time lookup
+    except workcopy.Refused as exc:
+        raise ValueError(str(exc)) from exc
     except subprocess.CalledProcessError:
         opened = False
     if opened:
