@@ -30,6 +30,7 @@ import json
 import os
 import re
 import sys
+import textwrap
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -42,7 +43,7 @@ from iaso.study import living, plan_review
 from iaso.study import preview as design
 from iaso.understand import files, gate, sketch
 
-LOOP_VERBS = ("open", "gate", "done", "status", "progress", "adopt", "drop",
+LOOP_VERBS = ("open", "gate", "done", "status", "progress", "adopt", "drop", "questions",
               "review-plan", "delivery", "reopen", "verify", "sketch")
 STAGES = ("clarify", "plan", "build")
 LEVELS = ("high", "medium", "low")
@@ -875,7 +876,8 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
             [f"iaso: the {args.stage} gate does not pass: {len(held)} question(s) on "
              f"{args.intent}'s records wait for the owner's answer:", *(f"  {k}" for k in held)],
             f"{len(held)} question(s) on the records stay open. Settle each yourself and note "
-            "your choice in one line:", held):
+            "your choice in one line:", _question_points(core, data, args.intent, held,
+                                                         args.stage)):
         return EXIT_FINDINGS
     if _against_the_owner(core, path, data, args.intent, args.stage) \
             or _held_earlier(core, path, data, args.intent, STAGES[:STAGES.index(args.stage)]) \
@@ -1343,7 +1345,8 @@ def _held_earlier(core: Any, path: Path, data: dict[str, Any], intent: str,
                 f"the {stage} gate: {len(held)} question(s) to answer",
                 [f"iaso: the re-run {stage} gate does not pass: {len(held)} question(s) on "
                  f"{intent}'s records wait for the owner's answer"],
-                f"{len(held)} question(s) on the records stay open:", held):
+                f"{len(held)} question(s) on the records stay open:",
+                _question_points(core, data, intent, held)):
             return True
         verdicts: list[dict[str, Any]] = []
         if _disagreeing(core, path, data, intent, stage) or (
@@ -1417,6 +1420,39 @@ def _questions_open(core: Any, intent: str, session: str = "") -> list[str]:
                     and judge.askable(q, ours):
                 shown.setdefault(str(q.get("key")), str(q.get("question") or q.get("key")))
     return list(shown.values())
+
+
+_QUOTED = re.compile(r'^On [^"]{1,40}"[^"]*"\s*')  # how the judge often opens: no question yet
+
+
+def _question_points(core: Any, data: dict[str, Any], intent: str, held: Sequence[str],
+                     stage: str = "") -> list[str]:
+    """The open questions as a hint's points: in full the first time in the loop, then by their
+    first words with the gate that told them (three questions at three gates were 4400
+    characters, 2027-01-02). ``stage``: the gate that tells them now."""
+    from iaso import levels
+
+    told = data.get("questions_told") or {}
+    points = [q for q in held if q not in told]
+    for at in STAGES:
+        if old := [q for q in held if told.get(q) == at]:
+            points.append(f"{len(old)} told in full at the {at} gate (iaso intent questions "
+                          f"--intent {intent} shows them again): "
+                          + "; ".join(textwrap.shorten(_QUOTED.sub("", q), 60,
+                                                       placeholder="...") for q in old))
+    if stage and levels.level("gate.questions", core.root) == levels.WARN:
+        data["questions_told"] = {q: told.get(q, stage) for q in held}
+    return points
+
+
+def cmd_questions(core: Any, args: argparse.Namespace) -> int:
+    """The open questions on an intent's records, each in full, also once its loop is done."""
+    held = _questions_open(core, args.intent)
+    for n, question in enumerate(held, 1):
+        print(f"{n}. {question}")
+    if not held:
+        print(f"iaso: no question is open on {args.intent}'s records")
+    return 0
 
 
 def _owner_go_since(core: Any, session: str, since: str) -> bool:
@@ -1574,6 +1610,7 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     required = requirements_of(core, args.intent)
     from iaso.understand import verification
 
+    held = _questions_open(core, args.intent)
     owed = {
         # SR-197 EX-2: nothing captured is no proof shown
         "gate.proof": [
@@ -1590,7 +1627,7 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
             f"iaso intent verify --intent {args.intent} --line {rid} --saw TEXT)"
             for rid, check in verification.unchecked(core, args.intent, data)],
         "gate.questions": [f"question open on {args.intent}'s records: {key}"     # SR-594
-                           for key in _questions_open(core, args.intent)]}
+                           for key in held]}
     # SR-713: what the owner's recipe skips is left out, never shown: the loop is not closed for
     # the merge check, which looks for each proof itself
     let_through = ["plan (skipped)"] if not _passed(data, "plan") and not missing else []
@@ -1600,7 +1637,8 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     for check, rows in owed.items():
         if rows and levels.stop(check, "\n".join(rows), root,
                                 hint=f"{args.intent} is done with {len(rows)} thing(s) open:",
-                                points=rows):
+                                points=rows if check != "gate.questions" else
+                                _question_points(core, data, args.intent, held)):
             missing += rows
         elif rows:
             let_through.append(check)
@@ -2069,6 +2107,8 @@ def run(command: str, argv: list[str]) -> int:
     reopener.add_argument("--to", required=True, choices=("clarify", "plan", "build"))
     reopener.add_argument("--reason", required=True, metavar="TEXT")
     verbs.add_parser("status")
+    asker = verbs.add_parser("questions", help="the open questions on an intent's records")
+    asker.add_argument("--intent", required=True)
     progress = verbs.add_parser("progress", help="the current step's task, as the band draws it")
     progress.add_argument("--task", required=True, metavar="WORDS")
     progress.add_argument("--done", type=int, default=None)
@@ -2097,6 +2137,7 @@ def run(command: str, argv: list[str]) -> int:
     try:
         return {"open": cmd_open, "gate": cmd_gate, "done": cmd_done, "status": cmd_status,
                 "progress": cmd_progress, "adopt": cmd_adopt, "drop": cmd_drop,
+                "questions": cmd_questions,
                 "review-plan": cmd_review_plan, "reopen": cmd_reopen, "delivery": cmd_delivery,
                 "verify": cmd_verify, "sketch": sketch.cmd_sketch}[
             args.verb](core, args)

@@ -17,6 +17,7 @@ from iaso.study import brief_check
 from iaso.understand import cmd_clarify, cmd_intent
 from understand.test_clarification_stage import (  # noqa: F401 - the fixtures of the loop
     _clarify,
+    _findings,
     _loop,
     _run,
     intent,
@@ -111,6 +112,31 @@ def test_the_questions_hint_lists_every_open_question(
     said = capsys.readouterr().err
     assert "7 question(s) on the records stay open. Settle each yourself" in said
     assert all(f"\n  {n}. {q}\n" in said for n, (q, _) in enumerate(SEVEN, 1))
+
+
+def test_a_question_is_told_in_full_once_a_loop_and_a_new_one_when_it_comes(
+        intent: Path, models, warns: None, tmp_path: Path, monkeypatch, capsys) -> None:
+    models.script["coverage"] = {"findings": []}
+    held = ['On 2026-12-28 you wrote: "Both." ' + SEVEN[0][0], *(q for q, _ in SEVEN[1:3])]
+    monkeypatch.setattr(cmd_intent, "_questions_open", lambda *_a: list(held))
+    assert _clarify(intent, tmp_path) == 0
+    at_clarify = capsys.readouterr().err
+    assert all(q in at_clarify for q in held)
+    held.append(SEVEN[3][0])
+    assert _run(intent, "gate", "plan", "--intent", "INT-001",
+                "--findings", _findings(tmp_path)) == 0
+    at_plan = capsys.readouterr().err
+    assert "4 question(s) on the records stay open" in at_plan and held[3] in at_plan
+    assert not any(q in at_plan for q in held[:3])
+    assert ("3 told in full at the clarify gate (iaso intent questions --intent INT-001 shows "
+            "them again): For a symmetric .mtx file, should") in at_plan
+    assert "you wrote" not in at_plan       # the judge's opening quote says nothing of the question
+    assert _run(intent, "done", "--intent", "INT-001") == 0
+    at_end = capsys.readouterr().err
+    assert "3 told in full at the clarify gate" in at_end and "1 told in full at the plan gate" \
+        in at_end and not any(q in at_end for q in held)
+    assert _run(intent, "questions", "--intent", "INT-001") == 0      # the loop is over by now
+    assert capsys.readouterr().out.splitlines() == [f"{n}. {q}" for n, q in enumerate(held, 1)]
 
 
 def test_no_hint_joins_its_points_itself_where_the_width_would_cut_them() -> None:

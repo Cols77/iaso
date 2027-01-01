@@ -401,8 +401,8 @@ def stop(name: str, reason: str | None, root: Path | str, about: str = "",
 
 
 def hints(root: Path | str) -> list[str]:
-    """The hints of this run the session has not had yet, each once and a few at most; the
-    journal counts them all."""
+    """The hints of this run the session has not had yet, each once and a few at most, then how
+    many more there are and from which checks; the journal counts them all."""
     if not _HINTS:
         return []
     from iaso.paths import state_dir
@@ -410,14 +410,18 @@ def hints(root: Path | str) -> list[str]:
 
     lines = [Line(text, subject=f"hint:{about}") for about, text in _HINTS]
     _HINTS.clear()
-    if not SESSION:
-        out = list(dict.fromkeys(line.text for line in lines))[:HINTS_A_CALL]
-        _told(root, out)
-        return out
-    emitter = Emitter(seen_path(state_dir(Path(root)) / "session", SESSION), "hints", None,
-                      HINTS_A_CALL)
-    out = emitter.add(lines)
-    emitter.close()
+    emitter = SESSION and Emitter(seen_path(state_dir(Path(root)) / "session", SESSION), "hints",
+                                  None, HINTS_A_CALL)
+    new: dict[str, Line] = {}
+    for line in emitter.fresh(lines) if emitter else lines:
+        new.setdefault(line.subject if emitter else line.text, line)
+    out = [line.text for line in new.values()][:HINTS_A_CALL]
+    if emitter:
+        emitter.add(list(new.values()))
+        emitter.close()
+    if left := [line.subject.split(":")[1] for line in new.values()][HINTS_A_CALL:]:
+        out.append(f"iaso: {len(left)} more hint(s) not shown, from: "
+                   + ", ".join(dict.fromkeys(left)))
     _told(root, out)
     return out
 
