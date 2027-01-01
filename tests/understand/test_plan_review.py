@@ -13,6 +13,7 @@ from iaso.study import brief_check, plan_review
 from iaso.understand import cmd_intent
 from tests.conftest import git
 from tests.understand import test_design_preview
+from tests.understand.fakes import no_design
 from tests.understand.test_intent_loop import SESSION, _run, intent  # noqa: F401
 from tests.understand.test_judge_job import log_prompt
 from tests.understand.test_reviewed_presentation import _inputs
@@ -287,3 +288,87 @@ def test_a_dropped_loop_leaves_no_review_file(plan, capsys):
 ])
 def test_a_bare_parenthesis_in_a_label_is_named_before_the_review(node, draws):
     assert brief_check._parses(f"flowchart LR\n  A --> {node}") is draws
+
+
+# ---- a plan nobody reviewed (benchmark numer-r, 2027-01-01) ------------------------------------
+
+
+def _bare(plan, text="[]"):
+    """The call of that round: no plan named, and a findings file the agent wrote itself."""
+    root, answer, *_ = plan
+    answer.write_text(text, encoding="utf-8")
+    return _run(root, "gate", "plan", "--intent", "INT-001", "--findings", str(answer))
+
+
+def _stage(root):
+    return cmd_intent._find(root, SESSION, "INT-001")[1]["stages"]["plan"]["state"]
+
+
+@pytest.mark.sr("SR-725")
+def test_the_gate_without_a_plan_file_takes_the_plan_last_prepared(plan, capsys):
+    root, *_ = plan
+    _inputs(plan, BRIEF, capsys)
+    assert _bare(plan) == 1 and _stage(root) == "open"
+    said = capsys.readouterr().err
+    assert "is no reviewer's answer on this plan" in said
+    assert f"Review the plan of INT-001 in {root}" in said and ".answer.json" in said
+    out = _asked(root, capsys)
+    saved = Path(out["review"]).with_suffix(".answer.json")
+    revision = Path(out["review"]).read_text(encoding="utf-8").split("- revision: ")[1].split()[0]
+    answer = json.dumps({"revision": revision, "findings": []})
+    plan[2].write_text(BRIEF + " Changed since.", encoding="utf-8")
+    assert _bare(plan, answer) and "does not match" in capsys.readouterr().err
+    plan[2].write_text(BRIEF, encoding="utf-8")
+    saved.write_text(answer, encoding="utf-8")
+    assert _run(root, "gate", "plan", "--intent", "INT-001", "--findings", str(saved)) == 0
+    assert _stage(root) == "passed" and "no reviewer read" not in capsys.readouterr().out
+
+
+@pytest.mark.sr("SR-725")
+def test_a_plan_never_prepared_for_a_review_does_not_pass(plan, capsys):
+    root, *_ = plan
+    _inputs(plan, BRIEF, capsys)        # agrees the checks; its preparation is then undone
+    plan_review.forget(cmd_intent._find(root, SESSION, "INT-001")[0])
+    assert _bare(plan) == 1 and "iaso intent review-plan" in capsys.readouterr().err
+    assert _bare(plan, json.dumps({"revision": "sha256:made-up", "findings": []})) != 0
+
+
+@pytest.mark.sr("SR-725")
+def test_a_reviewer_started_too_early_is_told_why_and_counts_as_no_review(plan, capsys):
+    root, _, body, _, _ = plan
+    _inputs(plan, BRIEF, capsys)
+    path = cmd_intent._find(root, SESSION, "INT-001")[0]
+    plan_review.forget(path)
+    note = concepts.folder(root) / "keep-draft.md"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text("---\ntitle: Keep Draft\n---\nNo diagram yet.\n", encoding="utf-8")
+    out, _ = _again(plan, capsys)
+    assert out["first"] and out["review"] is None
+    early = _asked(root, capsys)
+    assert early["review"] is None and early["first"] == out["first"]
+    assert plan_review.rounds(path) == 0
+    assert _bare(plan, json.dumps({"revision": out["revision"], "findings": []})) == 1
+    assert "`first` list is empty" in capsys.readouterr().err and _stage(root) == "open"
+
+
+@pytest.mark.sr("SR-706")
+def test_where_the_gate_only_warns_an_unread_plan_passes_and_says_so(plan, capsys):
+    from core.test_levels import machine
+
+    from iaso import levels
+
+    root, *_ = plan
+    _inputs(plan, BRIEF, capsys)
+    machine("gate.findings: warn")
+    levels.forget()
+    assert _bare(plan) == 0 and _stage(root) == "passed"
+    said = capsys.readouterr()
+    assert "no reviewer read this plan" in said.out and "with only a hint" in said.out
+
+
+@pytest.mark.sr("SR-607")
+def test_where_no_design_page_is_made_the_gate_passes_and_says_nobody_read_the_plan(plan, capsys):
+    root, *_ = plan
+    _inputs(plan, BRIEF, capsys)
+    no_design(root)
+    assert _bare(plan) == 0 and "no reviewer read this plan" in capsys.readouterr().out

@@ -400,3 +400,33 @@ def agree_plan(root: Any, session: str, intent: str = "INT-001") -> None:
         assert cmd_intent.run("intent", ["verify", "--intent", intent, "--show", "--root",
                                          str(root), "--session", session]) == 0
     owner_answers_plan(root, session, intent)
+
+
+def no_design(root: Any) -> None:
+    """SR-607: a project with the design page off; its plan gate asks for no reviewed brief."""
+    path = Path(root) / ".iaso" / "config.yaml"
+    held = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if "design: false" not in held:
+        path.write_text(held + "present:\n  design: false\n", encoding="utf-8")
+
+
+def reviewed(root: Any, session: str, findings: Path, brief: Path,
+             intent: str = "INT-001") -> tuple[str, ...]:
+    """The plan gate's arguments once a reviewer answered ``findings`` (a bare list) on a plan
+    with ``brief``."""
+    import contextlib
+    import io
+    import json
+
+    from iaso.understand import cmd_intent
+
+    plan = brief.with_name("plan.md")
+    plan.write_text("Both outcomes, through the normal entry point (SR-040/EX-1).", "utf-8")
+    flags = ("--intent", intent, "--plan-file", str(plan), "--preview-file", str(brief))
+    with contextlib.redirect_stdout(io.StringIO()) as said:
+        assert cmd_intent.run("intent", ["review-plan", *flags, "--root", str(root),
+                                         "--session", session]) == 0
+    answer = findings.with_suffix(".answer.json")
+    answer.write_text(json.dumps({"revision": json.loads(said.getvalue())["revision"],
+                                  "findings": json.loads(findings.read_text("utf-8"))}), "utf-8")
+    return ("gate", "plan", *flags, "--findings", str(answer))

@@ -17,7 +17,7 @@ from iaso.capture import proof
 from iaso.capture.capture import capture
 from iaso.contracts import Target
 from iaso.understand import clarify, cmd_intent, files, gate, hooks, typed, worker
-from understand.fakes import agree_plan
+from understand.fakes import agree_plan, no_design
 from understand.test_read_job import int_text, record_text
 
 pytestmark = pytest.mark.sr("SR-222")
@@ -284,6 +284,7 @@ def test_sr194_ex2_a_passed_clarify_gate_lets_the_plan_stage_run_and_records_it(
     assert loop["intent"] == "INT-001" and loop["stages"]["clarify"]["state"] == "passed"
     assert loop["stages"]["clarify"]["findings"] == 1
     agree_plan(intent, SESSION)
+    no_design(intent)
     assert _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low) == 0
     assert _loop(intent)["stages"]["plan"]["state"] == "passed"
     events = [e.payload for e in open_core(intent).events() if e.kind == "intent-gate"]
@@ -323,6 +324,7 @@ def test_sr197_ex2_an_intent_no_requirement_derives_from_is_not_done(
     low = _findings(tmp_path, "low")
     _run(repo, "gate", "clarify", "--intent", "INT-001", "--findings", low)
     agree_plan(repo, SESSION)
+    no_design(repo)
     _run(repo, "gate", "plan", "--intent", "INT-001", "--findings", low)
     assert _run(repo, "done", "--intent", "INT-001") == 1
     assert "no requirement derives from INT-001" in capsys.readouterr().err
@@ -337,6 +339,7 @@ def test_sr194_ex3_done_refuses_while_the_proof_is_not_shown(
     low = _findings(tmp_path, "low")
     _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", low)
     agree_plan(intent, SESSION)
+    no_design(intent)
     _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low)
     assert _run(intent, "done", "--intent", "INT-001") == 1
     err = capsys.readouterr().err
@@ -351,6 +354,7 @@ def test_sr341_a_post_merge_proof_does_not_keep_the_intent_open(
     low = _findings(tmp_path, "low")
     _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", low)
     agree_plan(intent, SESSION)
+    no_design(intent)
     _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low)
     proof.set_plan(open_core(intent), "SR-040", "see it once main has it", "command")
     assert _run(intent, "done", "--intent", "INT-001") == 1     # SR-341 EX-3: not agreed
@@ -366,6 +370,7 @@ def test_sr197_ex2_a_stated_proof_not_shown_keeps_the_intent_open(
     low = _findings(tmp_path, "low")
     _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", low)
     agree_plan(intent, SESSION)
+    no_design(intent)
     _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low)
     proof.set_plan(open_core(intent), "SR-040", "run the command and see it", "command")
     assert _run(intent, "done", "--intent", "INT-001") == 1
@@ -405,6 +410,7 @@ def test_a_superseded_requirement_no_longer_counts_and_its_heir_does(
     low = _findings(tmp_path, "low")
     _run(intent, "gate", "clarify", "--intent", "INT-001", "--findings", low)
     agree_plan(intent, SESSION)
+    no_design(intent)
     _run(intent, "gate", "plan", "--intent", "INT-001", "--findings", low)
     capsys.readouterr()
     assert _run(intent, "done", "--intent", "INT-001") == 1

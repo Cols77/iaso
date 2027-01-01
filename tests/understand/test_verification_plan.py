@@ -26,7 +26,7 @@ import pytest
 from iaso.api import open_core
 from iaso.capture import records
 from iaso.hosts.claude_code import question_answer
-from understand.fakes import FakeDispatcher, owner_answers_plan
+from understand.fakes import FakeDispatcher, no_design, owner_answers_plan
 from understand.test_clarification_stage import (  # noqa: F401 - the fixtures of the loop
     BOTH,
     SESSION,
@@ -366,6 +366,7 @@ def test_sr620_the_plan_gate_run_without_a_plan_file_still_needs_the_verificatio
     assert _run(intent, *bare) == 1
     assert "verification plan" in capsys.readouterr().err
     assert _show(intent) == 0
+    no_design(intent)       # where no reviewed brief is asked for
     assert _run(intent, *bare) == 0
 
 

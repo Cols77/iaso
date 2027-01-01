@@ -459,6 +459,24 @@ def _untested(review: Mapping[str, Any]) -> list[dict[str, str]]:
             and not re.search(rf"{re.escape(str(name))}(?!\d)", said)]
 
 
+def _take_prepared(args: argparse.Namespace, path: Path) -> bool:
+    """The plan, brief and baseline the loop's agent last named for a review."""
+    held = plan_review.given(path).get("files")
+    if held:
+        args.plan_file, args.preview_file = Path(held["plan"]), Path(held["brief"])
+        args.baseline, args.baseline_source = held["baseline"], held["sources"]
+    return bool(held)
+
+
+def _answers_a_review(path: str) -> bool:
+    """Whether the findings file names a revision, as a reviewer's answer does."""
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(raw, dict) and bool(raw.get("revision"))
+
+
 def findings_from(path: str, revision: str = "") -> list[dict[str, str]]:
     """The findings file: a JSON list of ``{level: high|medium|low, what}``."""
     try:
@@ -495,6 +513,21 @@ def _owner_said(core: Any, path: Path, data: dict[str, Any]) -> list[dict[str, s
             *({"asked": a["question"], "words": " ".join(filter(None, [
                 a["answer"], a.get("meaning")]))}
               for a in coverage._answers(core, session, since))]
+
+
+def _to_a_review(args: argparse.Namespace, path: Path) -> str:
+    """The next step from a plan nobody reviewed to one the gate can take."""
+    again = f"iaso intent review-plan --intent {args.intent} --plan-file <plan> --preview-file " \
+            "<brief>"
+    held = plan_review.given(path)
+    if not held.get("files"):
+        return f"Run {again}, settle what its `first` lists, then start design-brief-reviewer."
+    if "findings" not in held and held.get("revision") and not held.get("first"):
+        return ("Start design-brief-reviewer with the one line: Review the plan of "
+                f"{args.intent} in {path.parents[4]}. Then pass its answer: --findings "
+                f"{plan_review.answer(path)}")
+    return (f"Run {again} again; when its `first` list is empty, start design-brief-reviewer "
+            f"and pass its answer: --findings {plan_review.answer(path)}")
 
 
 def _against_their_words(
@@ -673,10 +706,10 @@ def _reviewer_asks(core: Any, args: argparse.Namespace) -> Any:
     from iaso.boundary.landing import worktrees
 
     here = Path(core.root).resolve()
-    held = {r: files for r in dict.fromkeys([here, *(w.resolve() for w in worktrees(here))])
+    held = {r: path for r in dict.fromkeys([here, *(w.resolve() for w in worktrees(here))])
             for path, data in loops(r)
             if data.get("intent") == args.intent and not data.get("handed_to")
-            and not _passed(data, "build") and (files := plan_review.given(path).get("files"))}
+            and not _passed(data, "build") and plan_review.given(path).get("files")}
     if not held:
         raise LookupError(f"no plan of {args.intent} was prepared for a review: the loop's agent "
                           "runs iaso intent review-plan with --plan-file and --preview-file first")
@@ -684,9 +717,7 @@ def _reviewer_asks(core: Any, args: argparse.Namespace) -> Any:
         raise LookupError(f"several work copies have a plan of {args.intent}: run this in the one "
                           f"your task is about: {', '.join(map(str, held))}")
     root = here if here in held else next(iter(held))
-    files = held[root]
-    args.plan_file, args.preview_file = Path(files["plan"]), Path(files["brief"])
-    args.baseline, args.baseline_source = files["baseline"], files["sources"]
+    _take_prepared(args, held[root])
     args.session = None     # a reviewer may run under a session of its own
     return core if root == here else open_core(root)
 
@@ -798,7 +829,7 @@ def cmd_gate(core: Any, args: argparse.Namespace) -> int:
 
 
 def _one_gate(core: Any, args: argparse.Namespace) -> int:
-    if not args.plan_file:
+    if args.stage != "plan":
         return _gate(core, args)
     from iaso.log import LogLockTimeout, _Lock
 
@@ -820,6 +851,9 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         raise ValueError("a reviewed plan needs a --preview-file")
     # SR-607: a benchmark run (the evaluator's sandbox) publishes no presentation and writes no note
     bench = sketch.off(core)
+    if args.stage == "plan" and not args.plan_file and not bench \
+            and _answers_a_review(args.findings):
+        _take_prepared(args, path)
     candidate = design.candidate(core, path, data, args) if args.plan_file and not bench else None
     if args.stage == "plan" and _passed(data, "clarify") and not _passed(data, "plan") \
             and _skips(data, "plan"):
@@ -889,6 +923,15 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         return EXIT_FINDINGS
     if args.stage == "plan" and _plan_checks(core, args, path, data):
         return EXIT_FINDINGS
+    # benchmark numer-r, 2027-01-01: [] with no plan named passed the gate, and nobody had read it
+    unread = args.stage == "plan" and (
+        not candidate or plan_review.given(path).get("revision") != candidate["revision"])
+    if unread and not bench and _holds(
+            core, path, data, "gate.findings", "the plan gate: no review of this plan",
+            [f"iaso: the plan gate does not pass: {args.findings} is no reviewer's answer on this "
+             "plan.", "  " + _to_a_review(args, path)],
+            "no reviewer's answer on this plan was given. " + _to_a_review(args, path)):
+        return EXIT_FINDINGS
     data.pop("judge_down", None)   # an owner's /iaso go lets one stage change pass
     _critic(core, args, path, data)
     preview = None
@@ -952,6 +995,8 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
           + (f", with only a hint from: {', '.join(let_through)}" if let_through else ""))
     if skipped:
         print(f"iaso: {PLAN_SKIPPED}")
+    if unread:
+        print("iaso: no reviewer read this plan")
     if skipped or args.stage == "plan":
         _say_skipped_proof(data)
         _say_open(data)

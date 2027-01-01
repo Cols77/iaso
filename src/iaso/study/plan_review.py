@@ -225,17 +225,19 @@ def prepare(core: Any, loop_path: Path, data: Mapping[str, Any], args: Any,
         first.append("the plan names no test for these examples: " + ", ".join(bare))
     out: dict[str, Any] = {"first": first, "terms": unexplained(root, data["body"]),
                            "review": None, "answer": str(answer(loop_path))}
-    if first and levels.stop("gate.form", "no review yet: settle what `first` lists", root,
-                             hint="settle what `first` lists before you start the reviewer"):
-        return out
     last = given(loop_path)
     answers = list(last.get("answers", ()))
     task_file = _kept(loop_path).with_suffix(".md")
     named = {"plan": str(Path(args.plan_file).resolve()),
              "brief": str(Path(args.preview_file).resolve()),
              "baseline": args.baseline, "sources": list(args.baseline_source)}
+    if first and levels.stop("gate.form", "no review yet: settle what `first` lists", root,
+                             hint="settle what `first` lists before you start the reviewer"):
+        # the files are kept, so a reviewer started too early is told why there is nothing to read
+        files.write_json_atomic(_kept(loop_path), {**last, "files": named, "first": first})
+        return out
     if (last.get("revision") != data["revision"] or "findings" in last
-            or last.get("files") != named or not task_file.is_file()):
+            or last.get("files") != named or "first" in last or not task_file.is_file()):
         notes = _notes(root, data["body"])
         if "findings" not in last:      # nobody read that one, or its answer never came back
             last = {}

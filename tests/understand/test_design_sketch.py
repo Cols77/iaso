@@ -16,7 +16,7 @@ from iaso.browser import launch
 from iaso.study import living
 from iaso.understand import cmd_intent, coverage, files, sketch
 from understand import test_intent_loop
-from understand.fakes import agree_plan
+from understand.fakes import agree_plan, reviewed
 from understand.test_intent_loop import DIGEST, SESSION, Target, _run, record_text
 
 ASKS_SKETCH = True
@@ -201,8 +201,7 @@ def test_ex5_only_the_final_design_is_left_for_git(loop, tmp_path, monkeypatch):
     findings.write_text("[]", encoding="utf-8")
     plan.write_text(BODY + f"\n## {living.CHANGED}\n\nThe plan.\n", encoding="utf-8")
     agree_plan(loop.root, SESSION)
-    assert _run(loop.root, "gate", "plan", "--intent", "INT-001", "--findings", str(findings),
-                "--preview-file", str(plan)) == 0
+    assert _run(loop.root, *reviewed(loop.root, SESSION, findings, plan)) == 0
     seen = subprocess.run(["git", "status", "--porcelain", "-uall"], cwd=loop.root,
                           capture_output=True, text=True, check=True).stdout
     assert "studies/draft-" not in seen and len(loop.opened) == 1
