@@ -112,6 +112,8 @@ classDef removed fill:#3a1d1d,stroke:#f87171,stroke-dasharray:4 3,color:#ede7df
 
 ## Plan review
 
+The reviewer's two passes; its own instructions hold them, so never write them into its task:
+
 1. Read the brief alone first, before opening the plan or evidence. Write down the goal,
    old decision, new decision, constraint, cost, result for one changed input, current status
    and next boundary. Cite the phrase or frame behind each answer. Mark gaps as unknown.
@@ -130,14 +132,16 @@ their revision and three more things:
   there is no review.
 - `terms`: words that look like the project's own, with neither a note nor a link. Link each
   one, or leave it when any reader knows it. Settle these too before you start the reviewer.
-- `review`: the file the reviewer starts from. Start `design-brief-reviewer` with that path and
-  nothing else: it leads to all the reviewer needs, the brief alone first and then the plan.
+- `review` and `answer`: what the reviewer is given and where it saves what it found. Start
+  `design-brief-reviewer` with one line, `Review the plan of <intent> in <work copy>`, and
+  nothing else: it asks iaso for the brief, the plan and their revision itself.
 
-Save the answer as it comes, `{"revision":"…","findings":[…]}`. Fix every finding in one go,
-then run the same command with `--findings <that answer>`: the next review gets the earlier
-findings and the changes, and reads only those. Once only low findings remain, pass that
-revision to `intent gate plan` as it is: an edit for wording makes a new revision, which needs
-another review. Keep a brief even when no study is offered.
+Fix every finding in one go, then start the reviewer again with the same line: it gets the
+earlier findings and what changed, and reads only those. Once only low findings remain, pass
+`answer` to `intent gate plan --findings` as it is: an edit for wording makes a new revision,
+which needs another review. A reviewer that could not save its answer returns it: save it
+unchanged and run the command above with `--findings <that file>`. Keep a brief even when no
+study is offered.
 
 ## Optional study and delivery
 

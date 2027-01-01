@@ -102,7 +102,8 @@ def opening(data: Mapping[str, Any], args: Any, second: Path) -> str:
     the owner will read it (SR-602)."""
     return "\n".join([
         f"# Review of a design brief ({data['intent']})", "", f"- revision: {data['revision']}",
-        f"- brief: {Path(args.preview_file).resolve()}", f"- second part: {second}", "",
+        f"- brief: {Path(args.preview_file).resolve()}", f"- second part: {second}",
+        f"- save your answer in: {second.with_suffix('').with_suffix('.answer.json')}", "",
         "Read the brief alone and write down your first-pass answers. Only then open the second "
         "part: it shows the plan.", ""])
 
@@ -163,6 +164,11 @@ def given(loop_path: Path) -> dict[str, Any]:
     return dict(held) if isinstance(held, Mapping) else {}
 
 
+def answer(loop_path: Path) -> Path:
+    """Where the reviewer saves its answer, for the gate and the next review."""
+    return _kept(loop_path).with_suffix(".answer.json")
+
+
 def found(loop_path: Path, revision: str, findings: list[dict[str, str]]) -> None:
     """Keep the answer to the review of ``revision``: the next review starts from it."""
     held = given(loop_path)
@@ -172,31 +178,36 @@ def found(loop_path: Path, revision: str, findings: list[dict[str, str]]) -> Non
 
 def forget(loop_path: Path) -> None:
     """SR-308: the ended loop leaves no working file."""
-    for end in (".json", ".md", ".plan.md"):
+    for end in (".json", ".md", ".plan.md", ".answer.json"):
         _kept(loop_path).with_suffix(end).unlink(missing_ok=True)
 
 
 def prepare(core: Any, loop_path: Path, data: Mapping[str, Any], args: Any) -> dict[str, Any]:
     """What ``review-plan`` adds to the bound inputs: ``first`` (to settle before any review),
-    ``terms`` and ``review``, the file the reviewer starts from."""
+    ``terms``, ``review`` (the file the reviewer starts from) and ``answer`` (where it saves)."""
     from iaso import levels
 
     root = Path(core.root)
     first = to_fix(root, data["body"])
     out: dict[str, Any] = {"first": first, "terms": unexplained(root, data["body"]),
-                           "review": None}
+                           "review": None, "answer": str(answer(loop_path))}
     if first and levels.stop("gate.form", "no review yet: settle what `first` lists", root,
                              hint="settle what `first` lists before you start the reviewer"):
         return out
     last = given(loop_path)
     task_file = _kept(loop_path).with_suffix(".md")
-    if last.get("revision") != data["revision"] or "findings" in last or not task_file.is_file():
+    named = {"plan": str(Path(args.plan_file).resolve()),
+             "brief": str(Path(args.preview_file).resolve()),
+             "baseline": args.baseline, "sources": list(args.baseline_source)}
+    if (last.get("revision") != data["revision"] or "findings" in last
+            or last.get("files") != named or not task_file.is_file()):
         notes = _notes(root, data["body"])
         if "findings" not in last:      # nobody read that one, or its answer never came back
             last = {}
         text = task(core, {**data, "notes": notes}, args, last)
         files.write_json_atomic(_kept(loop_path), {
-            **{k: data[k] for k in ("revision", "body", "plan", "records")}, "notes": notes})
+            **{k: data[k] for k in ("revision", "body", "plan", "records")}, "notes": notes,
+            "files": named})
         second = task_file.with_suffix(".plan.md")
         second.write_text(text, encoding="utf-8")
         task_file.write_text(opening(data, args, second), encoding="utf-8")

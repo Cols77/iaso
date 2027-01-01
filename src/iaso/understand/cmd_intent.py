@@ -465,8 +465,13 @@ def findings_from(path: str, revision: str = "") -> list[dict[str, str]]:
     except (OSError, ValueError) as exc:
         raise ValueError(f"--findings {path}: {exc}") from exc
     if revision:
-        if not isinstance(raw, dict) or raw.get("revision") != revision:
-            raise ValueError("the review does not match this plan, brief and evidence revision")
+        named = raw.get("revision") if isinstance(raw, dict) else None
+        if named != revision:
+            raise ValueError(
+                "the review does not match this plan, brief and evidence revision "
+                f"({revision[:12]}): {path} names {str(named)[:60] if named else 'none'}. Start "
+                "design-brief-reviewer again with the intent alone (iaso gives it the revision), "
+                "then pass its answer as it is")
         raw = [*raw["findings"], *_untested(raw)] if isinstance(raw.get("findings"), list) else None
     if not isinstance(raw, list) or not all(isinstance(f, Mapping) for f in raw):
         raise ValueError(f"--findings {path}: a JSON list of {{level, what}}")
@@ -622,17 +627,55 @@ def _profile_question(core: Any, session: str | None, args: argparse.Namespace) 
     return question
 
 
+def _reviewer_asks(core: Any, args: argparse.Namespace) -> Any:
+    """The reviewer's own call names the intent alone: the files are those the loop's agent last
+    named, read as they are now. Benchmark numer-q, 2027-01-01: the agent described the review in
+    its own words eight times, so no reviewer had a revision, nor the earlier findings."""
+    from iaso.api import open_core
+    from iaso.boundary.landing import worktrees
+
+    here = Path(core.root).resolve()
+    held = {r: files for r in dict.fromkeys([here, *(w.resolve() for w in worktrees(here))])
+            for path, data in loops(r)
+            if data.get("intent") == args.intent and not data.get("handed_to")
+            and not _passed(data, "build") and (files := plan_review.given(path).get("files"))}
+    if not held:
+        raise LookupError(f"no plan of {args.intent} was prepared for a review: the loop's agent "
+                          "runs iaso intent review-plan with --plan-file and --preview-file first")
+    if here not in held and len(held) > 1:
+        raise LookupError(f"several work copies have a plan of {args.intent}: run this in the one "
+                          f"your task is about: {', '.join(map(str, held))}")
+    root = here if here in held else next(iter(held))
+    files = held[root]
+    args.plan_file, args.preview_file = Path(files["plan"]), Path(files["brief"])
+    args.baseline, args.baseline_source = files["baseline"], files["sources"]
+    args.session = None     # a reviewer may run under a session of its own
+    return core if root == here else open_core(root)
+
+
 def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
+    asked = not (args.plan_file or args.preview_file)
+    if not asked and not (args.plan_file and args.preview_file):
+        raise ValueError("review-plan takes --plan-file and --preview-file together")
+    if asked:
+        core = _reviewer_asks(core, args)
     root = Path(core.root)
     args.intent = _live_intent(core, args.intent, _session(args, root))
-    path, data = _find(root, _session(args, root), args.intent)
+    path, data = _find(root, None if asked else _session(args, root), args.intent)
     if not _passed(data, "clarify"):
         raise ValueError("the clarify gate has not passed")
     found = design.candidate(core, path, data, args)
-    if args.findings:
+    answer = args.findings or plan_review.answer(path)
+    if Path(answer).is_file() or args.findings:
         last = str(plan_review.given(path).get("revision") or "no review was given yet")
-        plan_review.found(path, last, findings_from(args.findings, last))
-    emit({**found, **plan_review.prepare(core, path, found, args)}, True)
+        try:
+            plan_review.found(path, last, findings_from(str(answer), last))
+        except ValueError:
+            if args.findings:       # a saved one that is broken or older only narrows nothing
+                raise
+    ready = plan_review.prepare(core, path, found, args)
+    # the reviewer reads the brief alone first: its own call shows nothing of the plan
+    emit({k: ready[k] for k in ("first", "review")} if asked else {**found, **ready}, True)
     _say_hints(core)
     return 0
 
@@ -1927,12 +1970,13 @@ def run(command: str, argv: list[str]) -> int:
                           help="why this loop gets a sketch, in one line")
     review = verbs.add_parser("review-plan", help="read the inputs bound to a plan review")
     review.add_argument("--intent", required=True)
-    review.add_argument("--preview-file", type=Path, required=True)
+    review.add_argument("--preview-file", type=Path,
+                        help="with --plan-file; the reviewer names neither: the last ones count")
     review.add_argument("--findings", metavar="FILE",
-                        help="the last review's answer: the next one checks it and reads only "
-                             "what changed since")
+                        help="the last review's answer, when the reviewer did not save it: the "
+                             "next one checks it and reads only what changed since")
     for sub in (gater, review):
-        sub.add_argument("--plan-file", type=Path, required=sub is review)
+        sub.add_argument("--plan-file", type=Path)
         sub.add_argument("--baseline", help="full Git commit ID of a recovered historical baseline")
         sub.add_argument("--baseline-source", action="append", default=[], metavar="PATH")
     delivery = verbs.add_parser("delivery", help="attach the delivered comparison to the plan")

@@ -11,6 +11,7 @@ import pytest
 from iaso import concepts
 from iaso.study import brief_check, plan_review
 from iaso.understand import cmd_intent
+from tests.conftest import git
 from tests.understand import test_design_preview
 from tests.understand.test_intent_loop import SESSION, _run, intent  # noqa: F401
 from tests.understand.test_reviewed_presentation import _inputs
@@ -115,6 +116,59 @@ def test_a_gap_named_only_beside_its_example_holds_and_reaches_the_next_review(p
     assert "SR-040/EX-1: the old name is not checked" in capsys.readouterr().err
     _, task = _again(plan, capsys, brief=BRIEF + " Really.", findings=review)
     assert task.count("- medium: ") == 1 and "- low: Plan, SR-040/EX-3" in task
+
+
+def _asked(root, capsys):
+    """What the reviewer's own call prints, run with no session of its own."""
+    capsys.readouterr()
+    code = cmd_intent.run("intent", ["review-plan", "--intent", "INT-001", "--root", str(root)])
+    printed = capsys.readouterr()
+    return json.loads(printed.out) if not code else printed.err
+
+
+@pytest.mark.sr("SR-602")
+def test_the_reviewer_fetches_its_own_task_from_the_intent_alone(plan, capsys):
+    """Benchmark numer-q, 2027-01-01: the agent wrote the task in its own words eight times and
+    prepared it once, so no reviewer knew the revision nor what the last one had found."""
+    root, answer, body, _, _ = plan
+    assert "was prepared for a review" in _asked(root, capsys)
+    first, gate = _inputs(plan, BRIEF, capsys)
+    got = _asked(root, capsys)
+    assert set(got) == {"first", "review"}                  # nothing of the plan before the brief
+    start = Path(got["review"]).read_text(encoding="utf-8")
+    assert first["revision"] in start and f"save your answer in: {first['answer']}" in start
+    Path(first["answer"]).write_text(json.dumps({"revision": first["revision"], "findings": [
+        {"level": "medium", "what": "the old name is missing"}]}), encoding="utf-8")
+    body.write_text(BRIEF + "\nIt said Save before.", encoding="utf-8")     # fixed, not prepared
+    got = _asked(root, capsys)
+    start, task = Path(got["review"]).read_text(encoding="utf-8"), _second(got)
+    assert first["revision"] not in start and "- medium: the old name is missing" in task
+    assert "+It said Save before." in task
+    revision = start.split("- revision: ")[1].split()[0]
+    Path(first["answer"]).write_text(json.dumps({"revision": revision, "findings": []}))
+    assert _run(root, *gate[:-1], first["answer"]) == 0
+
+
+@pytest.mark.sr("SR-602")
+def test_the_reviewer_finds_the_plan_from_another_checkout_or_is_told_where(plan, capsys):
+    root, *_ = plan
+    out, _ = _inputs(plan, BRIEF, capsys)
+    other = root.parent / "other"
+    git(root, "worktree", "add", "-q", str(other), "-b", "other")
+    assert _asked(other, capsys) == {"first": [], "review": out["review"]}
+
+
+@pytest.mark.sr("SR-511")
+def test_a_broken_saved_answer_narrows_nothing_and_a_bare_list_is_named(plan, capsys):
+    root, answer, body, _, _ = plan
+    out, gate = _inputs(plan, BRIEF, capsys)
+    Path(out["answer"]).write_text("not json", encoding="utf-8")
+    body.write_text(BRIEF + " Really.", encoding="utf-8")
+    assert "This is the first review" in _second(_asked(root, capsys))
+    answer.write_text("[]", encoding="utf-8")
+    assert _run(root, *gate) != 0
+    said = capsys.readouterr().err
+    assert "names none" in said and "design-brief-reviewer again" in said
 
 
 @pytest.mark.sr("SR-603")
