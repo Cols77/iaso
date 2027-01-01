@@ -1696,6 +1696,14 @@ def commit_written(root: Path | str | None = None) -> list[str]:
     return lines
 
 
+def commit_next_time(root: Path | str) -> None:
+    """In the middle of git's own commit, where HEAD must not move: what this process wrote in
+    main's checkout is only noted, and the next iaso command there commits it."""
+    key = Path(os.path.realpath(root))
+    if _on_default(key) and (own := written_here(key)):
+        _keep_pending(key, own)
+
+
 def commit_later(root: Path | str | None = None, session: str | None = None) -> None:
     """A hook's end: its commit is not work the reader waits for, so a background process makes
     it (SR-375, SR-310): the session's worker, asked through a request file. The hook starts
