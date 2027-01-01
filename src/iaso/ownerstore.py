@@ -316,8 +316,8 @@ def bring_back(core: Any) -> list[str]:
 
 def holds(root: Path | str, entry: Any) -> bool:
     """The entry is the owner's: the store holds it, or the remote's default branch does, with
-    the same words. One of iaso's own verdicts counts too when a computer the owner registered
-    signed it (``signing``)."""
+    the same words. Three of iaso's own verdicts (``signing.SIGNED``) count too when a computer
+    the owner registered signed them; never an approval, nor any entry in the owner's name."""
     return any(True for _ in counted(root, [entry]))
 
 
@@ -332,7 +332,8 @@ def counted(root: Path | str, entries: Iterable[Any]) -> Iterator[Any]:
 
             name = getattr(entry, "name", "")
             tip = remote_tip(root) if tip is None else tip
-            if on_remote(root, name, entry, tip) or signing.vouched(root, name, entry):
+            if on_remote(root, name, entry, tip) or (
+                    entry.kind in signing.SIGNED and signing.vouched(root, name, entry)):
                 yield entry
 
 
