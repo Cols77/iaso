@@ -1347,6 +1347,22 @@ def _untraced_source(core: Any, root: Path) -> list[str]:
     return untraced_paths(core, paths)
 
 
+def _uncommitted_work(core: Any, root: Path) -> dict[str, str]:
+    """``{path from the top: blob id}`` of what is not committed outside .iaso, a deleted path
+    as zeros. Raises when a path cannot be read as a plain file."""
+    from iaso.merge import _git
+
+    status = _git(core, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
+                  "--", ".", ":(exclude).iaso")
+    cdup = _git(core, "rev-parse", "--show-cdup").strip()
+    paths = [entry[3:] for entry in status.split("\0") if entry]
+    there = [p for p in paths if os.path.lexists(root / (cdup + p))]
+    if any((root / (cdup + p)).is_symlink() for p in there):
+        raise ValueError("a symlink's blob is not its target's")
+    blobs = _git(core, "hash-object", "--", *(cdup + p for p in there)).split() if there else []
+    return {**dict.fromkeys(paths, "0" * 40), **dict(zip(there, blobs, strict=True))}
+
+
 def _record_closed(core: Any, root: Path, intent: str) -> None:
     """Log the branch this loop closed, for the merge check to read (SR-506)."""
     from iaso.merge import GitError, _git
@@ -1362,6 +1378,10 @@ def _record_closed(core: Any, root: Path, intent: str) -> None:
         payload["title"] = index[intent].title
     if dirty:       # SR-222 EX-8: ``head`` is not the work, so it cannot say the work landed
         payload["uncommitted"] = True
+        try:    # what the work was, so it can be seen to have landed
+            payload["work"] = _uncommitted_work(core, root)
+        except (GitError, OSError, ValueError):
+            pass    # only the branch or the owner can say then
     core.log_append("events", "intent-closed", payload)
 
 
@@ -1429,12 +1449,12 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
         "intent": args.intent, "digest": data["digest"],
         **({"changes": data["changes"]} if data.get("changes") else {}),    # no plain recipe's run
         **({"let_through": let_through} if let_through else {})})
+    _clean_up(root, path, data)     # first: its scratch files are no uncommitted work
     if not let_through:     # the merge check takes a closed loop for a proven one
         _record_closed(core, root, args.intent)
     from iaso import levels
 
     levels.loop_ended(root, path.parent.parent.name, data.get("levels") or {})
-    _clean_up(root, path, data)
     print(f"iaso: {args.intent} done: " + (
         f"with only a hint from, or skipped: {', '.join(let_through)}" if let_through else
         "every proof shown") + " (the records stay as they are)")
@@ -1672,6 +1692,34 @@ def _carry_stage(root: Path, intent: str, data: Mapping[str, Any]) -> None:
             pass   # no git folder here: no stage to keep
 
 
+def _close_landed(root: Path, intent: str | None, commit: str) -> int:
+    """Close a built loop still listed as waiting for its landing: the owner names the commit of
+    the default branch it landed with. After-merge checks still owed keep it listed."""
+    from iaso.awareness.publish import default_branch
+    from iaso.merge import GitError, _git
+    from iaso.understand.loops import closed_loops, closed_rows, touch
+
+    if not any(r["intent"] == intent and r["waits"].startswith("the landing of ")
+               for r in closed_rows(root)):
+        print("iaso: --landed-with takes --intent naming a built loop that waits for its "
+              "landing; nothing closed", file=sys.stderr)
+        return EXIT_FINDINGS
+    core, latest = closed_loops(root)
+    base = default_branch(core)
+    try:
+        sha = _git(core, "rev-parse", "--verify", "--end-of-options",
+                   f"{commit}^{{commit}}").strip()
+        _git(core, "merge-base", "--is-ancestor", sha, base)
+    except (GitError, OSError):
+        print(f"iaso: {commit} is not a commit in {base}; nothing closed", file=sys.stderr)
+        return EXIT_FINDINGS
+    core.log_append("events", "intent-closed",
+                    {**latest[str(intent)].payload, "landed_with": sha})
+    touch(root)
+    print(f"iaso: {intent} closed: it landed with {sha[:12]}")
+    return 0
+
+
 def cmd_drop(core: Any, args: argparse.Namespace) -> int:
     """The owner drops an open loop they no longer want: every copy of it goes (handed-over
     ones too, so no new session reopens it), and the session it held is let go."""
@@ -1679,6 +1727,8 @@ def cmd_drop(core: Any, args: argparse.Namespace) -> int:
     from iaso.understand.loops import touch
 
     root = Path(core.root)
+    if args.landed_with:
+        return _close_landed(root, args.intent, args.landed_with)
     found = _matching(root, args)
     if not found:
         print("iaso: no open loop matches; nothing dropped", file=sys.stderr)
@@ -1823,6 +1873,9 @@ def run(command: str, argv: list[str]) -> int:
         sub.add_argument("--from-session", default=None)
         sub.add_argument("--intent", default=None, metavar="INT-###")
         sub.add_argument("--digest", default=None)
+    dropper.add_argument("--landed-with", default=None, metavar="COMMIT",
+                         help="close a built loop (--intent) that landed through another "
+                              "branch, naming that commit; on the owner's word only")
     for sub in verbs.choices.values():
         add_common(sub)
         sub.add_argument("--session", default=None)
