@@ -173,3 +173,14 @@ def test_sr413_ex6_a_judge_that_ran_but_could_not_settle_is_kept_plain_not_broke
     down = judges(tmp_path)["down"]
     assert down["decision"]["ran"] is True and down["decision"]["code"] == "unusable-answer"
     assert down["model"]["ran"] is False
+
+
+@pytest.mark.sr("SR-413")
+def test_sr413_ex6_the_row_names_the_record_the_judge_could_not_settle(
+        world: Path) -> None:  # noqa: F811
+    core = configure(world)
+    cascade(core, FakeDispatcher().failing(message="the answer was not JSON"))
+    down = judges(world)["down"]["model"]
+    assert down["ran"] is True
+    assert "an unusable answer" in down["line"]
+    assert f'"{core.index()["SR-001"].title}"' in down["line"]
