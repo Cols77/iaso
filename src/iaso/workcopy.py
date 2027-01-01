@@ -21,7 +21,7 @@ from iaso.paths import state_dir
 
 
 class Refused(RuntimeError):
-    """No copy is made (low disk); the message says why."""
+    """No copy is given (low disk, or another session has it); the message says why."""
 
 
 def _git(cwd: Path, *args: str, check: bool = True) -> str:
@@ -177,11 +177,19 @@ def make(root: Path, kind: str, slug: str, serves: dict[str, Any], *,
          free_gb: float | None = None, branch: str | None = None) -> Path:
     """``<main>/.iaso/wt/<kind>-<slug>``, made when missing, always under the main checkout
     (never inside another copy). ``branch`` defaults to ``<kind>/<slug>``; an existing
-    branch is checked out, else created."""
+    branch is checked out, else created. A copy that another open session has is refused, but
+    for a case's: SR-708 lets a session take it."""
     from iaso import selfdebug  # the disk floor of SR-402, one number (DEC-495)
 
     main = main_root(root)
     path = state_dir(main) / "wt" / f"{kind}-{slug}"
+    if kind != "debug" and path.exists():
+        has = next((r["serves"].get("session") for r in ledger(main)
+                    if r["path"] == str(path)), None)
+        if has and has != serves.get("session") and _session_open(main, str(has)):
+            on = _git(path, "branch", "--show-current", check=False).strip() or "no branch"
+            raise Refused(f"{path.name} is the work copy of another open session ({has}), on "
+                          f"{on}: choose another name")
     if not path.exists():
         free = shutil.disk_usage(main).free / 1e9 if free_gb is None else free_gb
         if free < selfdebug.FLOOR_GB:
