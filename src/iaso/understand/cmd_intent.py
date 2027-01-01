@@ -629,9 +629,12 @@ def cmd_verify(core: Any, args: argparse.Namespace) -> int:
     root = Path(core.root)
     args.intent = _live_intent(core, args.intent, _session(args, root))
     path, data = _find(root, _session(args, root), args.intent)
+    if args.probe_output and not Path(args.probe_output).is_file():
+        raise ValueError(f"--probe-output {args.probe_output}: no such file")
     if args.line:
         verification.change(core, args.intent, data, args.line, check=args.check, by=args.by,
-                            when=args.when, summary=args.probe_summary, runs_on=args.runs_on,
+                            when=args.when, reason=None if args.ask_skip else args.reason,
+                            summary=args.probe_summary, runs_on=args.runs_on,
                             env=args.env,
                             output=str(Path(args.probe_output).resolve())
                             if args.probe_output else None)

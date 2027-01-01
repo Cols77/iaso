@@ -158,7 +158,9 @@ this-machine|cloud-vm|docker|unavailable`). `--show` ends with a question: put e
 question to the owner in the question tool, word for word, never one of your own; it is where
 they change any check, and there is no other approval. Make each change they ask for with
 `verify --line <ID> --check --by --when`, then `--show` again and put the new plan through the
-question tool again: the plan gate passes only on their yes to that question. A probe is
+question tool again: the plan gate passes only on their yes to that question. A requirement
+that can only be shown once landed takes `--when "after landing" --reason "<why not before>"`,
+and its proof `--post-merge` with that same reason. A probe is
 skipped only on the owner's yes: `verify --line <ID> --ask-skip --reason --cost --unchecked`
 prints the question to put to the owner. Where iaso prints no question, the owner is not
 asked: choose the checks yourself and note the choice in one line.

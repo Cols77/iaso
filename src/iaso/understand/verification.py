@@ -11,12 +11,12 @@ from pathlib import Path
 from typing import Any
 
 BY = ("tests", "probe", "evaluator", "owner")
-WHEN = ("before planning", "at build", "before landing")
+WHEN = ("before planning", "at build", "before landing", "after landing")
 RUNS_ON = ("this-machine", "cloud-vm", "docker", "unavailable")
 BY_WORDS = {"tests": "automated tests", "probe": "a try in the real environment",
             "evaluator": "an independent evaluator", "owner": "you"}
 WHEN_WORDS = {"before planning": "before anything is built", "at build": "while it is built",
-              "before landing": "before it lands"}
+              "before landing": "before it lands", "after landing": "after it lands"}
 PLAN_YES, PLAN_CHANGE = "Yes, check it this way", "Change a check"
 SKIP_YES, SKIP_NO = "Yes, skip this probe", "No, the probe must run"
 
@@ -61,6 +61,8 @@ def lines(core: Any, intent: str, data: Mapping[str, Any]) -> list[str]:
     for rid, check in _rows(core, intent).items():
         row = _line(check, held.get(rid, {}))
         line = f"{rid}: {row['check']} | by {row['by']} | when {row['when']}"
+        if row["when"] == "after landing":
+            line += f" | why not before: {row['reason']}"
         if row.get("env") is False:   # said to the owner, who can disagree
             line += " | needs no real environment"
         if row.get("summary"):
@@ -90,6 +92,14 @@ def change(core: Any, intent: str, data: dict[str, Any], rid: str, **fields: Any
         raise ValueError(f"--when is one of {', '.join(WHEN)}")
     if fields.get("runs_on") and fields["runs_on"] not in RUNS_ON:
         raise ValueError(f"--runs-on is one of {', '.join(RUNS_ON)}")
+    held = ((data.get("verification") or {}).get("lines") or {}).get(rid, {})
+    if fields.get("when") == "after landing":       # SR-620: only with a reason the owner reads
+        if core.index()[rid.split("/")[0]].kind != "requirement":
+            raise ValueError(f"{rid} is an assumption: the loop does not finish while it is "
+                             "unchecked, so check it before landing")
+        if not (fields.get("reason") or held.get("reason")):
+            raise ValueError("--when 'after landing' needs --reason: why it cannot be shown "
+                             "before; the owner agrees to it with the plan")
     row = data.setdefault("verification", {}).setdefault("lines", {}).setdefault(rid, {})
     row.update({k: v for k, v in fields.items() if v or v is False})
 
@@ -133,8 +143,12 @@ def question(core: Any, intent: str, data: Mapping[str, Any]) -> dict[str, Any]:
         if row["check"] != what:
             text += f" - check: {row['check']}"
         text += f" ({BY_WORDS[row['by']]}, {WHEN_WORDS[row['when']]})"
+        if row["when"] == "after landing":
+            text += f" - why not before: {row['reason']}"
         if row.get("summary"):
             text += f" - seen: {row['summary']}"
+            if row.get("output"):       # SR-622 EX-4
+                text += f" (what it printed: {row['output']})"
         rows.append(f"- {text}")
     if data.get("details"):
         rows.append("Small details settled the usual way; say which you want otherwise:")
@@ -158,17 +172,20 @@ def answered(core: Any, asked: str, *, session: str = "",
     (a loop opened in main keeps its answers in main's log): of ``session`` when named, not
     before ``since``."""
     from iaso.api import open_core
+    from iaso.normalize import scrub_paths
     from iaso.understand import cmd_intent
     from iaso.understand.judge import question_key
     from iaso.words import events_of
 
-    key = question_key(asked)
+    def asked_as(root: Path) -> set[str]:       # the log keeps no machine path in a question
+        return {question_key(asked), question_key(scrub_paths(asked, root))}
+
     found = [(str(e.at), str(e.payload.get("answer") or ""))
              for n, checkout in enumerate(cmd_intent._checkouts(Path(core.root)))
              for e in events_of(core if n == 0 else open_core(checkout), ("question-answer",))
              if e.payload.get("via") == "question-tool" and not e.payload.get("non_answer")
              and session in ("", e.payload.get("session")) and str(e.at) >= since
-             and question_key(str(e.payload.get("question") or "")) == key]
+             and question_key(str(e.payload.get("question") or "")) in asked_as(checkout)]
     return sorted(found, key=lambda row: row[0])[-1] if found else None   # a tie: the later
 
 
@@ -231,12 +248,14 @@ def holds(core: Any, intent: str, data: Mapping[str, Any], session: str
     unrun = [rid for rid, row in rows.items()
              if (row.get("env") or (row.get("by") == "probe"
                                     and row.get("when", "at build") == "before planning"))
-             and (not row.get("summary") or row.get("runs_on") == "unavailable")
+             and (not row.get("summary") or not row.get("output")
+                  or row.get("runs_on") == "unavailable")
              and not _skipped(core, row)]
     if unrun:
         yield "gate.probe", [
-            f"{rid}: the probe before planning has no recorded result (run it in that "
-            "environment itself: for a terminal, one that draws, not output sent to a file)"
+            f"{rid}: the probe before planning has no recorded result with its captured output "
+            "(--probe-summary and --probe-output; run it in that environment itself: for a "
+            "terminal, one that draws, not output sent to a file)"
             for rid in unrun], (
             f"{len(unrun)} assumption(s) about a real environment were not tried in it: "
             f"{', '.join(unrun)}. Try each there, or note in one line why you did not")
