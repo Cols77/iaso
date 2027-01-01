@@ -145,8 +145,9 @@ still open. That list is yours to settle while you build, and `{iaso} intent sta
 again. If the plan or a requirement's wording has to change after that, start no reviewer: the
 same `{iaso} intent review-plan` checks the changed lines in seconds and names the next step.
 What it isn't sure of goes on the list; a line against the owner's own words you change, or you
-put the reviewed plan back with `{iaso} intent review-plan --intent <intent> --put-back`. Only
-a reviewer's finding that quotes the owner, or a requirement added or dropped, brings another
+put the reviewed plan back with `{iaso} intent review-plan --intent <intent> --put-back`. Then
+you build the reviewed plan, and the list names the lines of your version to leave out. Only a
+reviewer's finding that quotes the owner, or a requirement added or dropped, brings another
 review. A reviewer that could not save its answer returns it: save it unchanged and run the
 command above with `--findings <that file>`. Keep a brief even when no study is offered.
 

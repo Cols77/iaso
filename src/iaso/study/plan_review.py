@@ -252,7 +252,8 @@ def check_quickly(core: Any, loop_path: Path, data: Mapping[str, Any],
     held = given(loop_path)
     found = quick_check.check(core, held, data, said)
     files.write_json_atomic(quick(loop_path), {
-        "revision": data["revision"], "findings": [*held["findings"], *found["findings"]]})
+        "revision": data["revision"], "findings": [*held["findings"], *found["findings"]],
+        "of": digest([data["plan"], data["body"], list(said)]), "lines": found["findings"]})
     return found
 
 
@@ -270,43 +271,49 @@ def changed(loop_path: Path) -> bool:
                for name, key in (("plan", "plan"), ("brief", "body")))
 
 
-def put_back(loop_path: Path) -> None:
-    """The plan and brief reviewed last, in their files again; what stood there is kept."""
+def put_back(core: Any, loop_path: Path, said: Sequence[Mapping[str, str]]) -> None:
+    """The plan and brief reviewed last, in their files again: they are what gets built. What stood
+    there is kept with what the quick check says of it, for the builder."""
+    from iaso.study import quick_check
+
+    if not changed(loop_path):
+        return
     held = given(loop_path)
+    now = {key: _before(Path(held["files"][name]))
+           for name, key in (("plan", "plan"), ("brief", "body"))}
+    last = files.read_json(quick(loop_path))    # a second answer could miss what the first held
+    lines = last["lines"] if isinstance(last, Mapping) and last.get("of") == digest(
+        [now["plan"], now["body"], list(said)]) else quick_check.check(
+            core, held, {**now, "records": []}, said)["findings"]
+    held.update(changed={}, lines=[f for f in lines if f["where"] in ("the plan", "the brief")])
     for name, key in (("plan", "plan"), ("brief", "body")):
-        file = Path(held["files"][name])
-        if (now := _before(file)) != held[key]:
+        if now[key] != held[key]:
             other = _kept(loop_path).with_suffix(f".changed-{name}.md")
-            other.write_text(now, encoding="utf-8")
-            held.setdefault("changed", {})[name] = str(other)
-            file.write_text(held[key], encoding="utf-8")
+            other.write_text(now[key], encoding="utf-8")
+            held["changed"][name] = str(other)
     files.write_json_atomic(_kept(loop_path), held)
+    for name, key in (("plan", "plan"), ("brief", "body")):
+        if name in held["changed"]:
+            Path(held["files"][name]).write_text(held[key], encoding="utf-8")
 
 
 def left_out(loop_path: Path) -> list[dict[str, str]]:
-    """The builder's line on what was changed after the last review, which nobody read."""
-    other = given(loop_path).get("changed") or {}
-    return [{"level": "medium", "what": "the plan was changed after its last review, and nobody "
-             "read that version: take from it what settles the findings above ("
-             + ", ".join(other.values()) + ")"}] if other else []
-
-
-def _rests_on(said: Sequence[Mapping[str, str]]) -> str:
-    """The owner's words a plan rests on: a yes to the checks or to going back is none of them."""
-    from iaso import stages
-    from iaso.understand import verification
-
-    return digest(sorted({json.dumps(s, sort_keys=True) for s in map(dict, said) if not any(
-        flow in s.get("asked", "") for flow in (verification.ASKS, stages.ASKS))}))
-
-
-def anew(loop_path: Path, records: Sequence[Mapping[str, Any]],
-         said: Sequence[Mapping[str, str]] | None = None) -> None:
-    """A plan gets its two reviews again when a requirement was added or dropped since the last
-    one, or, for a loop that went back to it, when the owner answered something (``said``)."""
+    """The builder's lines on the version that was put away, with the quick check's result."""
     held = given(loop_path)
-    if held.get("answers") and (_required(held["records"]) != _required(records) or (
-            said is not None and held.get("said") != _rests_on(said))):
+    if not (other := held.get("changed")) or changed(loop_path):
+        return []
+    return [{"level": "medium", "what": what} for what in (
+        "build the reviewed plan. A version changed after it was checked quickly, not reviewed: "
+        "take from it only what settles the findings above (" + ", ".join(other.values()) + ")",
+        *(("leave this out of it: " if f.get("owner") else "") + f["what"]
+          for f in held["lines"]))]
+
+
+def anew(loop_path: Path, records: Sequence[Mapping[str, Any]]) -> None:
+    """A plan gets its two reviews again only when a requirement was added or dropped since the
+    last one. What a new answer of the owner changes is checked quickly, like any other change."""
+    held = given(loop_path)
+    if held.get("answers") and _required(held["records"]) != _required(records):
         files.write_json_atomic(_kept(loop_path), {**held, "answers": []})
 
 
@@ -357,7 +364,7 @@ def prepare(core: Any, loop_path: Path, data: Mapping[str, Any], args: Any,
         text = task(core, {**data, "notes": notes}, args, last, said)
         files.write_json_atomic(_kept(loop_path), {
             **{k: data[k] for k in ("revision", "body", "plan", "records")}, "notes": notes,
-            "files": named, "answers": answers, "said": _rests_on(said),
+            "files": named, "answers": answers,
             "texts": {r["id"]: lines_of(core.index()[r["id"]]) for r in data["records"]}})
         second = task_file.with_suffix(".plan.md")
         second.write_text(text, encoding="utf-8")

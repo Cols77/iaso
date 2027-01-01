@@ -232,7 +232,7 @@ def _reword(root):
 
 
 @pytest.mark.sr("SR-725")
-def test_going_back_starts_the_count_again_only_when_what_it_rests_on_changed(
+def test_going_back_never_starts_the_count_again_not_even_after_a_new_answer(
         plan, capsys, monkeypatch):
     monkeypatch.setattr(cmd_intent, "_questions_open", lambda *a: [])   # "is that what you want?"
     root, *_ = plan
@@ -251,7 +251,8 @@ def test_going_back_starts_the_count_again_only_when_what_it_rests_on_changed(
     open_core(root).log_append("events", "question-answer", {
         "via": "question-tool", "session": SESSION, "question": "Which way?", "answer": "Both"})
     _go_back(root)
-    assert plan_review.rounds(path) == 0
+    assert _next_review(plan, capsys, BRIEF + " Both ways.")["review"] is None
+    assert plan_review.rounds(path) == 2
 
 
 @pytest.mark.sr("SR-725")
@@ -458,7 +459,8 @@ def test_the_reviewed_plan_comes_back_on_request_and_the_changed_one_is_kept(pla
     assert body.read_text(encoding="utf-8") == BRIEF + " Two."
     assert _run(root, "gate", "plan", "--intent", "INT-001", "--findings", out["answer"]) == 0
     said = capsys.readouterr().out
-    assert "medium: a tolerance is missing" in said and "nobody read that version" in said
+    assert "medium: a tolerance is missing" in said and "build the reviewed plan" in said
+    assert f"nobody read this line: {BRIEF} Version 10." in said        # no model answers here
     changed = plan_review.given(cmd_intent._find(root, SESSION, "INT-001")[0])["changed"]["brief"]
     assert changed in said and "Version 10." in Path(changed).read_text(encoding="utf-8")
 
@@ -530,6 +532,29 @@ def test_a_changed_line_against_an_answer_holds_and_names_it(plan, capsys, monke
     assert _run(root, *gate) == 0
     said = capsys.readouterr().out
     assert "checked quickly, not reviewed" in said and "On a zero" not in said
+
+
+@pytest.mark.sr("SR-725")
+@pytest.mark.parametrize("seen", [True, False])
+def test_what_goes_against_an_answer_is_left_out_by_name_when_the_plan_is_put_back(
+        plan, capsys, monkeypatch, seen):
+    """``seen``: the agent had the changed plan checked before it put the reviewed one back."""
+    root, _, body, _, _ = plan
+    judge = _Decides(against="goes on without it", entry="1. Asked")
+    _twice_reviewed(plan, capsys, monkeypatch, judge)
+    changed = BRIEF + " Two.\n\nOn a zero it goes on without it.\n\nIt is blue."
+    if seen:
+        _next_review(plan, capsys, changed)
+        judge.against = ""      # asked again, it could miss what it found
+    body.write_text(changed, encoding="utf-8")
+    assert _run(root, "review-plan", "--intent", "INT-001", "--put-back") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert body.read_text(encoding="utf-8") == BRIEF + " Two."
+    assert _run(root, "gate", "plan", "--intent", "INT-001", "--findings", out["answer"]) == 0
+    said = capsys.readouterr().out
+    assert "leave this out of it: the brief was changed" in said
+    assert PIVOT["words"][:40] in said and "On a zero it goes on without it." in said
+    assert "It is blue" not in said
 
 
 @pytest.mark.sr("SR-725")

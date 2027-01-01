@@ -810,7 +810,7 @@ def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
         if not plan_review.spent(path, design.records(core, args.intent)):
             raise ValueError("the plan is still to be reviewed: only after its last review is the "
                              "reviewed plan put back")
-        plan_review.put_back(path)
+        plan_review.put_back(core, path, _owner_said(core, path, data))
         _take_prepared(args, path)
     found = design.candidate(core, path, data, args)
     plan_review.anew(path, found["records"])
@@ -2141,9 +2141,6 @@ def cmd_reopen(core: Any, args: argparse.Namespace) -> int:
         held = [(loop_path(root, session or files.CLI_SESSION, kept["digest"]), kept)]
     if held:
         path, data = next((h for h in held if h[0].parent.parent.name == session), held[-1])
-        if got.to != "build":
-            plan_review.anew(path, design.records(core, args.intent),
-                             _owner_said(core, path, data))
         for stage in STAGES[STAGES.index(got.to):]:
             data["stages"][stage] = {"state": "open"}
         path.parent.mkdir(parents=True, exist_ok=True)
