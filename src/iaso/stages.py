@@ -20,6 +20,7 @@ from iaso import access
 from iaso.config import load_config
 
 STAGES = ("clarify", "plan", "build", "proven")
+ASKS = "Is that the change you want?"
 # they decide what gets built; kept here and not in trace.is_code_path, which would have a merge
 # held on each one no requirement names
 BUILD_FILES = frozenset({"Makefile", "Dockerfile", "CMakeLists.txt", "package.json",
@@ -201,7 +202,7 @@ def reopen(root: Path | str, intent: str, to: str, reason: str,
     tmp.write_text(json.dumps(state), encoding="utf-8")
     tmp.replace(path)
     ask = (f"{intent} went back from {now} to {to} because: {reason}. Built work is kept. "
-           f"Is that the change you want?")
+           + ASKS)
     file_question(root, session, ask, intent, "Reopen", [
         ("Yes, go back", f"{intent} works at {to} again; what was built stays."),
         ("No, that is not what I want", "Say what you want instead; the loop stays where the "

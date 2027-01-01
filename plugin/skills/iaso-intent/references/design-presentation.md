@@ -142,10 +142,12 @@ intent review-plan` and start the reviewer again with the same line: it gets the
 findings and what changed, and reads only those. A plan gets two reviews at most. After the
 second one iaso prepares no third: change nothing and go to the gate, which passes with what is
 still open. That list is yours to settle while you build, and `iaso intent status` shows it
-again. If you already changed the plan, `iaso intent review-plan --intent <intent>
---put-back` puts the reviewed one back and keeps your version for the builder. Only a finding
-that quotes the owner's own words still holds the plan; the plan that answers it is reviewed
-again. A reviewer that could not save its answer returns it: save it unchanged and run the
+again. If the plan or a requirement's wording has to change after that, start no reviewer: the
+same `iaso intent review-plan` checks the changed lines in seconds and names the next step.
+What it isn't sure of goes on the list; a line against the owner's own words you change, or you
+put the reviewed plan back with `iaso intent review-plan --intent <intent> --put-back`. Only
+a reviewer's finding that quotes the owner, or a requirement added or dropped, brings another
+review. A reviewer that could not save its answer returns it: save it unchanged and run the
 command above with `--findings <that file>`. Keep a brief even when no study is offered.
 
 ## Optional study and delivery

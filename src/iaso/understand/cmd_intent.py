@@ -526,11 +526,11 @@ def _to_a_review(core: Any, args: argparse.Namespace, path: Path, data: dict[str
     gate = f"iaso intent gate plan --intent {args.intent} --findings {plan_review.answer(path)}"
     if plan_review.spent(path, design.records(core, args.intent)) \
             and not _still_against(core, path, data):
-        if plan_review.changed(path):
-            return ("The plan had its two reviews and was changed since. Run iaso intent "
-                    f"review-plan --intent {args.intent} --put-back: it puts the reviewed plan "
-                    "back and keeps your changed version for the builder, who gets it with the "
-                    f"open findings. Then run {gate}")
+        if plan_review.changed(path) \
+                or plan_review.given(path)["records"] != design.records(core, args.intent):
+            return ("The plan had its two reviews, and something was changed since. Start no "
+                    f"reviewer: run iaso intent review-plan --intent {args.intent} --plan-file "
+                    "<plan> --preview-file <brief>, which checks the changed lines in seconds")
         return f"The plan had its two reviews. Change nothing and run {gate}"
     again = f"iaso intent review-plan --intent {args.intent} --plan-file <plan> --preview-file " \
             "<brief>"
@@ -770,6 +770,28 @@ def _read_answer(path: Path, given: str | None = None) -> None:
                 raise
 
 
+def _checked_quickly(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any],
+                     found: dict[str, Any]) -> dict[str, Any]:
+    """Instead of a third review: the lines changed since the last one, and the next step."""
+    if plan_review.given(path).get("revision") == found["revision"]:
+        return {"answer": str(plan_review.answer(path)),
+                "next": "No third review. " + _to_a_review(core, args, path, data)}
+    quick = plan_review.check_quickly(core, path, found, _owner_said(core, path, data))
+    answer = str(plan_review.quick(path))
+    against = [f["what"] for f in quick["findings"] if f.get("owner")]
+    if against:
+        step = ("these go against the owner's own words: " + "; ".join(against) + ". Change them "
+                "to what the owner chose and run this again, or put the reviewed plan back with "
+                f"iaso intent review-plan --intent {args.intent} --put-back")
+    else:
+        unsure = len(quick["findings"])
+        step = (f"{f'{unsure} go to the builder as open' if unsure else 'all clear'}. Change "
+                f"nothing more and run iaso intent gate plan --intent {args.intent} --findings "
+                f"{answer}")
+    return {"answer": answer, "next": "No third review. Checked quickly, not reviewed: "
+                                      f"{quick['changed']} changed line(s), {step}"}
+
+
 def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
     asked = not (args.plan_file or args.preview_file or args.put_back)
     if not asked and not (args.plan_file and args.preview_file):
@@ -790,9 +812,10 @@ def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
         plan_review.put_back(path)
         _take_prepared(args, path)
     found = design.candidate(core, path, data, args)
+    plan_review.anew(path, found["records"])
     if plan_review.spent(path, found["records"]) and not _still_against(core, path, data):
-        ready = {"first": [], "terms": [], "review": None, "answer": str(plan_review.answer(path)),
-                 "next": "No third review. " + _to_a_review(core, args, path, data)}
+        ready = {"first": [], "terms": [], "review": None,
+                 **_checked_quickly(core, args, path, data, found)}
     else:
         ready = plan_review.prepare(core, path, found, args, _owner_said(core, path, data))
         ready["next"] = ("Settle `first` and run this again." if not ready["review"] else
@@ -983,10 +1006,10 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     if args.stage == "clarify" and _coverage(core, args, path, data):
         return EXIT_FINDINGS
     if args.stage == "plan" and _plan_checks(core, args, path, data):
-        plan_review.once_more(path)     # what it asks for may need another plan
         return EXIT_FINDINGS
+    quick = bool(candidate) and plan_review.checked(path, candidate["revision"])
     # benchmark numer-r, 2027-01-01: [] with no plan named passed the gate, and nobody had read it
-    unread = args.stage == "plan" and (
+    unread = args.stage == "plan" and not quick and (
         not candidate or plan_review.given(path).get("revision") != candidate["revision"])
     if unread and not bench and _holds(
             core, path, data, "gate.findings", "the plan gate: no review of this plan",
@@ -1060,6 +1083,8 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         print(f"iaso: {PLAN_SKIPPED}")
     if unread:
         print("iaso: no reviewer read this plan")
+    if quick:
+        print("iaso: this plan was changed after its last review: checked quickly, not reviewed")
     if skipped or args.stage == "plan":
         _say_skipped_proof(data)
         _say_open(data)
@@ -2068,8 +2093,7 @@ def cmd_reopen(core: Any, args: argparse.Namespace) -> int:
         path, data = next((h for h in held if h[0].parent.parent.name == session), held[-1])
         if got.to != "build":
             plan_review.anew(path, design.records(core, args.intent),
-                             _owner_said(core, path, data),
-                             _passed(data, "plan") and bool(data.get("presentation")))
+                             _owner_said(core, path, data))
         for stage in STAGES[STAGES.index(got.to):]:
             data["stages"][stage] = {"state": "open"}
         path.parent.mkdir(parents=True, exist_ok=True)

@@ -21,6 +21,7 @@ WHEN_WORDS = {"before planning": "before anything is built", "at build": "while 
 PLAN_YES, PLAN_CHANGE = "Yes, check it this way", "Change a check"
 SKIP_YES, SKIP_NO = "Yes, skip this probe", "No, the probe must run"
 MARK = re.compile(r"\s*\(recommended\)\s*$", re.I)
+ASKS = "Is this how each thing should be checked?"
 
 
 def assumptions_of(core: Any, intent: str) -> list[str]:
@@ -156,7 +157,7 @@ def question(core: Any, intent: str, data: Mapping[str, Any]) -> dict[str, Any]:
         rows.append("Small details settled the usual way; say which you want otherwise:")
         rows += [f"- {d['what']} -> {d['choice']}" for d in data["details"]]
     return {"questions": [{
-        "question": "Is this how each thing should be checked?\n" + "\n".join(rows),
+        "question": ASKS + "\n" + "\n".join(rows),
         "header": "Checks", "multiSelect": False,
         "options": [{"label": PLAN_YES, "description": "these checks are the plan"},
                     {"label": PLAN_CHANGE, "description": "say which check, and how you want it "

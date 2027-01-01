@@ -11,13 +11,15 @@ import pytest
 from iaso import concepts, stages
 from iaso.api import open_core
 from iaso.capture import records
-from iaso.study import brief_check, plan_review
+from iaso.contracts import Target
+from iaso.study import brief_check, plan_review, quick_check
 from iaso.understand import cmd_intent
 from tests.conftest import git
 from tests.understand import test_design_preview
-from tests.understand.fakes import no_design
+from tests.understand.fakes import FakeDispatcher, no_design
 from tests.understand.test_intent_loop import SESSION, _run, intent  # noqa: F401
 from tests.understand.test_judge_job import log_prompt
+from tests.understand.test_read_job import record_text
 from tests.understand.test_reviewed_presentation import _inputs
 
 pytest_plugins = [test_design_preview.__name__]
@@ -195,7 +197,7 @@ def test_after_its_second_review_the_plan_goes_on_with_what_is_open(plan, capsys
     assert "medium: one more" in capsys.readouterr().out
     body.write_text(BRIEF + " Changed after its review.", encoding="utf-8")
     out = _asked(root, capsys)
-    assert out["review"] is None and "--put-back" in out["next"]
+    assert out["review"] is None and "Checked quickly" in out["next"]
     saved = str(plan_review.answer(cmd_intent._find(root, SESSION, "INT-001")[0]))
     assert _run(root, "gate", "plan", "--intent", "INT-001", "--plan-file",
                 str(body.with_name("plan.md")), "--preview-file", str(body), "--findings", saved)
@@ -241,11 +243,13 @@ def test_going_back_starts_the_count_again_only_when_what_it_rests_on_changed(
     assert plan_review.rounds(path) == 1
     code, said = _reviewed(plan, capsys, BRIEF + " Free.", ("b", ""))
     assert code == 0, said.err
-    _go_back(root)                                  # it had passed, so the new one is read once
-    assert plan_review.rounds(path) == 2
-    code, said = _reviewed(plan, capsys, BRIEF + " Another way.", ("c", ""))
-    assert code == 0 and "medium: c" in said.out
+    _go_back(root)                                  # it had passed: a change is checked quickly
     _reword(root)
+    assert _next_review(plan, capsys, BRIEF + " Another way.")["review"] is None
+    _go_back(root)
+    assert plan_review.rounds(path) == 2
+    open_core(root).log_append("events", "question-answer", {
+        "via": "question-tool", "session": SESSION, "question": "Which way?", "answer": "Both"})
     _go_back(root)
     assert plan_review.rounds(path) == 0
 
@@ -423,7 +427,7 @@ def _answers(out, *findings):
 def test_an_agent_that_only_prepares_reviews_gets_two_and_loses_nothing(plan, capsys):
     """The commands of numer-r in their order: the gate once with its own [], then review, edit,
     review-plan, and so on."""
-    root, own, body, _, _ = plan
+    root, _, body, _, _ = plan
     _inputs(plan, BRIEF, capsys)
     out = _next_review(plan, capsys, BRIEF)
     assert _bare(plan) == 1
@@ -434,11 +438,21 @@ def test_an_agent_that_only_prepares_reviews_gets_two_and_loses_nothing(plan, ca
     for n in range(3, 11):
         out = _next_review(plan, capsys, f"{BRIEF} Version {n}.")
         assert out["review"] is None and "No third review" in out["next"], n
-    own.write_text(Path(out["answer"]).read_text(encoding="utf-8"), encoding="utf-8")
-    flags = ("--intent", "INT-001", "--plan-file", str(body.with_name("plan.md")),
-             "--preview-file", str(body), "--findings", str(own))
-    capsys.readouterr()
-    assert _run(root, "gate", "plan", *flags) != 0 and "--put-back" in capsys.readouterr().err
+    assert _run(root, "gate", "plan", "--intent", "INT-001", "--findings", out["answer"]) == 0
+    said = capsys.readouterr().out
+    assert "checked quickly, not reviewed" in said and "medium: a tolerance is missing" in said
+    assert f"nobody read this line: {BRIEF} Version 10." in said        # no model answers here
+    assert body.read_text(encoding="utf-8") == BRIEF + " Version 10."
+
+
+@pytest.mark.sr("SR-725")
+def test_the_reviewed_plan_comes_back_on_request_and_the_changed_one_is_kept(plan, capsys):
+    root, _, body, _, _ = plan
+    _inputs(plan, BRIEF, capsys)
+    for n in ("", " Two."):
+        out = _next_review(plan, capsys, BRIEF + n)
+        _answers(out, "a tolerance is missing")
+    _next_review(plan, capsys, f"{BRIEF} Version 10.")
     assert _run(root, "review-plan", "--intent", "INT-001", "--put-back") == 0
     assert "Change nothing and run" in json.loads(capsys.readouterr().out)["next"]
     assert body.read_text(encoding="utf-8") == BRIEF + " Two."
@@ -450,8 +464,8 @@ def test_an_agent_that_only_prepares_reviews_gets_two_and_loses_nothing(plan, ca
 
 
 @pytest.mark.sr("SR-725")
-def test_a_third_review_comes_only_where_the_reviewed_plan_can_no_longer_pass(
-        plan, capsys, monkeypatch):
+def test_a_third_review_comes_only_for_the_owners_words_or_another_requirement(
+        plan, capsys, write_record):
     root, *_ = plan
     words = "the button never says Draft"
     log_prompt(root, f"Keep in mind that {words} to a guest.", at="2099-01-01T00:00:00Z")
@@ -466,16 +480,103 @@ def test_a_third_review_comes_only_where_the_reviewed_plan_can_no_longer_pass(
     assert _next_review(plan, capsys, BRIEF + " It agrees.")["review"]      # the owner's words
     _answers(out, "b")
     assert _next_review(plan, capsys, BRIEF + " More.")["review"] is None
-    _reword(root)                                                           # a requirement moved
+    _reword(root)       # "Maybe a review is overkill when it's just a rewording"
     out = _next_review(plan, capsys, BRIEF + " More.")
-    assert out["review"]
-    _answers(out, "c")
-    assert _next_review(plan, capsys, BRIEF + " Still more.")["review"] is None
-    with monkeypatch.context() as m:                                        # the gate asks for it
-        m.setattr(cmd_intent, "_plan_checks", lambda *a: True)
-        assert _run(root, "review-plan", "--intent", "INT-001", "--put-back") == 0
-        assert _run(root, "gate", "plan", "--intent", "INT-001", "--findings", out["answer"]) == 1
-    assert _next_review(plan, capsys, BRIEF + " As asked.")["review"]
+    assert out["review"] is None
+    assert "SR-040 was changed" in Path(out["answer"]).read_text(encoding="utf-8")
+    write_record(root, record_text(77))
+    open_core(root).add_link("SR-077", "derives_from", Target(record="INT-001"))
+    body = plan[2].with_name("plan.md")
+    planned = body.read_text(encoding="utf-8")
+    body.write_text(planned + "\n- SR-077/EX-1: a test\n", encoding="utf-8")
+    assert _next_review(plan, capsys, BRIEF + " More.")["review"]
+    assert plan_review.rounds(cmd_intent._find(root, SESSION, "INT-001")[0]) == 0
+
+
+class _Decides:
+    """A decision model that finds what ``against`` and ``misses`` name in a question."""
+
+    def __init__(self, against="", misses="", entry=""):
+        self.against, self.misses, self.entry, self.asked = against, misses, entry, []
+
+    def yes_probability(self, question, context, *, true, false):
+        self.asked.append(context)
+        if question == quick_check.OWNER[0]:
+            new = context.split("NEW sentence")[1]
+            return 0.8 if self.against and self.against in new and self.entry in context else 0.05
+        return 0.8 if self.misses and self.misses in context else 0.05
+
+
+def _twice_reviewed(plan, capsys, monkeypatch, judge):
+    monkeypatch.setattr(cmd_intent, "_owner_said", lambda *a: [PIVOT, CLOSE])
+    monkeypatch.setattr("iaso.judgment.get_backend", lambda core, *, hook: judge)
+    _inputs(plan, BRIEF, capsys)
+    for n in ("", " Two."):
+        _answers(_next_review(plan, capsys, BRIEF + n), "a detail")
+
+
+@pytest.mark.sr("SR-725")
+def test_a_changed_line_against_an_answer_holds_and_names_it(plan, capsys, monkeypatch):
+    root, *_ = plan
+    judge = _Decides(against="goes on without it", entry="1. Asked")
+    _twice_reviewed(plan, capsys, monkeypatch, judge)
+    out = _next_review(plan, capsys, BRIEF + " Two.\n\nOn a zero it goes on without it.")
+    assert "against the owner's own words" in out["next"] and "--put-back" in out["next"]
+    assert PIVOT["words"][:40] in out["next"] and CLOSE["words"][:40] not in out["next"]
+    gate = ("gate", "plan", "--intent", "INT-001", "--findings", out["answer"])
+    assert _run(root, *gate) == 1 and "goes on without it" in capsys.readouterr().err
+    out = _next_review(plan, capsys, BRIEF + " Two.\n\nOn a zero it stops.")
+    assert "all clear" in out["next"]
+    assert _run(root, *gate) == 0
+    said = capsys.readouterr().out
+    assert "checked quickly, not reviewed" in said and "On a zero" not in said
+
+
+@pytest.mark.sr("SR-725")
+def test_what_the_quick_check_cannot_tie_to_one_answer_goes_to_the_builder(
+        plan, capsys, monkeypatch):
+    judge = _Decides(against="720 hours", entry="1. Asked: If the factoring meets a zero, should "
+                     "the tool report an error and exit non-zero, or go on without it?\n   The "
+                     f"owner answered: {PIVOT['words']}\n2. Asked")       # never one answer alone
+    _twice_reviewed(plan, capsys, monkeypatch, judge)
+    out = _next_review(plan, capsys, BRIEF + " Two.\n\nIt ends after 720 hours.")
+    assert "1 go to the builder" in out["next"]
+    assert _run(plan[0], "gate", "plan", "--intent", "INT-001", "--findings", out["answer"]) == 0
+    assert "is not sure of this line: It ends after 720 hours." in capsys.readouterr().out
+
+
+@pytest.mark.sr("SR-725")
+def test_a_reworded_requirement_is_held_against_the_plan(plan, capsys, monkeypatch):
+    judge = _Decides(misses="SENTENCE of a requirement, reworded just now: The button says Keep.")
+    _twice_reviewed(plan, capsys, monkeypatch, judge)
+    _reword(plan[0])
+    out = _next_review(plan, capsys, BRIEF + " Two.")
+    assert "1 changed line(s), 1 go to the builder" in out["next"]
+    assert len(judge.asked) == 2        # against the owner, and against the plan: nothing else
+
+
+@pytest.mark.sr("SR-725")
+def test_the_small_model_answers_where_the_decision_model_does_not(plan, capsys, monkeypatch):
+    class Silent:
+        def yes_probability(self, *a, **kw):
+            return None
+
+    box = FakeDispatcher(script={"quickcheck": {"answers": [
+        {"n": 1, "against": 2, "fits": "yes"}]}})
+    monkeypatch.setattr("iaso.understand.dispatch.configured", lambda core, **kw: box)
+    _twice_reviewed(plan, capsys, monkeypatch, Silent())
+    out = _next_review(plan, capsys, BRIEF + " Two.\n\nClose means within 1e-4.")
+    assert "against the owner's own words" in out["next"] and "Within the --tol" in out["next"]
+    box.script = {"quickcheck": {"answers": []}}        # it left the line out: never a guess
+    out = _next_review(plan, capsys, BRIEF + " Two.\n\nClose means the same.")
+    assert "1 go to the builder" in out["next"]
+
+
+def test_only_what_was_added_reworded_or_taken_out_is_a_changed_line():
+    old = ["the button says Keep", "it costs nothing", "the order is fixed", "a"]
+    new = ["a", "the button says Keep now", "the order is fixed"]
+    assert quick_check.changed(old, new) == [
+        ("the button says Keep", "the button says Keep now"), ("it costs nothing", "")]
 
 
 PIVOT = {"asked": "If the factoring meets a zero, should the tool report an error and exit "

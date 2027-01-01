@@ -14,6 +14,7 @@ from iaso import concepts
 from iaso.study import brief_check
 from iaso.study.preview import digest
 from iaso.study.preview import text as text_of
+from iaso.study.quick_check import lines_of
 from iaso.understand import files
 
 ROUNDS = 2      # the owner, 2027-01-01: "Yes, at most two reviews (Recommended)"
@@ -219,18 +220,39 @@ def claim(loop_path: Path) -> None:
         files.write_json_atomic(saved, {**raw, "revision": held["revision"]})
 
 
+def _required(records: Iterable[Mapping[str, Any]]) -> set[str]:
+    return {r["id"] for r in records if str(r["id"]).startswith("SR-")}
+
+
 def spent(loop_path: Path, records: Sequence[Mapping[str, Any]]) -> bool:
-    """The plan had its reviews, and the one read last can still pass the gate: with a requirement
-    reworded since, or a gate that asked for a change (``once_more``), it no longer can."""
+    """The plan had its reviews. What is reworded after them, in it or in a requirement, is checked
+    quickly; a requirement added or dropped makes it another plan."""
     held = given(loop_path)
-    return (rounds(loop_path) >= ROUNDS and "findings" in held and not held.get("again")
-            and held.get("records") == list(records))
+    return (rounds(loop_path) >= ROUNDS and "findings" in held
+            and _required(held["records"]) == _required(records))
 
 
-def once_more(loop_path: Path) -> None:
-    """The plan has to change, so the changed one gets a review of its own."""
-    if held := given(loop_path):
-        files.write_json_atomic(_kept(loop_path), {**held, "again": True})
+def quick(loop_path: Path) -> Path:
+    """What the quick check after the last review found, in a reviewer's form for the gate."""
+    return _kept(loop_path).with_suffix(".quick.json")
+
+
+def checked(loop_path: Path, revision: str) -> bool:
+    """Whether this revision, which nobody reviewed, had the quick check."""
+    held = files.read_json(quick(loop_path))
+    return isinstance(held, Mapping) and held.get("revision") == revision
+
+
+def check_quickly(core: Any, loop_path: Path, data: Mapping[str, Any],
+                  said: Sequence[Mapping[str, str]]) -> dict[str, Any]:
+    """The plan as it is now against the one reviewed last, in seconds and with no reviewer."""
+    from iaso.study import quick_check
+
+    held = given(loop_path)
+    found = quick_check.check(core, held, data, said)
+    files.write_json_atomic(quick(loop_path), {
+        "revision": data["revision"], "findings": [*held["findings"], *found["findings"]]})
+    return found
 
 
 def _before(path: Path) -> str:
@@ -268,17 +290,23 @@ def left_out(loop_path: Path) -> list[dict[str, str]]:
              + ", ".join(other.values()) + ")"}] if other else []
 
 
+def _rests_on(said: Sequence[Mapping[str, str]]) -> str:
+    """The owner's words a plan rests on: a yes to the checks or to going back is none of them."""
+    from iaso import stages
+    from iaso.understand import verification
+
+    return digest(sorted({json.dumps(s, sort_keys=True) for s in map(dict, said) if not any(
+        flow in s.get("asked", "") for flow in (verification.ASKS, stages.ASKS))}))
+
+
 def anew(loop_path: Path, records: Sequence[Mapping[str, Any]],
-         said: Sequence[Mapping[str, str]], passed: bool) -> None:
-    """The loop went back to its plan. It gets its two reviews again when a requirement or the
-    owner's answers changed since the last one; else one, for a plan that had passed on a review."""
+         said: Sequence[Mapping[str, str]] | None = None) -> None:
+    """A plan gets its two reviews again when a requirement was added or dropped since the last
+    one, or, for a loop that went back to it, when the owner answered something (``said``)."""
     held = given(loop_path)
-    if not held:
-        return
-    if held.get("records") != list(records) or held.get("said") != digest(list(said)):
+    if held.get("answers") and (_required(held["records"]) != _required(records) or (
+            said is not None and held.get("said") != _rests_on(said))):
         files.write_json_atomic(_kept(loop_path), {**held, "answers": []})
-    elif passed:
-        once_more(loop_path)
 
 
 def untested(index: Mapping[str, Any], ids: Iterable[str], plan: str) -> list[str]:
@@ -289,7 +317,7 @@ def untested(index: Mapping[str, Any], ids: Iterable[str], plan: str) -> list[st
 
 def forget(loop_path: Path) -> None:
     """SR-308: the ended loop leaves no working file."""
-    for end in (".json", ".md", ".plan.md", ".answer.json", ".changed-plan.md",
+    for end in (".json", ".md", ".plan.md", ".answer.json", ".quick.json", ".changed-plan.md",
                 ".changed-brief.md"):
         _kept(loop_path).with_suffix(end).unlink(missing_ok=True)
 
@@ -328,7 +356,8 @@ def prepare(core: Any, loop_path: Path, data: Mapping[str, Any], args: Any,
         text = task(core, {**data, "notes": notes}, args, last, said)
         files.write_json_atomic(_kept(loop_path), {
             **{k: data[k] for k in ("revision", "body", "plan", "records")}, "notes": notes,
-            "files": named, "answers": answers, "said": digest(list(said))})
+            "files": named, "answers": answers, "said": _rests_on(said),
+            "texts": {r["id"]: lines_of(core.index()[r["id"]]) for r in data["records"]}})
         second = task_file.with_suffix(".plan.md")
         second.write_text(text, encoding="utf-8")
         task_file.write_text(opening(data, args, second), encoding="utf-8")
