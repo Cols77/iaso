@@ -128,7 +128,7 @@ def _asked(root, capsys):
     return json.loads(printed.out) if not code else printed.err
 
 
-@pytest.mark.sr("SR-602")
+@pytest.mark.sr("SR-725")
 def test_the_reviewer_fetches_its_own_task_from_the_intent_alone(plan, capsys):
     """Benchmark numer-q, 2027-01-01: the agent wrote the task in its own words eight times and
     prepared it once, so no reviewer knew the revision nor what the last one had found."""
@@ -176,7 +176,7 @@ def _reviewed(plan, capsys, brief, *findings):
     return code, capsys.readouterr()
 
 
-@pytest.mark.sr("SR-511")
+@pytest.mark.sr("SR-725")
 def test_after_its_second_review_the_plan_goes_on_with_what_is_open(plan, capsys):
     root, _, body, _, _ = plan
     _inputs(plan, BRIEF, capsys)
@@ -195,7 +195,7 @@ def test_after_its_second_review_the_plan_goes_on_with_what_is_open(plan, capsys
     assert "does not match" in capsys.readouterr().err
 
 
-@pytest.mark.sr("SR-511")
+@pytest.mark.sr("SR-725")
 def test_a_finding_that_quotes_the_owner_still_holds_after_two_reviews(plan, capsys):
     root, *_ = plan
     words = "the button never says Draft"
@@ -211,7 +211,7 @@ def test_a_finding_that_quotes_the_owner_still_holds_after_two_reviews(plan, cap
     assert code == 0 and "medium: a detail" in said.out
 
 
-@pytest.mark.sr("SR-511")
+@pytest.mark.sr("SR-725")
 def test_a_plan_the_loop_went_back_to_gets_two_reviews_again(plan, capsys):
     root, *_ = plan
     _inputs(plan, BRIEF, capsys)
@@ -223,7 +223,7 @@ def test_a_plan_the_loop_went_back_to_gets_two_reviews_again(plan, capsys):
     assert _reviewed(plan, capsys, BRIEF + " Another way.", ("c", ""))[0] != 0
 
 
-@pytest.mark.sr("SR-511")
+@pytest.mark.sr("SR-725")
 def test_examples_without_a_test_are_named_before_the_first_review(plan, capsys):
     _inputs(plan, BRIEF, capsys)
     out, task = _again(plan, capsys, tests="Look at the button.")

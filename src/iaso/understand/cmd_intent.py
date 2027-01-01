@@ -500,7 +500,7 @@ def _owner_said(core: Any, path: Path, data: dict[str, Any]) -> list[dict[str, s
 def _against_their_words(
         core: Any, path: Path, data: dict[str, Any], blocking: list[dict[str, str]]
 ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
-    """SR-511 EX-4, EX-5: what still holds a plan after its second review (a finding that quotes
+    """SR-725: what still holds a plan after its second review (a finding that quotes
     the owner's own words), and what goes to its builder. Later reviews kept finding new details
     and nothing got built (numer-q, 2027-01-01: eight reviews, no end)."""
     from iaso.approvals import quote_in_prompt
