@@ -449,6 +449,18 @@ def test_a_combined_wording_that_keeps_both_is_applied_and_listed(
     assert "SR-005" in "\n".join(let_through.other_lines(core, [f".iaso/log/{entry.name}"]))
 
 
+def test_the_judge_sees_what_each_branch_changed() -> None:
+    """A passage only one branch touched is no clash: the other's old text asks for nothing."""
+    from iaso.mergedriver.samemeaning import _keeps_inputs
+
+    said = _keeps_inputs("statement", {
+        "base": "Kept 5 days. Sent by mail.", "ours": "Kept 5 days. Sent by mail. Signed.",
+        "theirs": "Kept 7 days. Sent by mail."}, "Kept 7 days. Sent by mail. Signed.")
+    assert said["ours_changed"] == [{"was": "", "now": "Signed."}]
+    assert said["theirs_changed"] == [{"was": "Kept 5 days.", "now": "Kept 7 days."}]
+    assert "ours_changed" not in _keeps_inputs("statement", {"ours": "a", "theirs": "b"}, "a b")
+
+
 def test_a_combined_wording_that_drops_something_is_asked(
         repo: Path, monkeypatch, running) -> None:
     """EX-7"""

@@ -7,8 +7,10 @@ combined version."""
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +48,21 @@ def _fixed(value: Any) -> Any:
     return type(value) if plain else [value]
 
 
+def _changed(base: Any, side: Any) -> list[dict[str, str]]:
+    """The sentences one branch changed: ``was`` (empty: added) and ``now`` (empty: removed)."""
+    old, new = (re.split(r"(?<=[.;:])\s+", " ".join(x.split())) if isinstance(x, str) else
+                [json.dumps(v, ensure_ascii=False) for v in x or []] for x in (base, side))
+    return [{"was": " ".join(old[i:j]), "now": " ".join(new[k:m])}
+            for op, i, j, k, m in difflib.SequenceMatcher(None, old, new, False).get_opcodes()
+            if op != "equal"]
+
+
+def _keeps_inputs(field: str, versions: dict[str, Any], combined: Any) -> dict[str, Any]:
+    base, sides = versions.get("base"), {s: versions[s] for s in ("ours", "theirs")}
+    return {"field": field, "base": base, **sides, "combined": combined,
+            **({f"{s}_changed": _changed(base, v) for s, v in sides.items()} if base else {})}
+
+
 def combinable(core: Any, conflict: IntentConflict) -> bool:
     """One combined version may settle this clash: where the owner is not asked (``levels``), and
     never for a decision's answer, the notes, the owner's own words or a part one side removed."""
@@ -71,9 +88,8 @@ def settle_combined(core: Any, conflict: IntentConflict) -> bool:
 
         dispatcher = configured(core)
         if dispatcher.available() is not None or not all(
-                _says(dispatcher, KEEPS, "keeps_both", {
-                    "field": n, "ours": v["ours"], "theirs": v["theirs"],
-                    "combined": values.get(n)}) for n, v in conflict.fields.items()):
+                _says(dispatcher, KEEPS, "keeps_both", _keeps_inputs(n, v, values.get(n)))
+                for n, v in conflict.fields.items()):
             return False
     except Exception:  # noqa: BLE001 - no judge, no settling: the owner is asked
         return False
