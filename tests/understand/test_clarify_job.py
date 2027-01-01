@@ -67,7 +67,8 @@ def test_sr131_ex2_one_blocking_choice_the_rest_assumptions(
     core, digest = _asked("let users export their data", answer, repo, engine_standins)
     (asked,) = clarify.gap_questions(core, SESSION)
     assert asked["question"].startswith("Which file")
-    assert [o["label"] for o in asked["options"]][0] == "the second way (Recommended)"   # recommended first
+    # recommended first, and marked
+    assert [o["label"] for o in asked["options"]][0] == "the second way (Recommended)"
     assert [o["description"] for o in asked["options"]][0] == "costs an hour"
     assert not gate.is_closed(repo, SESSION)          # outside the loop no question holds
     assert owner_level(asked["question"]) == []
