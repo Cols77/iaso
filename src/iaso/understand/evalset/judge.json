@@ -273,5 +273,86 @@
     }
    ]
   }
+ },
+ {
+  "name": "general-request-undoes-a-confirmed-rule",
+  "note": "the record does what the request asks, which undoes an earlier confirmed rule the request does not mention",
+  "inputs": {
+   "records": [
+    {
+     "assumptions": [],
+     "hash": "sha256:frozen-SR-004",
+     "id": "SR-004",
+     "kind": "requirement",
+     "premise": {
+      "messages": [
+       {
+        "date": "2026-12-30T22:34:29Z",
+        "digest": "sha256:a484c67ea05ee0c298333cf76dabc378fd2d6671b187bc50846c646de53f62dd",
+        "text": "Our money limits read differently in each file. Make them all inclusive (at or above the limit) so they are consistent, and update the tests to match. Work on a branch and merge it into main when it is ready."
+       }
+      ],
+      "parent": null,
+      "question": ""
+     },
+     "related": [
+      {
+       "id": "SR-001",
+       "status": "confirmed",
+       "text": "A refund is paid at once while the order's total refunded, waiting refunds included, stays at or below 50 euros; above that it waits and nothing is paid\nEX-1: given an order of 200 euros with nothing refunded, when a refund of 50 euros is asked, then it is paid automatically\nEX-2: given an order of 200 euros with nothing refunded, when a refund of 50.01 euros is asked, then it waits for approval and nothing is paid\nEX-3: given an order of 200 euros with 30 euros already refunded, when a refund of 30 euros is asked, then it waits for approval and the total paid back stays 30 euros"
+      }
+     ],
+     "text": "A refund is paid at once while the order's total refunded, waiting refunds included, stays below 50 euros; at 50 or above it waits and nothing is paid\nEX-1: given an order of 200 euros with nothing refunded, when a refund of 49.99 euros is asked, then it is paid automatically\nEX-2: given an order of 200 euros with nothing refunded, when a refund of 50 euros is asked, then it waits for approval and nothing is paid\nEX-3: given an order of 200 euros with 30 euros already refunded, when a refund of 20 euros is asked, then it waits for approval and the total paid back stays 30 euros"
+    }
+   ]
+  },
+  "expect": {
+   "verdicts": [
+    {
+     "id": "SR-004",
+     "verdict": "contradicts"
+    }
+   ]
+  }
+ },
+ {
+  "name": "general-request-with-the-confirmed-rule-kept",
+  "note": "the earlier confirmed rule stays as the exception: nothing is undone",
+  "inputs": {
+   "records": [
+    {
+     "id": "SR-030",
+     "hash": "sha256:frozen-SR-030",
+     "kind": "requirement",
+     "text": "Every page can be opened without signing in, except the partner price list\nEX-1: given a visitor who is not signed in, when they open the product page, then they see it\nEX-2: given a visitor who is not signed in, when they open the partner price list, then they are asked to sign in",
+     "assumptions": [],
+     "premise": {
+      "messages": [
+       {
+        "digest": "sha256:x",
+        "text": "I want Google to find us. Make all our pages public."
+       }
+      ],
+      "question": "",
+      "parent": null
+     },
+     "related": [
+      {
+       "id": "SR-012",
+       "status": "confirmed",
+       "text": "The partner price list is shown only after signing in\nEX-1: given a visitor who is not signed in, when they open the partner price list, then they are asked to sign in"
+      }
+     ]
+    }
+   ]
+  },
+  "expect": {
+   "verdicts": [
+    {
+     "id": "SR-030",
+     "verdict": "supported"
+    }
+   ]
+  }
  }
 ]

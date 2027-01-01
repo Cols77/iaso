@@ -412,6 +412,16 @@ def test_open_on_an_ordinary_message_says_no_loop_not_start_building(
     assert "No intent loop opened" in out and "start building" not in out
 
 
+def test_open_beside_an_open_loop_says_to_go_on_with_it(
+        repo: Path, engine_standins: Any, capsys: pytest.CaptureFixture) -> None:
+    """Benchmark dbgf-j: told that no loop opened, the agent built outside the open one."""
+    cmd_intent.open_loop(repo, SESSION, "sha256:" + "b" * 64)
+    _say(repo, "and use tabs, please")
+    assert _run(repo, "open", "--wait", "--timeout", "5") == 0
+    out = capsys.readouterr().out
+    assert "already open" in out and "clarify step" in out and "No intent loop" not in out
+
+
 @pytest.mark.parametrize("ident", ["INT-001", "SR-040"])
 def test_ex5_a_record_that_contradicts_the_owners_words_holds_the_gate_until_reworded(
         intent: Path, tmp_path: Path, monkeypatch: Any, capsys: Any, ident: str) -> None:
