@@ -179,7 +179,7 @@ class _FakeCaptureApi:
     calls: list = []
 
     @staticmethod
-    def diff_serves(core, sr_ids, paths):
+    def diff_serves(core, sr_ids, paths, message):
         _FakeCaptureApi.calls.append((list(sr_ids), list(paths)))
         return [f"iaso: warning: {sr_ids[0]} may not be served by {paths[0]}"]
 
@@ -199,8 +199,10 @@ def test_diff_serves_warning_never_blocks(repo: Path, write_record, monkeypatch)
     assert code == 0
     assert lines == ["iaso: warning: SR-001 may not be served by app.py"]
     assert _FakeCaptureApi.calls == [(["SR-001"], ["app.py"])]
+    # a message git wrote itself is not read: its change is other commits'
+    assert check_msg(repo, "Merge branch 'x'\n\nSR: SR-001\n") == (0, [])
 
-    def boom(core, sr_ids, paths):
+    def boom(core, sr_ids, paths, message):
         raise RuntimeError("backend down")
 
     monkeypatch.setattr(_FakeCaptureApi, "diff_serves", staticmethod(boom))

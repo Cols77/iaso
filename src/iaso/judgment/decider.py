@@ -446,10 +446,13 @@ class DeciderBackend:
         return record
 
     def _judgment(self, record: JudgmentRecord, name: str, action: str, subject: str,
-                  verdict: str, probability: float | None = None, **extra: Any) -> Judgment:
+                  verdict: str, probability: float | None = None,
+                  confidence: float | None = None, **extra: Any) -> Judgment:
         from iaso.judgment.common import confidence_label
 
         answer = record.answers[name]
+        if confidence is not None:
+            answer = dataclasses.replace(answer, confidence=confidence)
         tier = route(answer.confidence, self.thresholds,
                      resolved_version=record.resolved_version,
                      validated_against=self.validated_against)
@@ -649,6 +652,27 @@ class DeciderBackend:
                               str(answer.answers["contradiction"].value),
                               pair=answer.state_hash)    # which other text it was asked against
 
+    def rule_pair(self, earlier: Record, new: Record) -> Judgment:
+        """What becomes of ``earlier`` once ``new`` is added: both stay (``benign``), they clash
+        (``contradicts``) or one repeats the other (``overlaps``); ``unsure`` in between, which is
+        for the agent alone. ``contradiction`` is written for a message of the owner's: between
+        rules it put a question to the owner for 18 of 38 real new ones, this one for 3."""
+        questions = [("contradiction", RULE_PAIR)]
+        prefix = (f"EARLIER RULE, in force today:\n{_rule(earlier)}\n\n"
+                  f"NEW RULE, about to be added:\n{_rule(new)}\n")
+        if self._kept and (kept := self._kept_judgment(self._request(questions, prefix),
+                                                       new.id)):
+            return kept
+        record = self._ask(questions, prefix, hint=True)
+        p = record.answers["contradiction"].probabilities
+        stay, clash = p.get("both stay", 0.0), p.get("clash", 0.0)
+        verdict, sure = (("benign", stay) if stay >= BOTH_STAY else
+                         ("unsure", stay) if stay >= MAYBE_STAY else
+                         ("contradicts", clash) if clash >= p.get("duplicate", 0.0) else
+                         ("overlaps", 1 - stay))
+        return self._judgment(record, "contradiction", "contradiction", new.id, verdict,
+                              probability=sure, confidence=sure, pair=record.state_hash)
+
     def choose(self, question: str, options: Sequence[str], *, subject: str,
                context: str = "") -> Judgment:
         choices: dict[str, str | None] = {str(o): None for o in list(options)[:254]}
@@ -663,6 +687,26 @@ class DeciderBackend:
                            f"Context:\n{context}\n", hint=action in ("alignment", "ownership"))
         p = float(record.answers["ask"].value)
         return self._judgment(record, "ask", action, subject, "yes" if p >= 0.5 else "no")
+
+
+RULE_PAIR = JudgmentQuestion.choice(
+    "Both rules are for the same product. Once the new rule is added, what should happen to the "
+    "earlier rule?",
+    {"both stay": "they are about different things or different situations, or the new one adds to "
+                  "the earlier one; each still says something the other does not, and both can be "
+                  "followed",
+     "clash": "in some situation the two cannot both be followed: the new rule changes or "
+              "reverses what the earlier rule says",
+     "duplicate": "the new rule already says what the earlier rule says, so keeping the earlier "
+                  "one is pointless"})
+# Both from 108 labelled pairs. On 128 others: under the second, 31 of 58 real ones and 2 of 70
+# false; under the first, 41 and 9.
+BOTH_STAY, MAYBE_STAY = 0.92, 0.8
+
+
+def _rule(record: Record) -> str:
+    return "\n".join([str(record.fields.get("statement") or record.title).strip(), *(
+        f"- given {e.given}, when {e.when}, then {e.then}" for e in record.examples)])
 
 
 def _probability(answer: JudgmentAnswer, verdict: str) -> float:

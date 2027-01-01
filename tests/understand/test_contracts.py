@@ -164,7 +164,7 @@ def test_kinds_maps_the_kinds() -> None:
     from iaso.understand.kinds import KINDS
 
     assert sorted(KINDS) == ["clarify", "issues", "judge", "question", "read", "rewordcheck",
-                             "selfdebug", "testchange", "tidy"]
+                             "selfdebug", "serves", "testchange", "tidy"]
 
 
 def _params(func) -> list[str]:

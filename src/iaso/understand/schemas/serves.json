@@ -1,0 +1,21 @@
+{
+  "id": "serves.v1",
+  "title": "Does a commit work for the rules it names?",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rules"],
+  "properties": {
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label"],
+        "properties": {
+          "id": {"type": "string"},
+          "label": {"type": "string", "enum": ["works for it", "unrelated", "cannot tell"]}
+        }
+      }
+    }
+  }
+}
