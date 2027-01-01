@@ -130,8 +130,8 @@ their revision and three more things:
   is no review.
 - `terms`: words that look like the project's own, with neither a note nor a link. Link each one,
   or leave it when any reader knows it. Settle these too before you start the reviewer.
-- `review`: the file with the reviewer's task. Start `design-brief-reviewer` with that path and
-  nothing else: it holds all the reviewer needs.
+- `review`: the file the reviewer starts from. Start `design-brief-reviewer` with that path and
+  nothing else: it leads to all the reviewer needs, the brief alone first and then the plan.
 
 Save the answer as it comes, `{"revision":"…","findings":[…]}`. Fix every finding in one go,
 then run the same command with `--findings <that answer>`: the next review gets the earlier

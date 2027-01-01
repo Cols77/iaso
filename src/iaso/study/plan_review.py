@@ -97,18 +97,27 @@ def _tests_changed(before: str, after: str, name: str) -> bool:
     return naming(before) != naming(after)
 
 
+def opening(data: Mapping[str, Any], args: Any, second: Path) -> str:
+    """The reviewer's first file. It shows nothing of the plan: the brief is read alone first, as
+    the owner will read it (SR-602)."""
+    return "\n".join([
+        f"# Review of a design brief ({data['intent']})", "", f"- revision: {data['revision']}",
+        f"- brief: {Path(args.preview_file).resolve()}", f"- second part: {second}", "",
+        "Read the brief alone and write down your first-pass answers. Only then open the second "
+        "part: it shows the plan.", ""])
+
+
 def task(core: Any, data: Mapping[str, Any], args: Any, last: Mapping[str, Any]) -> str:
-    """The reviewer's task as one text. ``last`` is the review this one follows: what it was given
-    and what it found; empty for a first review."""
+    """The second file, for after the brief was read alone. ``last`` is the review this one
+    follows: what it was given and what it found; empty for a first review."""
     index = core.index()
     records = [index[r["id"]] for r in data["records"] if r["id"] in index]
     was = {r["id"]: r["hash"] for r in last.get("records", ())}
-    lines = [f"# Review of the plan for {data['intent']}: {index[data['intent']].title}", "",
-             f"- revision: {data['revision']}", f"- brief: {Path(args.preview_file).resolve()}",
+    lines = [f"# The plan for {data['intent']}: {index[data['intent']].title}", "",
              f"- plan: {Path(args.plan_file).resolve()}", ""]
     if last:
-        lines += ["This is a later review. Check each earlier finding, then read what changed and "
-                  "what the change touches. The rest was read before: do not review it again.", "",
+        lines += ["This is a later review. Check each earlier finding, then what changed and what "
+                  "the change touches. The rest was reviewed before: report nothing on it.", "",
                   "## Earlier findings", "",
                   *([f"- {f['level']}: {f['what']}" for f in last["findings"]] or ["None."]), "",
                   *_changes("brief", last["body"], data["body"]),
@@ -163,13 +172,13 @@ def found(loop_path: Path, revision: str, findings: list[dict[str, str]]) -> Non
 
 def forget(loop_path: Path) -> None:
     """SR-308: the ended loop leaves no working file."""
-    for file in (_kept(loop_path), _kept(loop_path).with_suffix(".md")):
-        file.unlink(missing_ok=True)
+    for end in (".json", ".md", ".plan.md"):
+        _kept(loop_path).with_suffix(end).unlink(missing_ok=True)
 
 
 def prepare(core: Any, loop_path: Path, data: Mapping[str, Any], args: Any) -> dict[str, Any]:
     """What ``review-plan`` adds to the bound inputs: ``first`` (to settle before any review),
-    ``terms`` and ``review``, the file holding the reviewer's task."""
+    ``terms`` and ``review``, the file the reviewer starts from."""
     from iaso import levels
 
     root = Path(core.root)
@@ -188,5 +197,7 @@ def prepare(core: Any, loop_path: Path, data: Mapping[str, Any], args: Any) -> d
         text = task(core, {**data, "notes": notes}, args, last)
         files.write_json_atomic(_kept(loop_path), {
             **{k: data[k] for k in ("revision", "body", "plan", "records")}, "notes": notes})
-        task_file.write_text(text, encoding="utf-8")
+        second = task_file.with_suffix(".plan.md")
+        second.write_text(text, encoding="utf-8")
+        task_file.write_text(opening(data, args, second), encoding="utf-8")
     return {**out, "review": str(task_file)}

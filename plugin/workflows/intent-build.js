@@ -88,7 +88,7 @@ if (!tests || !tests.ok) {
 const gate = await agent([
   STATE, '', WORKTREE, '',
   tests.candidate && tests.planArgs
-    ? 'Read the iaso-intent design presentation guide. First read the brief by itself, then check the plan and evidence in the review snapshot at ' + tests.candidate + '; the file its review field names puts each example beside its test. Use the same review turn for both passes.'
+    ? 'Read the iaso-intent design presentation guide. First read the brief by itself, then check the plan and evidence in the review snapshot at ' + tests.candidate + '; after your first pass, the second part of the file its review field names puts each example beside its test. Use the same review turn for both passes.'
     : 'The planning step did not return the review snapshot and its file arguments. Report a refused plan gate and identify the missing handoff. Do not run a plan gate without a reviewed revision.',
   'Write the revision from that snapshot and findings as {revision, findings: [{level, what}]}. Include any material cold-reader defects, open conflicts, unanswered questions and examples without a named acceptance test.',
   'When the brief and plan are ready, iaso intent gate plan --intent ' + intent + ' --findings <file> ' + (tests.planArgs || '') + SESSION,

@@ -38,16 +38,32 @@ def _again(plan, capsys, *, brief=None, tests=None, findings=None):
     if code:
         return code, printed.err
     out = json.loads(printed.out)
-    return out, Path(out["review"]).read_text(encoding="utf-8") if out["review"] else ""
+    return out, _second(out) if out["review"] else ""
+
+
+def _second(out):
+    return Path(out["review"]).with_suffix(".plan.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.sr("SR-602")
 def test_a_first_review_gets_every_example_beside_its_test(plan, capsys):
     out, _ = _inputs(plan, BRIEF, capsys)
-    task = Path(out["review"]).read_text(encoding="utf-8")
-    assert out["revision"] in task and "This is the first review" in task
+    task = _second(out)
+    assert "This is the first review" in task
     shown = task.split("### SR-040/EX-1\n")[1]
     assert "- then: " in shown and "- plan: Exercise both outcomes" in shown
+
+
+@pytest.mark.sr("SR-602")
+def test_the_brief_is_read_alone_before_anything_of_the_plan_is_shown(plan, capsys):
+    out, _ = _inputs(plan, BRIEF, capsys)
+    start = Path(out["review"]).read_text(encoding="utf-8")
+    assert out["revision"] in start and str(plan[2].resolve()) in start
+    assert "Read the brief alone" in start and ".plan.md" in start
+    assert "SR-040" not in start and "Exercise both outcomes" not in start
+    _again(plan, capsys, brief=BRIEF + " Really.",
+           findings={"revision": out["revision"], "findings": []})
+    assert "Read the brief alone" in Path(out["review"]).read_text(encoding="utf-8")
 
 
 @pytest.mark.sr("SR-602")

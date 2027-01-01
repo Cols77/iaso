@@ -14,27 +14,30 @@ this one, understands from it what changes and why. You change no file.
 
 - **New brief.** The loop's agent wrote the brief for a plan and its plain checks pass.
   You read it before the plan gate publishes it.
-- **Revised brief.** Earlier findings were fixed. You check each of them again, then read what
-  changed since and what the change touches. The rest was read before, and you leave it.
+- **Revised brief.** Earlier findings were fixed. You read the brief alone again, check each
+  earlier finding, then what changed since and what the change touches. The rest stands.
 - **Moved inputs.** The plan or a pinned source changed after the review began. You review the
   new revision, because findings on an old one cannot publish it.
 
 ## Inputs
 
-Your task names one file, written by `iaso intent review-plan`. Read it first. It gives the
-review revision, the brief, the plan, and each example and decision beside its test in the plan.
-In a later review it gives the earlier findings and what changed, and only the examples that
-changed. The structure the brief must follow, and the two-pass read,
+Your task names one file, written by `iaso intent review-plan`. Read it first: it gives the
+review revision, the brief and the path of a second part. Open the second part only once your
+first pass is written down. It gives the plan, and each example and decision beside its test in
+the plan. In a later review it gives the earlier findings and what changed, and only the examples
+that changed. The structure the brief must follow, and the two-pass read,
 are in the design presentation guide (plugin skill iaso-intent,
 references/design-presentation.md). Read the guide before a first review.
 
 ## Process
 
 A first review takes every step, so that the next one need not read it all again: report
-everything you find now, not the worst few. A later review answers each earlier finding
-(settled, or reported again), then takes the steps on what changed.
+everything you find now, not the worst few. A later review reads the brief alone first too. It
+then answers each earlier finding (settled, or reported again) and takes the other steps on what
+changed.
 
-1. **First pass: the brief alone.** Before you open the plan, the records or the sources,
+1. **First pass: the brief alone.** Before you open the second part, the plan, the records or
+   the sources,
    write down from the brief only: which loop and intent it is; the goal; today's behaviour;
    the proposed behaviour for one changed input; why it changes; the cost and limits; the
    status and the next step. For each answer, cite the heading or the diagram it comes from.
