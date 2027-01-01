@@ -122,3 +122,19 @@ def test_a_larger_model_waits_for_the_owners_own_pick(
 def test_two_left_at_once_are_not_both_taken_when_they_contradict():
     lines = cmd_clarify.left_lines([(LIMIT, BEST), ("May each refund be approved?", OTHER)])
     assert len(lines) == 3 and lines[-1] == cmd_clarify.ONE_OF_THEM
+
+
+@pytest.mark.sr("SR-223")
+@pytest.mark.parametrize("said", ["whatever works", "either is fine"])
+@pytest.mark.parametrize("best", [f"{BEST} (Recommended)", BEST])
+def test_sr223_ex17_a_gap_left_to_iaso_is_asked_again_only_with_nothing_recommended(
+        repo, hook_input, core, reader, said, best):
+    from iaso.understand import clarify
+
+    files.write_json_atomic(files.session_dir(repo, SESSION) / clarify.GAP_FILE, [
+        {**question(best=BEST), "key": " ".join(LIMIT.lower().split())}])
+    reply(repo, hook_input, said, question(best=best))
+    after = open_core(repo)
+    assert list(_answers(repo))[-1].payload["non_answer"] is True, "no pick of the owner's"
+    assert not [e for e in after.events() if e.kind == "approval"]
+    assert bool(clarify.gap_questions(after, SESSION)) is (best == BEST)
