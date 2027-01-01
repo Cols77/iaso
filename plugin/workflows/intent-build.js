@@ -91,6 +91,7 @@ const gate = await agent([
     ? 'Read the iaso-intent design presentation guide. First read the brief by itself, then check the plan and evidence in the review snapshot at ' + tests.candidate + '; after your first pass, the second part of the file its review field names puts each example beside its test. Use the same review turn for both passes.'
     : 'The planning step did not return the review snapshot and its file arguments. Report a refused plan gate and identify the missing handoff. Do not run a plan gate without a reviewed revision.',
   'Write the revision from that snapshot and findings as {revision, findings: [{level, what}]}. Include any material cold-reader defects, open conflicts, unanswered questions and examples without a named acceptance test.',
+  'The plan gets two reviews at most: after the second the gate passes with what is still open, for the builders. Add owner: "<their exact words>" to a finding only when the plan goes against the owner\'s own words.',
   'When the brief and plan are ready, iaso intent gate plan --intent ' + intent + ' --findings <file> ' + (tests.planArgs || '') + SESSION,
   'If motion would teach a difficult transition, offer iaso study propose --for-preview <slug> at recommended depth video using the owning session. A waiting question or previously offered study does not hold the build. Do not render media in this workflow.',
   'Then report it to the owner band: iaso intent progress --task "plan gate passed" (or "plan gate failed") --done 1 --total 3' + SESSION,
@@ -127,6 +128,7 @@ const buildPrompt = (it, earlier) => [
   STATE, '', WORKTREE, '', QUESTION, '',
   'The whole plan, for context:', planText, '',
   'Build ' + itemText(it) + '. Read its requirement (iaso show ' + (it.sr || '<SR>') + ') and make its acceptance tests pass with the smallest complete change; touch only what this item needs (other agents build other items at once).',
+  'iaso intent status' + SESSION + ' lists what the plan review left open: settle what concerns this item.',
   'Do not run the tests: the next agent does, under the heavy lock.',
   earlier ? '\nThe first build failed. Its tests or review found: ' + earlier + '\nFix exactly that.' : '',
   'Return ok and a finding (what you changed, in plain words).',
