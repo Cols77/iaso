@@ -358,6 +358,8 @@ def test_sr341_a_post_merge_proof_does_not_keep_the_intent_open(
     proof.set_plan(open_core(intent), "SR-040", "see it once main has it", "command", True,
                    post_reason="only main's plugin can show it")
     assert _run(intent, "done", "--intent", "INT-001") == 0
+    said = capsys.readouterr().out
+    assert "still to show after it: SR-040" in said and "every proof shown" not in said
 
 
 @pytest.mark.sr("SR-253")

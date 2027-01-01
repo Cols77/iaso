@@ -57,7 +57,8 @@ Name, as findings:
 
 With a `design`, also:
 - problem-uncovered: a part of the problem the design does nothing about, or the design serves
-  someone else than the owner named;
+  someone else than the owner named. Where the design only still shows something else than the
+  owner answered, `settle` says it all: never name that point here too;
 - no-check: something the design says will be true that neither the design nor a requirement's
   example says how to check;
 - undefined-term, as above, for a word of this project the design uses, also when nobody said
@@ -79,6 +80,11 @@ two or three "options" (the recommended one first). Before you answer, take each
 share, and look for the words that say what happens to what it holds or touches (the photos in a
 deleted album) and whether it can be undone. Where no record and no answer says it, name it as
 `under-specified`, even when everything else is clear.
+
+Then read your `settle` findings again and take out every other finding on the same point: the
+owner would be asked what they already answered. And where the records let someone search, list
+or type something and you named no `detail`, look again: spaces, whole words, an empty field and
+no result are always open until the records say them.
 
 Name only what is really missing or extra,
 and the details; no findings at all is a good answer when there are none. Answer only with the JSON the schema asks for.

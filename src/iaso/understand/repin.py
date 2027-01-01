@@ -100,10 +100,13 @@ class ModelMeaningJudge:
         return self._ask("reword", {"requirement": record, "decisions": decisions,
                                     "diff": change})
 
-    def within_requirement(self, *, requirement: str, path: str, added: str) -> Meaning:
+    def within_requirement(self, *, requirement: str, path: str, added: str,
+                           fault: str = "") -> Meaning:
         """SR-499: is the code a self-fix added to ``path`` inside ``requirement``? Its own
-        question (``agents/within.md``); ``unchanged`` True means it is."""
-        return self._ask("within", {"requirement": requirement, "path": path, "diff": added})
+        question (``agents/within.md``); ``unchanged`` True means it is. ``fault``: what the fix
+        repairs, given for lines added inside old code, where the repair itself is fine."""
+        return self._ask("within", {"requirement": requirement, "path": path, "diff": added,
+                                    **({"fault": fault} if fault else {})})
 
     def _ask(self, prompt: str, inputs: Mapping[str, Any]) -> Meaning:
         from iaso.understand import agents
@@ -189,6 +192,9 @@ def decider_prompt(*, requirement: str, link_id: str, link_kind: str, path: str,
 
 SENTENCE_QUESTION = "Does the change make this sentence of the requirement untrue: \"{}\""
 SENTENCES_MAX = 24      # questions in one request; the others follow in the next one
+# a sentence may start with iaso, a code name or a quote; "e.g.", "i.e.", "etc." and "..." end none
+_SENTENCE_END = re.compile(r"(?<=[.;])\s+(?=[A-Z])"
+                           r"|(?<=\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\betc\.)(?<!\.\.)\s+")
 
 
 def sentences(requirement: str) -> list[str]:
@@ -197,7 +203,7 @@ def sentences(requirement: str) -> list[str]:
              if x.strip()]
     examples = [x for x in lines if re.match(r"(EX|AC)-\d+:|guard ", x)]
     statement = " ".join(x for x in lines if x not in examples)
-    return [s for s in re.split(r"(?<=[.;])\s+(?=[A-Z])", statement) if s] + examples
+    return [s for s in _SENTENCE_END.split(statement) if s] + examples
 
 
 def decider_probability(backend: Any, prompt: str, requirement: str = "") -> float:

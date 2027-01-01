@@ -60,7 +60,7 @@
     },
     "gaps": {
       "type": "array",
-      "description": "Only the gaps that change what gets built, the most important first.",
+      "description": "Only the gaps that change what gets built, the most important first. Each one is asked, also when one suggestion is clearly better supported.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -95,10 +95,6 @@
               "type": "string"
             },
             "description": "One line per suggestion, parallel to suggestions: what picking it means."
-          },
-          "blocking": {
-            "type": "boolean",
-            "description": "true only when no suggestion is better supported by the conversation, the records and the code AND a wrong pick is costly to undo."
           },
           "diagram": {
             "type": "boolean",
