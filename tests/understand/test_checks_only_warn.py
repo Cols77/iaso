@@ -5,6 +5,7 @@ stage keeps the name of what it was let through with."""
 # ruff: noqa: F811 - fixtures imported from the sibling test modules
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 import pytest
@@ -98,6 +99,44 @@ def test_the_clarify_hint_lists_every_point_uncut_and_the_gate_passes(
                                    for n, (q, best) in enumerate(SEVEN, 1)]
     assert said[at + 8] == "  8. Write into the records that an evaluator checks it"
     assert "gate.coverage" in _loop(intent)["stages"]["clarify"]["let_through"]
+
+
+def test_the_questions_hint_lists_every_open_question(
+        intent: Path, models, warns: None, tmp_path: Path, monkeypatch, capsys) -> None:
+    """The recipe clear-task only warns here too."""
+    models.script["coverage"] = {"findings": []}
+    monkeypatch.setattr(cmd_intent, "_questions_open", lambda *_a: [q for q, _ in SEVEN])
+    capsys.readouterr()
+    assert _clarify(intent, tmp_path) == 0
+    said = capsys.readouterr().err
+    assert "7 question(s) on the records stay open. Settle each yourself" in said
+    assert all(f"\n  {n}. {q}\n" in said for n, (q, _) in enumerate(SEVEN, 1))
+
+
+def test_no_hint_joins_its_points_itself_where_the_width_would_cut_them() -> None:
+    """The rule for every check: several points go in ``points``, which is never cut. A join over
+    a slice is a caller that says itself how many there are (``turn.regression``)."""
+    callers, joined = 0, []
+    for file in Path(levels.__file__).parent.rglob("*.py"):
+        for call in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+            name = getattr(call, "func", None)
+            if getattr(name, "attr", getattr(name, "id", "")) not in ("stop", "_holds"):
+                continue
+            hint = [k.value for k in call.keywords if k.arg == "hint"] + (
+                call.args[6:7] if "_holds" in ast.unparse(name) else [])
+            callers += bool(hint)
+            joined += [f"{file.name}:{j.lineno}" for h in hint for j in ast.walk(h)
+                       if isinstance(j, ast.Call) and getattr(j.func, "attr", "") == "join"
+                       and not isinstance(getattr(j.args[0], "slice", None), ast.Slice)]
+    assert callers > 15 and not joined
+
+
+def test_a_reason_of_many_lines_says_how_many_the_cut_left_out(repo: Path, warns: None) -> None:
+    levels.stop("merge.records", "\n".join(f"SR-{n:03d} is broken. " * 4 for n in range(9)), repo)
+    said, = levels.hints(repo)
+    assert said.count("is broken") == 16 and said.endswith("(5 more lines not shown)")
+    assert levels.by_record(["SR-011/EX-1", "SR-011/EX-2", "INT-002/A-1"]) == [
+        "SR-011: EX-1, EX-2", "INT-002: A-1"]
 
 
 @pytest.mark.parametrize("profile", ["trial", "landing"])

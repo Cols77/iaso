@@ -849,6 +849,7 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     enough = bool(candidate) and plan_review.rounds(path) >= plan_review.ROUNDS
     if enough:
         blocking, still_open = _against_their_words(core, path, data, blocking)
+    high = [f["what"] for f in blocking if f["level"] == "high"]
     if blocking and _holds(
             core, path, data, "gate.findings",
             f"the {args.stage} gate: {len(blocking)} finding(s) to fix",
@@ -856,8 +857,8 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
              + ("go against the owner's words" if enough else "remain")
              + "; fix them and judge again",
              *(f"  {f['level']}: {f['what']}" for f in blocking)],
-            f"{len(blocking)} of your own findings are above low; fix them as you go: "
-            + "; ".join(f["what"] for f in blocking)):
+            f"{len(blocking)} of your own findings are above low; fix them as you go. All are in "
+            f"{args.findings}" + (", the high ones:" if high else ""), high):
         if candidate and candidate["revision"] != (data.get("presentation") or {}).get("revision"):
             data["stages"]["plan"] = {"state": "open"}
             save(path, data)
@@ -874,7 +875,7 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
             [f"iaso: the {args.stage} gate does not pass: {len(held)} question(s) on "
              f"{args.intent}'s records wait for the owner's answer:", *(f"  {k}" for k in held)],
             f"{len(held)} question(s) on the records stay open. Settle each yourself and note "
-            "your choice in one line: " + "; ".join(held)):
+            "your choice in one line:", held):
         return EXIT_FINDINGS
     if _against_the_owner(core, path, data, args.intent, args.stage) \
             or _held_earlier(core, path, data, args.intent, STAGES[:STAGES.index(args.stage)]) \
@@ -1115,11 +1116,13 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
     """SR-571: whether the plan gate holds. A plain check names each example of the intent's
     requirements the plan gives no acceptance test; then one judge run names plan items beyond
     the records or the owner's words, each an owner question."""
+    from iaso import levels
     from iaso.understand import verification
 
-    for check, why, hint in verification.holds(core, args.intent, data, path.parent.parent.name):
+    for check, why, hint, points in verification.holds(
+            core, args.intent, data, path.parent.parent.name):
         if _holds(core, path, data, check, "the plan gate: the verification plan is not agreed",
-                  ["iaso: the plan gate does not pass: " + "; ".join(why)], hint):
+                  ["iaso: the plan gate does not pass: " + "; ".join(why)], hint, points):
             return True
     if not args.plan_file:
         return False
@@ -1132,10 +1135,9 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
                        f"the plan gate: {len(bare)} example(s) without an acceptance test",
                        ["iaso: the plan gate does not pass: these examples have no acceptance "
                         "test in the plan: " + ", ".join(bare)],
-                       "these examples have no test in the plan: " + ", ".join(bare)):
+                       f"{len(bare)} example(s) have no test in the plan:",
+                       levels.by_record(bare)):
         return True
-    from iaso import levels
-
     if levels.off("gate.scope", core.root):
         return False
     found = _stage_judge(core, args, path, data, kind="planscope", extra={"plan": plan})
@@ -1146,8 +1148,8 @@ def _plan_checks(core: Any, args: argparse.Namespace, path: Path, data: dict[str
          "owner's words. Ask the owner these in ONE question-tool call (recommendation first), "
          "then fix the plan or the records and judge again:",
          *(_as_question({**f, "kind": ""}) for f in found)],
-        "the plan does more than the records say; drop each or add it to them: "
-        + "; ".join(str(f.get("what")) for f in found))
+        "the plan does more than the records say; drop each or add it to them:",
+        [str(f.get("what")) for f in found])
 
 
 def _critic(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> None:
@@ -1290,7 +1292,8 @@ def _disagreeing(core: Any, path: Path, data: dict[str, Any], intent: str, stage
     if not _holds(core, path, data, "gate.disagreement", f"the {stage} gate: two models disagree",
                   [f"iaso: the {stage} gate does not pass: two models disagree on {records}; the "
                    "owner is asked which verdict stands (edits go on meanwhile)"],
-                  f"two models judge {records} differently; the newer verdict stands"):
+                  "two models judge these records differently; the newer verdict stands:",
+                  [r for r, _, _ in found]):
         return False
     session = path.parent.parent.name
     for record, action, (a, b) in found:
@@ -1320,8 +1323,8 @@ def _against_the_owner(core: Any, path: Path, data: dict[str, Any], intent: str,
         [f"iaso: the {stage} gate does not pass: the owner's words contradict {len(found)} "
          "record(s). Reword each to agree with them, then judge again:",
          *(f"  {i}: {why}" for i, why in found.items())],
-        "the owner's words contradict these; reword each to agree with them: "
-        + "; ".join(f"{i} ({why})" for i, why in found.items()))
+        "the owner's words contradict these; reword each to agree with them:",
+        [f"{i} ({why})" for i, why in found.items()])
 
 
 def _held_earlier(core: Any, path: Path, data: dict[str, Any], intent: str,
@@ -1340,7 +1343,7 @@ def _held_earlier(core: Any, path: Path, data: dict[str, Any], intent: str,
                 f"the {stage} gate: {len(held)} question(s) to answer",
                 [f"iaso: the re-run {stage} gate does not pass: {len(held)} question(s) on "
                  f"{intent}'s records wait for the owner's answer"],
-                f"{len(held)} question(s) on the records stay open: {'; '.join(held)}"):
+                f"{len(held)} question(s) on the records stay open:", held):
             return True
         verdicts: list[dict[str, Any]] = []
         if _disagreeing(core, path, data, intent, stage) or (
@@ -1475,8 +1478,8 @@ def _contradictions(core: Any, intent: str, path: Path, data: dict[str, Any],
                                               item["kind"], item["why"]))
     return _holds(core, path, data, "gate.contradiction",
                   "the clarify gate: a contradicted record to settle", lines,
-                  "these pull against live records; settle each from the owner's newest words: "
-                  + "; ".join(f"{i['new']} and {i['old']}" for i in found))
+                  "these pull against live records; settle each from the owner's newest words:",
+                  [f"{i['new']} and {i['old']}" for i in found])
 
 
 def _study_hint(root: Path, path: Path, data: Mapping[str, Any]) -> None:
@@ -1595,7 +1598,9 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
         owed.pop("gate.proof")
         let_through.append("proof (skipped)")
     for check, rows in owed.items():
-        if rows and levels.stop(check, "\n".join(rows), root, hint="; ".join(rows)):
+        if rows and levels.stop(check, "\n".join(rows), root,
+                                hint=f"{args.intent} is done with {len(rows)} thing(s) open:",
+                                points=rows):
             missing += rows
         elif rows:
             let_through.append(check)
