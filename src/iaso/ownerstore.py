@@ -333,7 +333,7 @@ def counted(root: Path | str, entries: Iterable[Any]) -> Iterator[Any]:
             name = getattr(entry, "name", "")
             tip = remote_tip(root) if tip is None else tip
             if on_remote(root, name, entry, tip) or (
-                    entry.kind in signing.SIGNED and signing.vouched(root, name, entry)):
+                    signing.signable(entry) and signing.vouched(root, name, entry)):
                 yield entry
 
 
