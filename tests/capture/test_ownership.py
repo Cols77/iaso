@@ -3,7 +3,10 @@ test nodes: proposals only, never a written link (R12.3; sp2 10.1, SR-044)."""
 
 from __future__ import annotations
 
+import json
+import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from capture_helpers import record_text, tree_bytes
@@ -78,14 +81,35 @@ def test_no_clear_lead_reports_no_judgments(calc: Path, write_record) -> None:
     assert "no judgments available" in proposal.line
 
 
-def test_diff_not_serving_a_claimed_sr_warns(calc: Path) -> None:
-    backend = FakeBackend({("ownership", "SR-004"): ("no", 0.95)})
-    lines = diff_serves(open_core(calc), ["SR-004"], ["src/app/report.py"], backend=backend)
-    assert lines == ["iaso: warning: SR-004 may not be served by src/app/report.py"]
-    [unavailable] = diff_serves(open_core(calc), ["SR-004"], ["src/app/report.py"])
-    assert unavailable.startswith("iaso: judging unavailable:")  # no judge, no rule
-    sure = FakeBackend({("ownership", "SR-004"): ("yes", 0.95)})
-    assert diff_serves(open_core(calc), ["SR-004"], ["src/app/report.py"], backend=sure) == []
+def test_diff_not_serving_a_claimed_sr_warns(calc: Path, monkeypatch) -> None:
+    from iaso.understand import dispatch, jobs, serves
+
+    gap: list[str | None] = [None]
+    monkeypatch.setenv("IASO_SESSION_ID", "s1")
+    monkeypatch.setattr(dispatch, "configured", lambda core, **kw: SimpleNamespace(
+        available=lambda: gap[0], run=None))        # no model is asked while the commit waits
+    (calc / "src" / "app" / "report.py").write_text("PAGE = 1\n", encoding="utf-8")
+    (calc / ".env").write_text("KEY=hidden\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-f", "src/app/report.py", ".env"], cwd=calc, check=True)
+    core = open_core(calc)
+    asked = (core, ["SR-004"], ["src/app/report.py", ".env"])
+    gap[0] = "claude is not installed"
+    assert diff_serves(*asked) == ["iaso: judging unavailable: claude is not installed"]
+    assert jobs.queued(calc, "s1") == []
+    gap[0] = None
+    assert diff_serves(*asked, "Add a page\n\nSR: SR-004\n") == []
+    (job,) = jobs.queued(calc, "s1")
+    commit = job.inputs["commit"]
+    assert commit["message"].startswith("Add a page") and "+PAGE = 1" in commit["change"]
+    assert "hidden" not in commit["change"] and "report.py" in commit["files"]
+    notes = calc / ".iaso" / "session" / "s1" / "agent_notes.json"
+    for label in ("works for it", "cannot tell"):       # no doubt is turned into a warning
+        serves.apply(core, job, {"rules": [{"id": "SR-004", "label": label}]})
+    assert not notes.exists()
+    serves.apply(core, job, {"rules": [{"id": "SR-004", "label": "unrelated"},
+                                       {"id": "SR-999", "label": "unrelated"}]})
+    (line,) = json.loads(notes.read_text(encoding="utf-8"))
+    assert '"Add a page" names SR-004 but' in line and "SR-999" not in line
 
 
 def test_bare_test_file_gets_a_proposed_node(calc: Path, capsys) -> None:

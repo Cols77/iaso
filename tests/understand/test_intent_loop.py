@@ -43,6 +43,23 @@ def _run(repo: Path, *argv: str) -> int:
     return cmd_intent.run("intent", [*argv, "--root", str(repo), "--session", SESSION])
 
 
+@pytest.mark.sr("SR-223")
+@pytest.mark.parametrize("words", ["claude plugin update iaso@iaso",
+                                   "are there anything to merge on main?"])
+def test_sr223_ex7_words_that_change_nothing_open_no_loop_and_ask_nothing(
+        repo: Path, engine_standins: Any, capsys: pytest.CaptureFixture, words: str) -> None:
+    from iaso.understand import worker
+
+    engine_standins.dispatcher.script = {"clarify": {"intent": "no", "gap": False, "gaps": []}}
+    _say(repo, "/iaso intent " + words)
+    worker.run_once(open_core(repo), SESSION)
+    capsys.readouterr()
+    assert _run(repo, "open", "--wait", "--timeout", "5") == 0
+    said = capsys.readouterr().out
+    assert cmd_intent.NO_CHANGE in said and "question tool" not in said
+    assert not list(cmd_intent.loops(repo, SESSION))
+
+
 def _findings(tmp_path: Path, *levels: str) -> str:
     path = tmp_path / "findings.json"
     path.write_text(json.dumps([{"level": lv, "what": f"a {lv} finding"} for lv in levels]))

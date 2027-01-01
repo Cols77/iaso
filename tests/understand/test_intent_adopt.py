@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from conftest import git
 
 from iaso.understand import cmd_intent, files, gate
+from understand.test_read_job import int_text
 
 pytestmark = pytest.mark.sr("SR-302")
 
@@ -87,7 +89,7 @@ def test_ex1_tasks_and_progress_fields_carry_over_verbatim(repo: Path) -> None:
 
 
 def test_a_worktree_gate_names_the_loop_left_in_main_and_adopt_takes_an_unclaimed_one(
-        repo: Path, tmp_path: Path) -> None:
+        repo: Path, tmp_path: Path, write_record: Callable[..., Path]) -> None:
     """A loop opened in main's checkout holds no intent yet: the worktree's gate says where it
     is and how to take it, adopt matches it by the intent, and the owner's answers follow."""
     old = cmd_intent.open_loop(repo, OLD, DIGEST)
@@ -97,6 +99,7 @@ def test_a_worktree_gate_names_the_loop_left_in_main_and_adopt_takes_an_unclaime
         cmd_intent._find(wt, NEW, "INT-001")
     from iaso.api import open_core
 
+    write_record(wt, int_text(1))
     open_core(repo).log_append("events", "question-answer", {"session": OLD, "question": "q?"})
     assert _adopt(wt, "--intent", "INT-001") == 0
     assert files.read_json(cmd_intent.loop_path(wt, NEW, DIGEST))["intent"] == "INT-001"
@@ -104,6 +107,28 @@ def test_a_worktree_gate_names_the_loop_left_in_main_and_adopt_takes_an_unclaime
     answers = [e.payload["session"] for e in open_core(wt).events()
                if e.kind == "question-answer"]
     assert answers == [OLD]   # read through the other checkouts, never copied under the new session
+
+
+def test_a_take_over_under_an_id_no_record_has_changes_nothing(
+        repo: Path, capsys: pytest.CaptureFixture) -> None:
+    """Live, 2027-01-01: the agent guessed INT-001 before its capture made INT-002, and no gate
+    ran again."""
+    old = cmd_intent.open_loop(repo, OLD, DIGEST)
+    before = old.read_text(encoding="utf-8")
+    assert _adopt(repo, "--intent", "INT-001") == 1
+    assert "no record INT-001" in capsys.readouterr().err
+    assert old.read_text(encoding="utf-8") == before
+    assert _adopt(repo) == 0
+
+
+def test_a_loop_on_an_id_no_record_has_goes_on_with_the_captured_intent(
+        repo: Path, write_record: Callable[..., Path]) -> None:
+    _opened(repo)     # on INT-001, which no record has
+    write_record(repo, int_text(2))
+    assert cmd_intent._find(repo, OLD, "INT-002")[1]["intent"] == "INT-002"
+    write_record(repo, int_text(1))      # a real one: it stays the loop's
+    with pytest.raises(LookupError, match="this session's loop is on INT-001"):
+        cmd_intent._find(repo, OLD, "INT-002")
 
 
 @pytest.mark.sr("SR-291")
