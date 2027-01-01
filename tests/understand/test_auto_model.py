@@ -1,6 +1,7 @@
-"""SR-248, DEC-141: the judge model approves (by: auto-model) only after a question round, when
-it says the intent is clear; its confidence is logged and never compared to a bar, the owner's
-switch is not needed, and an intent is approved like any record. Without a round, nothing."""
+"""SR-248, DEC-141: after a question round the judge model approves (by: auto-model) when it says
+the intent is clear; its confidence is logged and never compared to a bar, the owner's switch is
+not needed, and an intent is approved like any record. Without a round it approves only with the
+switch on (``test_cascade_fast_track``)."""
 
 from __future__ import annotations
 
@@ -56,7 +57,7 @@ def approvals(core) -> list:
 
 def test_ex2_without_a_round_nothing_is_approved_and_an_intent_is_after_one(
         world: Path) -> None:  # noqa: F811
-    core, _ = judged(world, ("INT-001", "supported", 0.95), round_=False)
+    core, _ = judged(world, ("INT-001", "supported", 0.95), on=False, round_=False)
     assert core.status(["INT-001"])["INT-001"].confirmation == "proposed"
     assert not approvals(core)
     core, _ = judged(world, ("INT-001", "supported", 0.95), on=False)
@@ -228,15 +229,6 @@ def test_ex1_a_supported_requirement_is_confirmed_by_the_model_and_listed(
     assert _confirmations(core, None, told) == ()   # said once
 
 
-def test_ex2_an_intent_is_never_confirmed_by_a_model_verdict(world: Path) -> None:  # noqa: F811
-    """A model verdict alone never confirms an intent: without a question round it stays
-    proposed and no approval is written (after a round, like any record: SR-248)."""
-    for owner_switch in (True, False):
-        core, _ = judged(world, ("INT-001", "supported", 0.95), on=owner_switch, round_=False)
-        assert core.status(["INT-001"])["INT-001"].confirmation == "proposed"
-        assert not approvals(core)
-
-
 def test_ex3_a_quote_only_decision_stays_proposed(world: Path, write_record) -> None:  # noqa: F811
     write_record(world, intent_text(2, "no prompt names this", "Something else"))
     write_record(world, decision_text(1, "Which cache?", "none", intent=2))
@@ -257,12 +249,3 @@ def test_ex5_below_the_owners_floor_the_verdict_is_logged_and_confirms_nothing(
     assert core.status(["SR-001"])["SR-001"].confirmation == "proposed"
     assert not approvals(core)
     assert [e.payload["verdict"] for e in core.events() if e.kind == "verdict"] == ["supported"]
-
-
-def test_ex6_without_the_owners_switch_nothing_is_confirmed(world: Path) -> None:  # noqa: F811
-    """No switch is needed (SR-248), but nothing is confirmed without a question round,
-    whatever the confidence and whether or not the switch is on."""
-    for owner_switch in (False, True):
-        core, _ = judged(world, ("SR-001", "supported", 0.99), on=owner_switch, round_=False)
-        assert core.status(["SR-001"])["SR-001"].confirmation == "proposed"
-        assert not approvals(core)
