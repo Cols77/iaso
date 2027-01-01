@@ -118,7 +118,7 @@ def budget_chars(config: Any, kind: str, budget_tokens: int | None = None) -> in
         return int(budget_tokens) * CHARS_PER_TOKEN
     hooks = getattr(config, "hooks", None)
     if kind == "prompt":
-        return int(getattr(hooks, "prompt_tokens", 200)) * CHARS_PER_TOKEN
+        return int(getattr(hooks, "prompt_tokens", 500)) * CHARS_PER_TOKEN
     if kind == "stop":
         return int(getattr(hooks, "stop_tokens", 150)) * CHARS_PER_TOKEN
     return None
