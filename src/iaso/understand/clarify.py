@@ -502,11 +502,13 @@ def store_gap_questions(root: Path, session: str, digest: str,
 
 
 def gap_questions(core: Any, session: str) -> list[dict[str, Any]]:
-    """SR-223 EX-15: the stored gap questions the owner has not answered yet."""
+    """SR-223 EX-15: the stored gap questions the owner has not answered yet. One they left to
+    iaso ("whatever works", EX-17) is settled by the recommended option it logged as ``left``."""
     raw = files.read_json(files.session_dir(Path(core.root), session) / GAP_FILE)
     said = {" ".join(str(e.payload.get("question") or "").lower().replace(
         "(recommended)", "").split()) for e in core.events() if e.kind == "question-answer"
-        and e.payload.get("session") == session and not e.payload.get("non_answer")}
+        and e.payload.get("session") == session
+        and (e.payload.get("left") or not e.payload.get("non_answer"))}
     return [dict(r) for r in raw if isinstance(r, Mapping) and r.get("key") not in said] \
         if isinstance(raw, list) else []
 
