@@ -509,12 +509,15 @@ def _write(root: Path | str, row: dict[str, object]) -> None:
 
 
 def notice(root: Path | str) -> str:
-    """The one line that tells the agent to decide by itself, where the owner is not asked."""
+    """The one line that tells the agent to decide by itself, where the owner is not asked, and
+    the one case where it asks them all the same (SR-706)."""
     if level("ask.judge", root) == BLOCK:
         return ""
-    return ("iaso: checks only warn here (iaso levels lists them): ask the owner nothing iaso "
-            "does not print as a question; decide yourself and note the choice in one line of "
-            "your reply")
+    return ("iaso: checks only warn here (iaso levels lists them): when the request and something "
+            "the owner decided earlier can't both hold as they are written, and the request "
+            "doesn't say which counts, ask the owner one question before you build; don't choose "
+            "or make the exception yourself. Otherwise ask nothing iaso does not print as a "
+            "question: decide yourself and note the choice in one line of your reply")
 
 
 def asked(lines: Iterable[str], models: str = "") -> dict[str, str]:
