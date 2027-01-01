@@ -74,8 +74,9 @@ def check(root: Path, body: str, what: str = "design presentation") -> None:
     if what != "sketch" and not re.search(r"^## (?:" + "|".join(SECTIONS) + ")", body, re.M):
         return
     named = dict.fromkeys(_RECORD.findall(body)) if what == "sketch" else ()
-    found = "; ".join([*problems(root, body), *(
-        f"it names {r}: say what that is in the owner's words" for r in named)])     # SR-635
-    if found and levels.stop("gate.form", f"the {what} is refused: {found}", root,
-                             hint=f"the {what} is published as it is, but {found}"):
+    faults = [*problems(root, body), *(
+        f"it names {r}: say what that is in the owner's words" for r in named)]     # SR-635
+    found = "; ".join(faults)
+    if found and levels.stop("gate.form", f"the {what} is refused: {found}", root, points=faults,
+                             hint=f"the {what} is published as it is, but:"):
         raise ValueError(f"the {what} is refused: {found}")
