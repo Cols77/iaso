@@ -49,7 +49,8 @@ Discipline:
   question, and approves nothing.
 - The owner's go (they type "go" or "ok") ends the exploring questions (iaso-records).
 - Outside an intent loop or an accepted spec session, never ask in your own words about the
-  owner's intent; iaso's judge asks, through the question tool.
+  owner's intent; iaso's judge asks, through the question tool. The one exception: a request
+  that can't hold together with an earlier decision and doesn't say which counts.
 - When the ponytail plugin is present, use its guidance while clarifying to push back on
   more than is needed; without it, the judges still check for over-reach.
 - Any other quick question (which of two files, a name, now or later) goes to the owner with
