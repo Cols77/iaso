@@ -530,7 +530,8 @@ def guided_question(record: Any, root: Any) -> str | None:
     shown = "\n".join("    " + line for line in lines[:CHECK_LINES]) + more
     why = f"Why it matters: {guided['why']}\n" if guided.get("why") else ""
     return (f"Check {record.title} yourself. In another terminal, run:\n\n"
-            f"    bash {shlex.quote(str(Path(root) / where))}\n\n"
+            # from its own checkout: the script tests the one it is run in (report-746f4d33)
+            f"    cd {shlex.quote(str(root))} && bash {shlex.quote(str(Path(root) / where))}\n\n"
             f"Working looks like: {guided.get('expect')}\n"
             f"It failed if: {guided.get('failure')}\n{why}It proves: {record.id}\n\n"
             f"The script it runs:\n\n{shown}\n\n"

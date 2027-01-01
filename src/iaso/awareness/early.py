@@ -256,6 +256,8 @@ def open_unjudged(core: Any, *, backend: Any = None) -> list[dict[str, Any]]:
     me = gitfiles.current(core.root)
     my_branch = (me.branch or "") if me is not None else ""
     judge = _backend(core, backend)
+    common = gitfiles.common_dir(core.root)
+    branches = gitfiles.branch_tips(common) if common is not None else {}
     kept: list[dict[str, Any]] = []
     for item in items:
         record_id, other = str(item["record"]), str(item.get("other") or "")
@@ -265,6 +267,8 @@ def open_unjudged(core: Any, *, backend: Any = None) -> list[dict[str, Any]]:
         same = record is not None and (
             str(item.get("on") or "") == my_branch
             or inflight.record_entry(record)["text"] == _clip(ours))
+        if not same and branches and item.get("on") and item["on"] not in branches:
+            continue        # report-49645087: its branch is gone and this one never took it in
         if same:
             if record_id in retired or (other and other in retired):
                 continue
@@ -533,10 +537,11 @@ def check_live(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (),
 
 def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (),
                     backend: Any = None, limit: int = LIVE_LIMIT,
-                    note: bool = False) -> list[tuple[str, bool]]:
+                    note: bool = False, keep: bool = False) -> list[tuple[str, bool]]:
     """``check_live`` with, per line, whether the verdict is confident (judge above its bar).
-    ``note`` (capture): a pair the judge could not answer on is kept (``note_unjudged``), and a
-    clash or an overlap is given as the question to ask (SR-569)."""
+    ``keep`` (merge check): a pair the judge could not answer on is kept (``note_unjudged``).
+    ``note`` (capture): the same, and a clash or an overlap is given as the question to ask
+    (SR-569)."""
     try:
         from iaso import query
 
@@ -566,7 +571,7 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
                 elif could_not_judge(why):
                     # the judge could not run: say so, never claim a change it did not find
                     out.append((f"iaso: {why}: {new_id} not checked against {old_id}", False))
-                    if note:
+                    if note or keep:
                         note_unjudged(core, record=new_id, title=new.title,
                                       ours=inflight.record_entry(new)["text"],
                                       theirs=inflight.record_entry(index[old_id])["text"],

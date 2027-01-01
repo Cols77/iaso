@@ -349,8 +349,10 @@ def merge(core: Any, ctx: Mapping[str, Any]) -> list[Line]:
     out += drift_lines(report)
     out += owner_lines(report)
     out += hold_lines(report, "the default branch")
+    # report-572e7585: a failing test is named whatever else holds (a stale link exits 1)
     if (report.into_default and report.exit == 5) or (
-            report.preview and verification_holds(report.verification)):
+            (report.preview or (report.into_default and report.exit))
+            and verification_holds(report.verification)):
         out += [x for x in _verification_lines(report, failing_line) if not x.startswith(_INFO)]
     if report.intent_conflicts:
         from iaso.present.owner_text import CONFLICTS_HEADER

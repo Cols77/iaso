@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from awareness.gitrepo import run_git as git
 from awareness.scenario import new_requirement, setup
 from iaso.contracts import Judgment
 from iaso.judgment import JudgmentUnavailable
@@ -149,3 +150,37 @@ def test_json_lists_the_unjudged_pairs(tmp_path: Path,
     main, _other, mine = _opposite_asks(tmp_path, Down())
     data = json.loads(_conflicts(main, capsys, "--json"))
     assert [(u["record"], u["branch"]) for u in data["unjudged"]] == [(mine, "feat-x")]
+
+
+def test_a_pair_the_merge_check_could_not_judge_is_kept_for_later(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """report-ad0fa55d: the merge passed and nothing said afterwards that the pair was open."""
+    from iaso.api import open_core
+    from iaso.boundary import premerge
+
+    main, _other = setup(tmp_path)
+    result = new_requirement(main, "relay checks none",
+                             "A relay pins no stated record, never every stated record.",
+                             backend=Up("benign"))
+    [mine] = [i for i in result.written if i.startswith("SR-")]
+    core = open_core(main)
+    monkeypatch.setattr("iaso.judgment.get_backend", lambda core, hook: Down())
+    monkeypatch.setattr(premerge, "_reworded", lambda *a: [mine])
+    assert premerge._contradictions(core, "HEAD", [], core.index()) == (
+        [], [], owner_text.PREMERGE_NOT_JUDGED)
+    out = _conflicts(main, capsys)
+    assert mine in out and "never judged" in out
+
+
+def test_a_pair_of_a_branch_that_is_gone_is_dropped(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """report-49645087: a record that only ever lived on a deleted branch was listed for good."""
+    main, other = setup(tmp_path)
+    new_requirement(other, "relay checks none",
+                    "A relay pins no stated record, never every stated record.", backend=Down())
+    assert "never judged" in _conflicts(main, capsys)
+    branch = "feat-x"
+    git(main, "worktree", "remove", "--force", str(other))
+    git(main, "branch", "-D", branch)
+    assert "never judged" not in _conflicts(main, capsys)

@@ -165,6 +165,18 @@ def test_capture_never_fails_on_an_inflight_error(tmp_path: Path,
     assert any("not checked" in line for line in result.lines)
 
 
+def test_an_open_conflict_shows_no_version_as_chosen(tmp_path: Path) -> None:
+    """report-f5491971: this branch's version read as the owner's choice before any answer."""
+    from iaso.explain import explain_lines
+
+    main, other = setup(tmp_path)
+    change(other, "A relay pins the stated group, named by its title.")
+    change(main, "A relay pins only the records the owner's words affirm.")
+    [dec] = _decisions(main)
+    shown = "\n".join(explain_lines(open_core(main), dec.id)[0])
+    assert "chosen: nobody chose yet; on file until then: main's version" in shown
+
+
 def test_same_version_on_both_branches_asks_nothing(tmp_path: Path) -> None:
     main, other = setup(tmp_path)
     change(other, "A relay pins the stated group.")

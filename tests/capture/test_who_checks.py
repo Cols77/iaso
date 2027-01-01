@@ -60,7 +60,7 @@ def test_ex10_the_owner_is_given_the_full_command_what_it_shows_why_and_the_requ
     proof.set_guided(open_core(root), "SR-001", SCRIPT, "it prints thing", "nothing prints",
                      why="only your eyes can tell whether the colours are right")
     question = proof.ask(open_core(root), "SR-001", "s")["questions"][0]["question"]
-    assert f"bash {shlex.quote(str(root / SCRIPT))}" in question   # the absolute path
+    assert f"cd {shlex.quote(str(root))} && bash {shlex.quote(str(root / SCRIPT))}" in question
     assert "it prints thing" in question and "nothing prints" in question
     assert "only your eyes can tell whether the colours are right" in question
     assert "SR-001" in question

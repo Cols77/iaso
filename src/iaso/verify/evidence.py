@@ -24,12 +24,16 @@ from iaso import gitrun
 from iaso.contracts import NodeEvidence
 from iaso.normalize import canonical_json, file_digest, sha256_bytes
 
-INDEX_VERSION = 9  # 3: a full run must collect cleanly to count; 4: its failures are kept;
+INDEX_VERSION = 10  # 3: a full run must collect cleanly to count; 4: its failures are kept;
 # 5: a regression is kept until a pass on the test body that passed before it ("regressed");
 # 6: the cursor is the entry names applied (one file per entry, SP6 6.3), not a byte offset;
 # 7: a run's commit ("head") is kept, so a hidden regression names the body that passed;
 # 8: an interrupted run's "failed to collect" marks are dropped (report-48447765)
 # 9: hashes of slim test runs are stored in base64 (SR-454); an older build read them raw
+# 10: a broken run opens no regression (BROKEN_RUN)
+# A run this large with most of its tests failing tells of the machine, not of each test
+# (report-0a26c432). shortcut: a count, not a cause; a real break this wide still holds as failing
+BROKEN_RUN = 100
 PASS_OUTCOMES = frozenset({"passed", "flaky"})
 GOOD_OUTCOMES = frozenset({"passed", "flaky", "skipped", "xfailed"})
 # pytest's own word that it could not start the session: 3 internal error, 4 usage error (a
@@ -158,16 +162,18 @@ def learn_scale(index: dict[str, Any], payload: Mapping[str, Any]) -> None:
     index["scale_run"] = run_id
 
 
-def _track_regression(entry: dict[str, Any], rec: Mapping[str, Any]) -> None:
+def _track_regression(entry: dict[str, Any], rec: Mapping[str, Any],
+                      broken: bool = False) -> None:
     """Keep ``entry["regressed"]`` from a regression (a failure after a recorded pass) until a
     pass on the same test body as the pass before it. A pass or skip after the test body
     changed does not resolve it: it is marked ``masked_by`` that run, so a test rewritten to
-    pass never erases a regression of a confirmed example (``Verify.masked_regressions``)."""
+    pass never erases a regression of a confirmed example (``Verify.masked_regressions``).
+    A ``broken`` run opens none."""
     outcome = rec.get("outcome")
     regressed = entry.get("regressed")
     if outcome == "failed":
         last_pass = entry.get("last_pass")
-        if last_pass is not None and not regressed:
+        if last_pass is not None and not regressed and not broken:
             entry["regressed"] = {"failed_in": rec.get("run_id"),
                                   "passed_in": last_pass.get("run_id"),
                                   "test_hash": last_pass.get("test_hash")}
@@ -195,6 +201,8 @@ def apply_entry(index: dict[str, Any], payload: Mapping[str, Any], at: str = "")
     nodes = index["nodes"]
     # an interrupted run never reached these tests: no outcome, earlier evidence stands
     never_ran = interrupted(payload.get("aborted"))
+    ran = [n.get("outcome") for n in payload.get("nodes") or []]
+    broken = len(ran) >= BROKEN_RUN and 2 * ran.count("failed") > len(ran)
     for node in payload.get("nodes") or []:
         node_id = str(node.get("id", ""))
         if not node_id or (never_ran and node.get("failed_phase") == "collect"):
@@ -208,7 +216,7 @@ def apply_entry(index: dict[str, Any], payload: Mapping[str, Any], at: str = "")
         if head:
             rec["head"] = head
         entry = nodes.setdefault(node_id, {"last": None, "last_pass": None})
-        _track_regression(entry, rec)
+        _track_regression(entry, rec, broken)
         entry["last"] = rec
         if rec["outcome"] in PASS_OUTCOMES:
             entry["last_pass"] = rec

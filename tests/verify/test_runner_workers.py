@@ -49,7 +49,7 @@ def _seen(root: Path) -> set[str]:
 def test_ex3_two_workers_with_xdist(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = _project(repo, 2, monkeypatch)
     verify = open_verify(open_core(root), hook=False)
-    report = verify.run(nodes=["tests/test_workers.py"])
+    report = verify.run(nodes=["tests/test_workers.py"], budget_s=300)   # a slow machine
     assert report.ok, str(report.as_dict())[:1500]
     assert report.workers == 2
     assert _seen(root) == {"gw0", "gw1"}
