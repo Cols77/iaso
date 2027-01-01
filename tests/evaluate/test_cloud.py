@@ -16,6 +16,7 @@ from logs.gitrepo import commit_all, run_git
 
 from iaso import approvals, cli, log, ownerstore, workcopy
 from iaso.api import open_core
+from iaso.boundary import premerge
 from iaso.capture import proof
 from iaso.evaluate import cloud
 
@@ -112,6 +113,7 @@ def test_iaso_fetches_the_answer_and_saves_it_itself(
     assert verdicts(copy) == [kind]
     [name] = run_git(copy, "diff", "--name-only", before, "HEAD").stdout.split()
     assert name.split("/")[2] == kind                    # committed by iaso, nobody asked
+    assert premerge.owner_holds(copy, before) == []     # with its receipt: no merge asks for more
     assert proof.confirmed(open_core(copy), "SR-001") is (said == "verified")
     assert iaso(copy, "evaluate", "fetch") == 1 and verdicts(copy) == [kind]      # once
 

@@ -48,11 +48,12 @@ _AT = {"clarify": 1, "plan": 2, "build": 3, "proven": 5}     # a loop's step, as
 LATEST = 5      # what the page shows of one check
 
 
-def _setup(held: Mapping[str, str], models: Mapping[str, str], skip: Any) -> dict[str, Any]:
+def _setup(held: Mapping[str, str], models: Mapping[str, str], skip: Any,
+           at: Path | None = None) -> dict[str, Any]:
     from iaso.understand import modelmenu
 
     machines = {p: ":".join(m) if (m := modelmenu.pick(p)) else "" for p in PARTS}
-    return {"levels": levels.under(held), "models": {**machines, **models}, "skip": list(skip)}
+    return {"levels": levels.under(held, at), "models": {**machines, **models}, "skip": list(skip)}
 
 
 def _loops(root: Path) -> list[tuple[Path, Path, dict[str, Any]]]:
@@ -123,13 +124,16 @@ def loop(root: Path, which: str) -> dict[str, Any]:
                          *got["latest"]][:LATEST]
     held = levels.trusted(data.get("levels") or {})
     stages = data["stages"]
+    here, own = levels.under(held, at), levels.under(held)
     return {"id": which, "title": _title(at, data), "step": STEPS[_AT.get(step, 1)][0],
             "stopped": str(data.get("stopped") or ""),
             "over": [s for s, v in stages.items() if v.get("state") == "passed"],
             "skipped": [s for s, v in stages.items() if v.get("state") == "skipped"],
             "recipe": held.get("recipe") or held.get("preset") or "",
             "did": did, "changes": list(data.get("changes") or ()),
-            **_setup(held, recipe.get("models") or {}, recipe.get("skip") or ())}
+            # set softer than main's folder allows: what holds once the loop has its own copy
+            "later": {n: own[n] for n in own if own[n] != here[n]},
+            **_setup(held, recipe.get("models") or {}, recipe.get("skip") or (), at)}
 
 
 def _changed(base: Mapping[str, str], models: Mapping[str, str], skip: Any,

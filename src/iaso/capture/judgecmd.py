@@ -43,6 +43,7 @@ def _probe(core: Core) -> tuple[bool, str | None, str]:
     client = getattr(backend, "client", None)
     if client is not None:
         client.timeout_s = PROBE_TIMEOUT_S
+        backend.reuse = False       # the question is whether it answers now
     try:
         judgment = backend.entailment("ok", "ok", subject="probe", claim_kind="probe")
     except JudgmentUnavailable as exc:

@@ -124,17 +124,27 @@ def price(model: str, runs: int, folder: Path, requests: int = 1) -> str:
             f"(${each:.2f} each in {len(seen)} earlier)")
 
 
+def runs_folder(root: Path) -> Path:
+    return state_dir(root) / "eval" / "recipes"
+
+
+def waits(model: str, runs: int, folder: Path, requests: int, agreed: bool) -> bool:
+    """Say the expected price of a paid evaluation nobody agreed to yet: it does not run."""
+    cost = "" if agreed else price(model, runs, folder, requests)
+    if cost:
+        print(f"nothing ran: {cost}. Ask the owner; on their yes, run it again with "
+              "--price-agreed")
+    return bool(cost)
+
+
 def run(root: Path, what: Any, chosen: Sequence[recipes.Recipe], *, times: int = 1,
         agreed: bool = False, runs_dir: Path | None = None, model: str, **kw: Any) -> int:
     """Run ``what`` ``times`` times with each recipe, then say which is better. A paid model waits
     for the owner's yes to the price."""
     from iaso.evaluate import run as runmod
 
-    folder = runs_dir or state_dir(root) / "eval" / "recipes"
-    cost = price(model, times * len(chosen), folder, len(what.requests))
-    if cost and not agreed:
-        print(f"nothing ran: {cost}. Ask the owner; on their yes, run it again with "
-              "--price-agreed")
+    folder = runs_dir or runs_folder(root)
+    if waits(model, times * len(chosen), folder, len(what.requests), agreed):
         return 3
     kept = []
     for _ in range(times):

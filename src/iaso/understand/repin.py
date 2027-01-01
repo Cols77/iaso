@@ -13,6 +13,7 @@ owner."""
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import hashlib
 import json
@@ -221,6 +222,11 @@ class DeciderTier:
                 end="" if change else after[:DIFF_MAX]))
         except Exception:  # noqa: BLE001 - judge unreachable or failing: Sonnet judges
             return None
+        with contextlib.suppress(Exception):    # below the bar too: what a wrong refusal scores
+            self.backend.core.log_append("events", "judgment", {
+                "action": "repin", "subject": link_id, "probability": round(p, 6),
+                "verdict": "unchanged" if p >= self.threshold else "not-cleared",
+                "threshold": self.threshold, "backend": f"judge:{self.backend.version}"})
         return p if p >= self.threshold else None
 
 

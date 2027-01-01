@@ -45,6 +45,7 @@ def agent(engine_standins: Any, hook_input: Any, monkeypatch: pytest.MonkeyPatch
         def __call__(self, binary: str, scratch: Path, message: str, *, ask: dict, model: str,
                      **_: Any) -> dict[str, Any]:
             self.said.append((model, message))
+            self.turns = self.turns + 1 if _["session_id"] else 1   # the session's total so far
             if message.startswith(recipe.LEAD):
                 digest = _say(scratch, message)
                 capsys.readouterr()
@@ -60,7 +61,7 @@ def agent(engine_standins: Any, hook_input: Any, monkeypatch: pytest.MonkeyPatch
                 # a loop that is done leaves no state behind
                 cmd_intent.loop_path(scratch, SESSION, digest).unlink()
             return {"text": "ok", "session_id": "s", "error": "", "capped": False,
-                    "raw": json.dumps({"total_cost_usd": 0.25})}
+                    "raw": json.dumps({"total_cost_usd": 0.25 * self.turns})}
     return Agent()
 
 
@@ -169,3 +170,21 @@ def test_sr713_an_evaluation_runs_with_the_agent_model_its_recipe_names() -> Non
     assert recipe.agent([trial], None, "haiku") == "haiku"
     with pytest.raises(ValueError, match="different agent models"):
         recipe.agent([opus, sonnet], None, None)
+
+
+@pytest.mark.sr("SR-717")
+def test_sr717_a_case_with_a_recipe_says_its_price_and_waits_too(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    case, ran = tmp_path / "case", []
+    case.mkdir()
+    (case / "requests.json").write_text('["add it", "and again"]')
+    monkeypatch.setattr("iaso.evaluate.run.run_task", lambda *a, **k: ran.append(k["model"]))
+    monkeypatch.setattr(recipe, "keep", lambda *a: {"right": True})
+    monkeypatch.delenv("IASO_EVAL_WORKSPACE", raising=False)
+    argv = ["case", str(case), "--recipe", "trial", "--root", str(tmp_path)]
+    assert cli.run("evaluate", argv) == 3 and not ran
+    assert "1 runs with haiku, about $0.10 in all" in capsys.readouterr().out
+    assert cli.run("evaluate", [*argv, "--price-agreed"]) == 0 and ran == ["haiku"]
+    monkeypatch.setenv("IASO_EVAL_WORKSPACE", str(tmp_path))    # the evaluator the owner picked
+    assert cli.run("evaluate", [*argv, "--runs-dir", str(tmp_path / "runs")]) == 0
