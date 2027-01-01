@@ -1475,6 +1475,10 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
         "intent": args.intent, "digest": data["digest"],
         **({"changes": data["changes"]} if data.get("changes") else {}),    # no plain recipe's run
         **({"let_through": let_through} if let_through else {})})
+    from iaso import stages
+
+    if stages.is_work_copy(root):
+        stages.keep_loop(root, data)
     _clean_up(root, path, data)     # first: its scratch files are no uncommitted work
     if not let_through:     # the merge check takes a closed loop for a proven one
         _record_closed(core, root, args.intent)
@@ -1799,8 +1803,23 @@ def cmd_reopen(core: Any, args: argparse.Namespace) -> int:
     from iaso import stages
 
     root = Path(core.root)
-    got = stages.reopen(root, args.intent, args.to, args.reason, session=_session(args, root))
+    session = _session(args, root)
+    kept = stages.kept_loop(root, args.intent)      # the stage's next write drops it
+    got = stages.reopen(root, args.intent, args.to, args.reason, session=session)
     print(f"iaso: {got.intent} reopened at {got.to}; reason recorded; built work is kept")
+    held = [(p, d) for r in _checkouts(root) for p, d in loops(r)
+            if d.get("intent") == args.intent and not d.get("handed_to")]
+    if kept and not held:   # forge-j, 2027-01-01: closed by ``done``, so every gate refused it
+        held = [(loop_path(root, session or files.CLI_SESSION, kept["digest"]), kept)]
+    if held:
+        path, data = next((h for h in held if h[0].parent.parent.name == session), held[-1])
+        for stage in STAGES[STAGES.index(got.to):]:
+            data["stages"][stage] = {"state": "open"}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        save(path, data)
+    else:
+        print("iaso: its loop is gone, so no gate runs on it: tell the owner that /iaso intent "
+              "with their words opens one again")
     if got.changed:
         print("iaso: frozen files changed by other means: " + ", ".join(got.changed[:8]))
     print(f"question for the owner: {got.questions[0]}")
