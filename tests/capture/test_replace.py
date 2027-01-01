@@ -121,7 +121,7 @@ def test_words_that_do_not_undo_the_rule_reach_the_judge_whole_and_approve_nothi
     new, lines = replace(open_core(shop), "SR-001", {**NEW, "quote": quote})
     got = open_core(shop)
     entries = {e["id"]: e for e in judge.entries_for(got, ["INT-002", new])}
-    assert f"won't: keep the earlier rule as it was: {OLD}" in entries["INT-002"]["text"]
+    assert f'will: take back the earlier rule: "{OLD}"' in entries["INT-002"]["text"]
     assert all([m["text"] for m in e["premise"]["messages"]] == [message]
                for e in entries.values())
     job = judge.build(got, SESSION, records=["INT-002", new])

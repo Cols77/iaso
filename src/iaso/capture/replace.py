@@ -3,7 +3,7 @@
 The agent gives the new rule, its examples and what in the owner's words undoes the earlier
 rule; iaso fills in the request, the answer and the earlier rule, captures the records as
 proposed (``capture``) and ties the code and the tests to them. It approves nothing: the new
-intent names the earlier rule it will not keep, so the judge reads that rule beside the whole
+intent names the earlier rule it takes back, so the judge reads that rule beside the whole
 message and the answer, and finds words that do not undo it.
 """
 
@@ -162,7 +162,7 @@ def replace(core: Any, old_id: str, doc: Mapping[str, Any], *,
     target = "#1" if old.kind == "requirement" else "decision:1"
     done = capture(core, {
         "intent": {"title": title, "quote": quote or message, "readback": rule,
-                   "wont": [f"keep the earlier rule as it was: {_said(old)}"],
+                   "will": [f"take back the earlier rule: \"{_said(old)}\""],
                    "assumptions": doc.get("assumptions") or [], "supersedes": alone},
         f"{old.kind}s": [record],
         "answer_links": [{"source": answer.digest, "target": t, "point": "the earlier rule"}
