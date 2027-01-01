@@ -920,7 +920,7 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
     no proof is no exception here: ``ownerstore.archive_old`` takes it out of the default branch
     at the landing, or at the first push, so it holds none (EX-4). An approval of the judge's
     needs its receipt too (SR-710): a script can log the answer it cites as well. So does what
-    settles a proof (``ownerstore.proves``): the evaluator's yes and the owner's."""
+    settles a proof (``ownerstore.proves``, SR-721): the evaluator's yes and the owner's."""
     from iaso import ownerstore
 
     root = Path(root)

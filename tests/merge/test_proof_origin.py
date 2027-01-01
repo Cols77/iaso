@@ -1,4 +1,4 @@
-"""SR-539: what settles a proof the merge owes (the evaluator's yes, the owner's yes) counts, like
+"""SR-721: what settles a proof the merge owes (the evaluator's yes, the owner's yes) counts, like
 an approval, with iaso's receipt on this machine or once the shared main branch holds it. An entry
 of the right shape that a script wrote settles nothing, and the merge and the push name it."""
 
@@ -17,7 +17,7 @@ from iaso.boundary import merge_report, premerge
 from iaso.capture import proof
 from iaso.understand import testchange
 
-SRS = pytest.mark.sr("SR-539")
+SRS = pytest.mark.sr("SR-721")
 
 
 @pytest.fixture
@@ -113,7 +113,7 @@ def test_an_evaluators_no_is_not_undone_by_a_yes_a_script_wrote(owed: Path) -> N
     assert proof.evaluator_said_no(core, core.index()["SR-001"])
 
 
-@pytest.mark.sr("SR-207")
+@pytest.mark.sr("SR-721", "SR-207")
 def test_a_judges_reading_of_a_test_change_needs_its_receipt_too(owed: Path) -> None:
     """Without one it is not believed: the judge reads the change again."""
     payload = {"key": ["t", "a", "b"], "subject": "t", "verdict": "real", "probability": 0.99,

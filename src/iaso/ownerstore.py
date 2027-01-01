@@ -183,7 +183,8 @@ PROVES = ("proof-verified", "proof-confirmed", "proof-sandbox-allowed")
 
 
 def proves(entry: Any) -> bool:
-    """An entry that settles a proof the merge would otherwise owe: the merge and push check it."""
+    """An entry that settles a proof the merge would otherwise owe: the merge and push check it
+    (SR-721)."""
     return (entry.get("kind") if isinstance(entry, Mapping) else entry.kind) in PROVES
 
 
