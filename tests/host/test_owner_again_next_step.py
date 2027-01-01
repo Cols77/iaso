@@ -92,7 +92,7 @@ def test_from_the_refusal_to_the_confirmed_wording_with_what_iaso_prints(
     [entry] = judge.entries_for(core, ["SR-001"])
     assert [a["answer"] for a in entry["premise"]["answers"]] == ["Yes"]
     assert core.index()["SR-001"].fields["statement"] == NEW
-    _, _, applied = judged(core, ["SR-001"], None, FakeDispatcher({"judge": {"verdicts": [
+    _, _, applied = judged(core, ["SR-001"], FakeDispatcher({"judge": {"verdicts": [
         {"id": "SR-001", "verdict": "supported", "confidence": 0.95, "beyond": [],
          "contradicts": [], "clear": True, "reason": "they said yes to it"}]}}))
     write(tree, applied)

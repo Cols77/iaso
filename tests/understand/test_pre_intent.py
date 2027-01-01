@@ -22,7 +22,7 @@ from iaso.understand import clarify, files, jobs, read  # noqa: E402
 from understand import test_judge_cascade  # noqa: E402
 from understand.fakes import FakeDispatcher, as_worker  # noqa: E402
 from understand.test_cascade_fast_track import approvals, judged, model_for, write  # noqa: E402
-from understand.test_judge_cascade import StubJev, configure, fast_track_on  # noqa: E402
+from understand.test_judge_cascade import clear, configure, fast_track_on  # noqa: E402
 from understand.test_judge_job import (  # noqa: E402
     SESSION,
     decision_text,
@@ -79,13 +79,13 @@ def test_ex4_the_pre_intent_keeps_the_sentence_with_its_context_and_the_intent_l
     write_record(repo, intent_text(1, words, "Reminders go by email", prompt=digest,
                                    will=("Reminders are sent by email",)))
     core = configure(repo)
-    _, _, applied = judged(core, ["INT-001"], StubJev(0.5), model_for("INT-001"))
+    _, _, applied = judged(core, ["INT-001"], model_for("INT-001"))
     write(repo, applied)
     [kept] = [e.payload for e in pre_intents(repo)]
     assert (kept["text"], kept["context"], kept["source"]) == (words, reply, digest)
     assert digest.removeprefix("sha256:").startswith(
         open_core(repo).index()["INT-001"].fields["prompt"])
-    _, _, again = judged(open_core(repo), ["INT-001"], StubJev(0.5), model_for("INT-001"))
+    _, _, again = judged(open_core(repo), ["INT-001"], model_for("INT-001"))
     assert [e for e in again.entries if e["kind"] == "pre-intent"] == []   # once per source
 
 
@@ -147,10 +147,10 @@ def test_a_bare_answer_the_owner_gave_in_the_question_tool_needs_no_warning(
 
 
 @pytest.mark.sr("SR-248")
-def test_ex2_a_yes_to_one_proposal_shown_whole_is_approved_by_jev_with_the_yes_kept(
+def test_ex2_a_yes_to_one_proposal_shown_whole_is_approved_with_the_yes_kept(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """SR-248 EX-2: fast track on and calibrated; the owner says "yes" to one proposal shown
-    whole; JEV judges above 0.9: approved by auto-judge with its score, marked judge-approved,
+    whole and the judge model finds it clear: approved by auto-model, marked judge-approved,
     the "yes" kept with the proposal it answered; no question is asked."""
     fast_track_on(configure(world), monkeypatch, 0.93)
     job = reads(world, ["SR-001"], "yes", [lambda c: entry_of(c, "SR-001", "accepted", "yes")])
@@ -162,14 +162,13 @@ def test_ex2_a_yes_to_one_proposal_shown_whole_is_approved_by_jev_with_the_yes_k
     assert "Public pages load within two seconds" in kept.payload["question"]
     assert [j.inputs["records"] for j in jobs.queued(world, SESSION)
             if j.kind == "judge" and j.needs == job.id] == [["SR-001"]]
-    model = FakeDispatcher()
-    _, _, applied = judged(core, ["SR-001"], StubJev(0.96), model)
+    _, _, applied = judged(core, ["SR-001"], clear("SR-001"))
     [approval] = approvals(applied)
-    assert approval["by"] == "auto-judge" and approval["auto"]["score"] == 0.96
-    assert approval["answers"] == [kept.digest] and model.jobs == []
+    assert approval["by"] == "auto-model"
+    assert approval["answers"] == [kept.digest]
     assert kept.payload["source"] in approval["trail"]
     write(world, applied)
-    assert status(world, "SR-001") == ("confirmed", "auto-judge")
+    assert status(world, "SR-001") == ("confirmed", "auto-model")
 
 
 # ---- SR-209 -------------------------------------------------------------------------------
@@ -204,7 +203,7 @@ def test_ex2_a_partial_answer_approves_one_sends_one_back_and_leaves_one_propose
          "contradicts": [], "clear": True},
         {"id": "DEC-001", "verdict": "contradicts", "confidence": 0.9, "beyond": [],
          "contradicts": ["the owner wants floats"], "clear": False}]}})
-    _, _, applied = judged(open_core(repo), ["SR-001", "DEC-001"], StubJev(0.5), model)
+    _, _, applied = judged(open_core(repo), ["SR-001", "DEC-001"], model)
     [approval] = approvals(applied)
     assert [r["id"] for r in approval["records"]] == ["SR-001"]
     assert approval["by"] == "auto-model" and approval["answers"] == [kept.digest]

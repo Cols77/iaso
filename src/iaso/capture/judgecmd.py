@@ -232,11 +232,10 @@ def _mirror(core: Core, settings: Mapping[str, Any]) -> None:
 
 def auto_approve(core: Core, on: bool, *, backend: str = "judge", min_probability: float = 0.9,
                  min_confidence: str = "high") -> Any:
-    """The owner's switch. ``on`` checks judge and its credential first (exit 1, nothing
-    written; DEC-143: no calibration is needed), then asks y/N in the owner's terminal
+    """The owner's switch. ``on`` checks that the judge model can be reached first (exit 1,
+    nothing written), then asks y/N in the owner's terminal
     (``require_owner``)."""
     from iaso.approvals import refuse_under_marker, require_owner
-    from iaso.capture.autoapprove import decider_ready
 
     command = f"config auto-approve {'on' if on else 'off'}"
     refuse_under_marker(command)
@@ -247,12 +246,10 @@ def auto_approve(core: Core, on: bool, *, backend: str = "judge", min_probabilit
             raise ConfigRefused("only the judge backend auto-approves")
         if min_confidence not in ("low", "medium", "high"):
             raise ConfigRefused("--min-confidence is low, medium or high")
-        ready, why = decider_ready(core)
-        if not ready:
-            raise ConfigRefused(why)
-        reachable, _, note = _probe(core)
-        if not reachable:
-            raise ConfigRefused(f"The judge did not answer ({note})")
+        from iaso.understand.verdict import model_gap
+
+        if gap := model_gap(core, str(core.config.understand.judge_model)):
+            raise ConfigRefused(f"The judge cannot be reached ({gap})")
     require_owner(command, f"turn auto-approval {'ON' if on else 'off'}"
                   + (f" (judge, min probability {min_probability}, min confidence "
                      f"{min_confidence}) for records restating your own words" if on else "")
@@ -267,8 +264,7 @@ def auto_approve_typed(core: Core, on: bool, *, prompt_digest: str, quote: str) 
     ``config`` event the terminal writes, ``via: typed`` with the command as its proof (the
     prompt hook runs under the session marker). The caller (``typed.switch_now``) checked
     that the hook logged exactly that command. Thresholds the owner set in their terminal
-    are kept; whether it takes effect (judge and its credential) is ``auto_approve_state``'s,
-    as for the terminal's switch."""
+    are kept."""
     from iaso.capture.autoapprove import owner_config
     from iaso.capture.ownerconfig import TYPED_VIA
 

@@ -1,9 +1,8 @@
 """Approval after a question round, and sets approved whole (task 4 of the judge-approval plan).
 A record whose premise holds the owner's question-tool answers at its version is approved citing
-them: ``by: auto-judge`` when JEV clears it (a passing calibration, strictly above max(0.9, the
-threshold), with or without the fast track), else ``by: auto-model`` when the judge model says
-the intent is clear, its confidence logged and never compared. An escalated set is one approval,
-written when every record of it is clear. JEV and the model are stubs."""
+them, ``by: auto-model``, when the judge model says the intent is clear, its confidence logged and
+never compared. An escalated set is one approval, written when every record of it is clear. The
+model is a stub."""
 
 from __future__ import annotations
 
@@ -27,7 +26,7 @@ from understand.test_cascade_fast_track import (
     verdict_of,
     write,
 )
-from understand.test_judge_cascade import StubJev, calibrate_to, configure, fast_track_on
+from understand.test_judge_cascade import calibrate_to, configure, fast_track_on
 from understand.test_judge_job import (
     MESSAGE,
     SESSION,
@@ -83,28 +82,28 @@ def reported(root: Path, record_id: str) -> list[Any]:
 
 
 @pytest.mark.sr("SR-248")
-def test_ex4_after_the_answers_jev_at_0_95_approves_with_both_verdicts_and_the_answers(
+def test_ex4_after_the_answers_the_judge_approves_with_both_verdicts_and_the_answers(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """SR-248 EX-4: fast track on and calibrated, JEV 0.7: the model is asked; the owner
-    answers and JEV judges again at 0.95: approved by auto-judge, both verdicts logged and the
+    """SR-248 EX-4: the judge model is not sure; the owner
+    answers and it then finds the intent clear: approved by auto-model, both verdicts logged and the
     answer kept with the question it answered."""
     core = configure(world)
     fast_track_on(core, monkeypatch, 0.93)
     first = model_says(("SR-001", 0.6, False))
-    _, _, applied = judged(core, ["SR-001"], StubJev(0.7), first)
+    _, _, applied = judged(core, ["SR-001"], first)
     assert approvals(applied) == [] and asked(first) == ["SR-001"]
     write(world, applied)
     digest = owner_answers(world, ["SR-001"])
-    again = FakeDispatcher()
-    _, _, applied = judged(open_core(world), ["SR-001"], StubJev(0.95), again)
+    again = model_says(("SR-001", 0.8, True))
+    _, _, applied = judged(open_core(world), ["SR-001"], again)
     [approval] = approvals(applied)
-    assert approval["by"] == "auto-judge" and approval["auto"]["score"] == 0.95
-    assert approval["answers"] == [digest] and again.jobs == []      # no further question
+    assert approval["by"] == "auto-model" and approval["auto"]["confidence"] == 0.8
+    assert approval["answers"] == [digest]
     write(world, applied)
-    assert state(world, "SR-001") == ("confirmed", "auto-judge")
+    assert state(world, "SR-001") == ("confirmed", "auto-model")
     core = open_core(world)
-    assert [e.payload["decider_score"] for e in core.events()
-            if e.kind == "verdict" and e.payload["id"] == "SR-001"] == [0.7, 0.95]
+    assert [e.payload["score"] for e in core.events()
+            if e.kind == "verdict" and e.payload["id"] == "SR-001"] == [0.6, 0.8]
     [answer] = [e.payload for e in core.events() if e.digest == digest]
     assert answer["question"] == ASK and answer["answer"] == "Public pages"
 
@@ -131,7 +130,7 @@ def test_ex4_a_typed_answer_still_counts_once_the_record_is_reworded_to_agree(
     assert [e.digest for e in premise.answer_entries(core, record)] == [digest]
     assert premise.premise_of(core, record).answers[0]["answer"] == \
         "Every page, the admin ones too"
-    _, _, applied = judged(core, ["SR-001"], StubJev(0.85), model_says(("SR-001", 0.8, True)))
+    _, _, applied = judged(core, ["SR-001"], model_says(("SR-001", 0.8, True)))
     [approval] = approvals(applied)
     assert approval["by"] == "auto-model" and approval["answers"] == [digest]
     write(world, applied)
@@ -149,7 +148,7 @@ def test_ex9_an_answer_the_record_was_confirmed_on_does_not_carry_a_later_edit(
     core = configure(world)
     fast_track_on(core, monkeypatch, 0.93)
     digest = owner_answers(world, ["SR-001"])
-    _, _, applied = judged(open_core(world), ["SR-001"], StubJev(0.85),
+    _, _, applied = judged(open_core(world), ["SR-001"],
                            model_says(("SR-001", 0.8, True)))
     write(world, applied)
     assert state(world, "SR-001") == ("confirmed", "auto-model")
@@ -159,7 +158,7 @@ def test_ex9_an_answer_the_record_was_confirmed_on_does_not_carry_a_later_edit(
     core = open_core(world)
     record = core.index()["SR-001"]
     assert premise.answer_entries(core, record) == []
-    _, _, applied = judged(core, ["SR-001"], StubJev(0.85), model_says(("SR-001", 0.8, True)))
+    _, _, applied = judged(core, ["SR-001"], model_says(("SR-001", 0.8, True)))
     assert approvals(applied) == []
     with as_worker(world, SESSION):
         core.log_append("events", "approval", {
@@ -171,14 +170,14 @@ def test_ex9_an_answer_the_record_was_confirmed_on_does_not_carry_a_later_edit(
 
 
 @pytest.mark.sr("SR-248")
-def test_ex5_jev_0_85_and_haiku_clear_at_0_8_approves_by_auto_model(
+def test_ex5_haiku_clear_at_0_8_approves_by_auto_model(
         world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """SR-248 EX-5: after the answers JEV scores 0.85 and the judge model (haiku) says the
+    """SR-248 EX-5: after the answers the judge model (haiku) says the
     intent is clear at 0.8: approved by auto-model (haiku, 0.8), no further question."""
     core = configure(world)
     fast_track_on(core, monkeypatch, 0.93)
     owner_answers(world, ["SR-001"])
-    _, _, applied = judged(open_core(world), ["SR-001"], StubJev(0.85),
+    _, _, applied = judged(open_core(world), ["SR-001"],
                            model_says(("SR-001", 0.8, True)))
     [approval] = approvals(applied)
     assert approval["by"] == "auto-model"
@@ -190,33 +189,16 @@ def test_ex5_jev_0_85_and_haiku_clear_at_0_8_approves_by_auto_model(
 
 
 @pytest.mark.sr("SR-248")
-def test_without_calibration_jev_at_0_92_approves_after_the_round(
-        world: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """DEC-143: no calibration, an answer and JEV 0.92: above the 0.9 floor, JEV approves
-    after the round and the model is not asked."""
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
-    configure(world)
-    owner_answers(world, ["SR-001"])
-    model = model_says(("SR-001", 0.7, True))
-    _, _, applied = judged(open_core(world), ["SR-001"], StubJev(0.92), model)
-    assert asked(model) == []
-    logged = verdict_of(applied, "SR-001")
-    assert logged["decider_score"] == 0.92 and logged["decider_clears"] is True
-    assert [a["by"] for a in approvals(applied)] == ["auto-judge"]
-
-
-@pytest.mark.sr("SR-248")
 @pytest.mark.parametrize("by", ["model", "judge"])
-def test_a_contradicts_verdict_carrying_a_clearing_decider_score_approves_nothing(
+def test_a_contradicts_verdict_that_calls_itself_clear_approves_nothing(
         world: Path, monkeypatch: pytest.MonkeyPatch, by: str) -> None:
-    """After a round, a verdict that is not supported (here the model's or JEV's
-    contradiction) approves nothing, even when it carries a JEV mapping that clears."""
+    """After a round, a verdict that is not supported (the model's, or one
+    marked as the decision model's) approves nothing, even when it says the intent is clear."""
     core = configure(world)
     fast_track_on(core, monkeypatch, 0.93)
     owner_answers(world, ["SR-001"])
-    job, done, _ = judged(open_core(world), ["SR-001"], StubJev(0.95), FakeDispatcher())
+    job, done, _ = judged(open_core(world), ["SR-001"], model_says(("SR-001", 0.95, True)))
     [raw] = done.answer["verdicts"]
-    assert raw["decider"]["clears"]
     forged = {**done.answer, "verdicts": [{**raw, "by": by, "verdict": "contradicts",
                                            "contradicts": ["every page, not public ones"],
                                            "clear": True}]}
@@ -232,7 +214,7 @@ def test_an_answer_logged_after_the_job_was_built_approves_nothing(world: Path) 
     model = model_says(("SR-001", 0.9, True))
     core = open_core(world)
     job = build_job(core, ["SR-001"])
-    done = verdict.cascade(core, job, system="judge", schema={}, decider=None, dispatcher=model)
+    done = verdict.cascade(core, job, system="judge", schema={}, dispatcher=model)
     owner_answers(world, ["SR-001"], answer="Every page")
     applied = judge.apply(open_core(world), job, done.answer)
     assert approvals(applied) == []
@@ -251,7 +233,7 @@ def test_ex1_the_validated_requirement_is_approved_citing_the_owners_words(
     the owner's message and their answer (the pre-intent entry comes with task 6)."""
     digest = owner_answers(world, ["SR-001"])
     core = open_core(world)
-    _, _, applied = judged(core, ["SR-001"], None, model_says(("SR-001", 0.9, True)))
+    _, _, applied = judged(core, ["SR-001"], model_says(("SR-001", 0.9, True)))
     [approval] = approvals(applied)
     message = hashlib.sha256(MESSAGE.encode("utf-8")).hexdigest()
     assert approval["prompt_digest"] == f"sha256:{message}"
@@ -348,7 +330,7 @@ def test_ex10_a_clear_member_is_approved_while_its_set_waits(escalated: Path) ->
 
     ids = ["INT-001", "SR-001", "SR-002"]
     owner_answers(escalated, ids)
-    _, _, applied = judged(open_core(escalated), ids, None, model_says(
+    _, _, applied = judged(open_core(escalated), ids, model_says(
         ("INT-001", 0.9, True), ("SR-001", 0.8, True), ("SR-002", 0.9, False)))
     [approval] = approvals(applied)
     assert approval["by"] == "auto-model" and approval["auto"]["confidence"] == 0.8
@@ -358,7 +340,7 @@ def test_ex10_a_clear_member_is_approved_while_its_set_waits(escalated: Path) ->
     assert state(escalated, "SR-001") == ("confirmed", "auto-model")
     assert state(escalated, "SR-002")[0] == "proposed"
     assert set_state(open_core(escalated), "INT-001") == "unconfirmed"
-    _, _, applied = judged(open_core(escalated), ["SR-002"], None,
+    _, _, applied = judged(open_core(escalated), ["SR-002"],
                            model_says(("SR-002", 0.7, True)))
     [approval] = approvals(applied)
     assert [r["id"] for r in approval["records"]] == ["SR-002"]
@@ -374,11 +356,11 @@ def test_judging_one_member_never_approves_another_on_an_earlier_pass(escalated:
     round approves only the records it judged."""
     ids = ["INT-001", "SR-001", "SR-002"]
     owner_answers(escalated, ids)
-    _, _, applied = judged(open_core(escalated), ids, None, model_says(
+    _, _, applied = judged(open_core(escalated), ids, model_says(
         ("INT-001", 0.9, True), ("SR-001", 0.9, True), ("SR-002", 0.9, False)))
     _logged(escalated, *[e for e in applied.entries if e["kind"] == "verdict"])  # passed only
     owner_answers(escalated, ["SR-001"], "Every page")     # then the owner corrected it
-    _, _, applied = judged(open_core(escalated), ["SR-002"], None,
+    _, _, applied = judged(open_core(escalated), ["SR-002"],
                            model_says(("SR-002", 0.9, True)))
     assert [r["id"] for a in approvals(applied) for r in a["records"]] == ["SR-002"]
 
@@ -429,7 +411,7 @@ def test_a_quiet_set_at_the_accept_bar_is_approved_whole_from_the_request(
     """Owner, 2026-12-12 ("Request at 0.90, else ask"): no answer on file, every record of the
     set supported and clear at 0.90 or more: one approval of the whole set, citing no answer."""
     ids = ["INT-001", "SR-001", "SR-002"]
-    _, _, applied = judged(open_core(escalated), ids, None, model_says(
+    _, _, applied = judged(open_core(escalated), ids, model_says(
         ("INT-001", 0.92, True), ("SR-001", 0.9, True), ("SR-002", 0.95, True)))
     [approval] = approvals(applied)
     assert {r["id"] for r in approval["records"]} == set(ids)
@@ -448,7 +430,7 @@ def test_a_quiet_set_record_below_the_bar_goes_back_to_the_agent_first(
     answer; the first time, the record goes back to the agent to reread the request, and no
     question reaches the owner. The clear records of its set are approved (SR-248 EX-10)."""
     ids = ["INT-001", "SR-001", "SR-002"]
-    _, _, applied = judged(open_core(escalated), ids, None, model_says(
+    _, _, applied = judged(open_core(escalated), ids, model_says(
         ("INT-001", 0.92, True), ("SR-001", 0.8, True), ("SR-002", 0.95, True)))
     [approval] = approvals(applied)
     assert [r["id"] for r in approval["records"]] == ["INT-001", "SR-002"]
@@ -466,13 +448,13 @@ def test_a_reworded_set_record_still_below_the_bar_asks_the_owner(
     """Owner, 2026-12-12: once the agent changed the record and the judge still reads it
     below the bar, one question names it; nothing is approved."""
     ids = ["INT-001", "SR-001", "SR-002"]
-    _, _, applied = judged(open_core(escalated), ids, None, model_says(
+    _, _, applied = judged(open_core(escalated), ids, model_says(
         ("INT-001", 0.92, True), ("SR-001", 0.8, True), ("SR-002", 0.95, True)))
     write(escalated, applied)
     write_record(escalated, requirement_text(
         1, "Pages rule 1", "Public pages follow rule 1 on every request", intent=1,
         examples=(("page 1", "it is requested", "rule 1 holds"),)))
-    _, _, again = judged(open_core(escalated), ["SR-001"], None,
+    _, _, again = judged(open_core(escalated), ["SR-001"],
                          model_says(("SR-001", 0.85, True)))
     assert approvals(again) == []
     [question] = judge.open_questions(open_core(escalated), SESSION)
@@ -494,7 +476,7 @@ def test_an_approval_citing_no_answer_with_an_empty_set_is_refused(escalated: Pa
     """A hand-made auto-model approval with ``set: {}`` and its own high confidence confirms
     nothing: the set must be a real escalated set."""
     ids = ["INT-001", "SR-001", "SR-002"]
-    _, _, applied = judged(open_core(escalated), ids, None, model_says(
+    _, _, applied = judged(open_core(escalated), ids, model_says(
         ("INT-001", 0.95, True), ("SR-001", 0.95, True), ("SR-002", 0.95, True)))
     verdicts = [e for e in applied.entries if e["kind"] == "verdict"]
     [approval] = approvals(applied)
@@ -509,10 +491,10 @@ def test_an_approval_citing_no_answer_over_a_below_bar_verdict_is_refused(
     """The approval's own confidence is never trusted: the logged verdict of SR-001 at 0.80
     refuses an approval of the set that claims 0.95."""
     ids = ["INT-001", "SR-001", "SR-002"]
-    _, _, high = judged(open_core(escalated), ids, None, model_says(
+    _, _, high = judged(open_core(escalated), ids, model_says(
         ("INT-001", 0.95, True), ("SR-001", 0.95, True), ("SR-002", 0.95, True)))
     [approval] = approvals(high)
-    _, _, low = judged(open_core(escalated), ids, None, model_says(
+    _, _, low = judged(open_core(escalated), ids, model_says(
         ("INT-001", 0.95, True), ("SR-001", 0.8, True), ("SR-002", 0.95, True)))
     _logged(escalated, *[e for e in low.entries if e["kind"] == "verdict"],
             {"kind": "approval", "payload": approval})
@@ -533,7 +515,7 @@ def test_a_high_score_that_contradicts_or_is_unclear_is_never_approved_from_the_
          "contradicts": ["the owner wants every page"], "clear": True},
         {"id": "SR-002", "verdict": "supported", "confidence": 0.95, "beyond": [],
          "contradicts": [], "clear": False}]}})
-    _, _, applied = judged(open_core(escalated), ids, None, model)
+    _, _, applied = judged(open_core(escalated), ids, model)
     [approval] = approvals(applied)
     assert [r["id"] for r in approval["records"]] == ["INT-001"]
     assert any("SR-001 (it contradicts the request)" in n for n in applied.notes)
@@ -543,7 +525,7 @@ def test_a_high_score_that_contradicts_or_is_unclear_is_never_approved_from_the_
 
 def _high_set(repo: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """The verdict entries and the (unwritten) set approval of an all-0.95 quiet set."""
-    _, _, applied = judged(open_core(repo), ["INT-001", "SR-001", "SR-002"], None, model_says(
+    _, _, applied = judged(open_core(repo), ["INT-001", "SR-001", "SR-002"], model_says(
         ("INT-001", 0.95, True), ("SR-001", 0.95, True), ("SR-002", 0.95, True)))
     [approval] = approvals(applied)
     return [e for e in applied.entries if e["kind"] == "verdict"], approval

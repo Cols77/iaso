@@ -167,7 +167,7 @@ def queue_waiting(core: Any, session: str, *, mark: bool = True) -> Started:
         return Started()
     model = str(core.config.understand.judge_model)
     gap = verdict.model_gap(core, model)
-    if gap and verdict.open_decider(core) is None:
+    if gap:
         from iaso.judgment import waiting_line
 
         return Started(line=waiting_line(core.root, "the backlog", f"{model}: {gap}") or "")

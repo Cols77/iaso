@@ -1,18 +1,11 @@
-"""The verdict cascade (SR-182, SR-242, INT-065, SR-372): who answers "does this record
-contradict the owner's words or add intent they did not give?" for the judge job, like
-``links.repin_after_tests`` (SR-114).
+"""The verdicts of the judge job (INT-065, SR-242, SR-372): "does this record contradict the
+owner's words or add intent they did not give?".
 
-judge is asked first for every record with a premise and a claim kind, calibrated or not, and its
-score is logged with the verdict. It clears a record when every part is ``benign`` (a
-restatement or a benign extension) strictly above the floor: 0.9, raised to the threshold of a
-passing calibration of the same judge version and question form (DEC-143: no calibration is needed);
-a cleared record that may take the fast track (``capture.autoapprove.fast_track``) is the judge's
-verdict, marked ``by: decider``, and the judge job approves it ``by: auto-judge``. Every other
-record goes to the judge model (``understand.judge_model``, haiku by default, sonnet allowed),
-marked ``by: model``: a model verdict never takes the fast track
-(``iaso.judgment.verdict.refusal``); it asks only about a record that contradicts the owner or adds
-intent they did not give. With neither reachable the verdict waits and the step says so
-once (SR-174); nothing is decided by rule (INT-029). Which judge answered is in the log."""
+The judge model answers alone (``understand.judge_model``, haiku by default, sonnet allowed;
+owner, 2027-01-01): the decision model gives no verdict and approves nothing. It asks only about
+a record that contradicts the owner or adds intent they did not give. Which records its verdict
+approves is ``judge.apply``'s. With the model out of reach the verdict waits and the step says so
+once (SR-174); nothing is decided by rule (INT-029). Which model answered is in the log."""
 
 from __future__ import annotations
 
@@ -23,13 +16,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from iaso.contracts import DispatchError, Job, NoModel
-from iaso.judgment.verdict import DECIDER, MODEL
+from iaso.judgment.verdict import MODEL
 from iaso.understand import short
 
 STEP = "the verdict"
 CLAIM_KIND = {"intent": "intent-readback", "requirement": "example-restatement"}
 INPUT_MAX = 60_000        # characters the judge model is given at most
-_UNSET: Any = object()
 
 
 class Waiting(Exception):
@@ -45,20 +37,9 @@ class Waiting(Exception):
 @dataclass(frozen=True)
 class Cascaded:
     answer: dict[str, Any]
-    dispatcher: str          # who answered: "judge", "<dispatcher>", or both
+    dispatcher: str          # who answered
     left: tuple[Mapping[str, Any], ...] = ()   # SR-185: the entries nobody could judge
     line: str = ""           # SR-185: the once-per-window line saying they wait
-
-
-def open_decider(core: Any) -> Any:
-    """The judge backend, or None when judge is not configured or has no key."""
-    from iaso.judgment import JudgmentUnavailable, get_backend
-
-    try:
-        backend = get_backend(core, hook=False)
-    except JudgmentUnavailable:
-        return None
-    return backend if getattr(backend, "name", "") == DECIDER else None
 
 
 def model_gap(core: Any, model: str) -> str:
@@ -101,122 +82,6 @@ def _option_text(option: Any) -> str:
         return str(option)
     label, said = str(option.get("label") or ""), str(option.get("description") or "")
     return f"{label} ({said})" if said else label
-
-
-def decider_verdict(core: Any, entry: Mapping[str, Any], backend: Any,
-                    calibrations: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """the judge's scores of one entry, or None when it has no claim kind or no premise, or judge
-    did not answer as judge: ``{score, verdict, clears, judge, model_version, confidence,
-    confidence_label, fingerprints, parts, calibration, threshold, claim_kind}``. judge is asked
-    the approval question (SR-372: contradicts, extends or benign, never entailment);
-    ``verdict`` is the worst label over the parts and ``score`` the lowest probability of
-    ``benign``. ``clears`` when every part is ``benign`` strictly above the floor, max(0.9, the
-    threshold of a passing calibration of the same
-    version and question form) (SR-242 EX-5, DEC-143); ``threshold`` is that floor. Raises
-    ``JudgmentUnavailable`` when judge cannot answer."""
-    from iaso.capture.autoapprove import DECIDER_FLOOR, _kind_threshold
-    from iaso.capture.calibrate import _hypotheses, form_gap
-    from iaso.judgment.tiers import normalize_version
-
-    kind = CLAIM_KIND.get(str(entry.get("kind")))
-    record = core.index().get(str(entry.get("id")))
-    premise = _premise_text(entry)
-    if kind is None or record is None or not premise:
-        return None
-    _, parts = _hypotheses(core.index(), record)
-    judgments = [backend.approval(premise, part, subject=record.id, claim_kind=kind)
-                 for part in parts]
-    if not judgments or any(not j.backend.startswith("judge:") for j in judgments):
-        return None
-    weakest = min(judgments, key=lambda j: j.probability or 0.0)
-    version = weakest.backend.split(":", 1)[1]
-    # parts may come from several models: each counts its own model's calibration, and the
-    # floor is the highest of them
-    calibration, threshold = None, None
-    for j in judgments:
-        model = normalize_version(j.backend.split(":", 1)[1])
-        found = (calibrations or {}).get(model) if model else None
-        own = (_kind_threshold(found, kind)
-               if found is not None and not form_gap(core, found) else None)
-        if own is not None and (threshold is None or own > threshold):
-            calibration, threshold = found, own
-    floor = max(DECIDER_FLOOR, threshold or 0.0)   # DEC-143: the floor needs no calibration
-    labels = {j.verdict for j in judgments}
-    worst = next((v for v in ("contradicts", "extends") if v in labels), "benign")
-    return {"score": round(weakest.probability or 0.0, 6), "verdict": worst,
-            "clears": all(j.verdict == "benign" and (j.probability or 0.0) > floor
-                          for j in judgments),
-            "judge": weakest.backend, "model_version": version,
-            "confidence": weakest.confidence, "confidence_label": weakest.confidence_label,
-            "fingerprints": [j.fingerprint for j in judgments], "parts": len(judgments),
-            "calibration": calibration.digest if threshold is not None else None,
-            "threshold": floor, "claim_kind": kind}
-
-
-def _ask_decider(core: Any, entries: list[Mapping[str, Any]],
-                 backend: Any) -> tuple[dict[str, dict[str, Any]], str]:
-    """``({id: the judge's scores}, why judge stopped)``: judge is asked whenever a backend exists;
-    a missing or other-form calibration only means the 0.9 floor (DEC-143)."""
-    from iaso.capture.calibrate import calibrations_by_model
-    from iaso.judgment import JudgmentUnavailable, get_backend, judge_down, judge_up
-
-    if backend is None:
-        cause, code, detail = "The judge is not set up", "not-configured", ""
-        try:            # SR-359: the exact cause, not only that judge is missing
-            get_backend(core, hook=False)
-        except JudgmentUnavailable as exc:
-            cause, code, detail = str(exc), exc.code, exc.detail
-        judge_down(core.root, "decision", cause, code=code, detail=detail)
-        return {}, cause
-    calibrations = calibrations_by_model(core)
-    scored: dict[str, dict[str, Any]] = {}
-    for entry in entries:
-        try:
-            found = decider_verdict(core, entry, backend, calibrations)
-        except JudgmentUnavailable as exc:
-            judge_down(core.root, "decision", str(exc), code=exc.code, detail=exc.detail)
-            return scored, str(exc)
-        if found is not None:
-            scored[str(entry["id"])] = found
-    if scored:          # SR-359 EX-3: only an answer from judge clears its red line
-        judge_up(core.root, "decision")
-    return scored, ""
-
-
-def _fast(core: Any, entries: list[Mapping[str, Any]], scored: Mapping[str, Mapping[str, Any]]
-          ) -> dict[str, Mapping[str, Any]]:
-    """The entries judge clears that may take the fast track, or that judge clears after a question
-    round outside an escalated set (SR-248): no model is asked."""
-    from iaso.capture.autoapprove import after_round, fast_track
-    from iaso.capture.spec import escalated_ids
-
-    index = core.index()
-    in_sets = escalated_ids(core)
-    out: dict[str, Mapping[str, Any]] = {}
-    for entry in entries:
-        decider = scored.get(str(entry.get("id")))
-        record = index.get(str(entry.get("id")))
-        if not decider or not decider["clears"] or record is None:
-            continue
-        if (entry.get("premise") or {}).get("answers"):
-            if record.id not in in_sets and after_round(core, record, decider):
-                out[record.id] = decider
-        elif fast_track(core, record, decider):
-            out[record.id] = decider
-    return out
-
-
-def _held_line(core: Any, cause: str) -> str:
-    """SR-245 EX-3: with the owner's switch on and judge unreachable, the fast track says once
-    that the approval holds; nothing is approved by rule."""
-    from iaso.capture.autoapprove import auto_approve_state, decider_ready
-
-    if not auto_approve_state(core).configured:
-        return ""
-    from iaso.judgment import waiting_line
-
-    ready, why = decider_ready(core)
-    return waiting_line(core.root, "auto-approval", cause if ready else why) or ""
 
 
 def _dump(inputs: Mapping[str, Any]) -> str:
@@ -296,10 +161,9 @@ def _ask_short(core: Any, job: Job, oversized: list[Mapping[str, Any]], dispatch
 
 
 def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
-            on_step: Callable[[str], None] = lambda text: None, decider: Any = _UNSET,
+            on_step: Callable[[str], None] = lambda text: None,
             dispatcher: Any = None, guard: Any = None) -> Cascaded:
-    """The judge job's answer: the judge's verdicts where it clears and the fast track takes the
-    record, the judge model's for the rest (with the judge's scores when judge gave some). Raises
+    """The judge job's answer: the judge model's verdicts. Raises
     ``Waiting`` when no record has a verdict and the model cannot judge them; otherwise the
     records it could not judge are ``left`` and ``line`` says so once (SR-185)."""
     from iaso.understand import dispatch
@@ -328,68 +192,60 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
             raise Waiting(cause, size_line)
         entries = [entry for entry in entries if entry not in oversized]
 
-    backend = open_decider(core) if decider is _UNSET else decider
-    if guard is not None and getattr(backend, "client", None) is not None:
-        backend.client = dispatch.Unlocked(backend.client, guard, "judge")   # SR-387
-    scored, decider_cause = _ask_decider(core, entries, backend)
-    fast = _fast(core, entries, scored)
-    rest = [e for e in entries if str(e.get("id")) not in fast]
-    verdicts: list[dict[str, Any]] = [
-        {"id": i, "verdict": "supported", "confidence": j["score"], "beyond": [],
-         "contradicts": [], "by": DECIDER, "judge": j["judge"], "model": j["model_version"],
-         "decider": dict(j)} for i, j in fast.items()]
-    names = ["judge"] if fast else []
+    verdicts: list[dict[str, Any]] = []
+    names: list[str] = []
     extra: dict[str, Any] = {}
     left, why, asked = [], "", False
-    if rest:
-        model = str(core.config.understand.judge_model)
-        try:
-            dispatcher = dispatcher or dispatch.configured(core, model=model, role="verdict")
-            gap = dispatcher.available() or ""
-        except NoModel as exc:
-            gap = str(exc)
-        if guard is not None and dispatcher is not None:    # SR-387: parallel passes
-            dispatcher = dispatch.Unlocked(dispatcher, guard)
-        label = f"{getattr(dispatcher, 'name', 'model')}:{model}"
-        questions: list[Any] = []
-        unreachable = bool(gap)         # SR-359: a record too large is not the judge's fault
-        parts = _split(job, rest)       # SR-298: split before sending
-        for n, part in enumerate(parts):
-            sub = dataclasses.replace(job, inputs={**job.inputs, "records": part})
-            user = _dump(sub.inputs)
-            try:
-                if gap:
-                    raise DispatchError(
-                        "start", f"{decider_cause}; {gap}" if decider_cause else gap)
-                answer = _ask(core, dispatcher, sub, part, system, schema, on_step, user)
-            except DispatchError as exc:     # SR-185: these records wait; the others go on
-                left, why = [e for p in parts[n:] for e in p], exc.message
-                unreachable = unreachable or not gap
-                asked = not gap         # the model was asked and failed: the job's failure
-                break
-            sent = {str(entry.get("id")) for entry in part}
-            for raw in answer.get("verdicts") or ():
-                if isinstance(raw, Mapping) and str(raw.get("id")) in sent:
-                    got = scored.get(str(raw.get("id")))   # the judge's score is logged with it
-                    verdicts.append({**raw, "by": MODEL, "judge": label, "model": model,
-                                     **({"decider": dict(got)} if got else {})})
-            questions += answer.get("questions") or ()
-            extra = {k: v for k, v in answer.items() if k not in ("verdicts", "questions")}
-        if questions:
-            extra["questions"] = questions
-        from iaso.judgment import judge_down, judge_up
+    model = str(core.config.understand.judge_model)
+    try:
+        dispatcher = dispatcher or dispatch.configured(core, model=model, role="verdict")
+        gap = dispatcher.available() or ""
+    except NoModel as exc:
+        gap = str(exc)
+    if guard is not None and dispatcher is not None:    # SR-387: parallel passes
+        dispatcher = dispatch.Unlocked(dispatcher, guard)
+    label = f"{getattr(dispatcher, 'name', 'model')}:{model}"
+    questions: list[Any] = []
+    unreachable = bool(gap)         # SR-359: a record too large is not the judge's fault
+    from iaso.understand import repeats
 
-        if len(left) < len(rest):
-            names.append(str(getattr(dispatcher, "name", "model")))
-            judge_up(core.root, "model")
-        if unreachable:     # SR-359: the band's red line names this judge and the cause
-            judge_down(core.root, label, why.removeprefix(f"{decider_cause}; "), slot="model",
-                       code="not-configured" if gap else "")   # recheck_judges looks it up
-    settled = {str(v.get("id")) for v in verdicts
-               if v.get("by") == DECIDER or v.get("verdict") != "supported"}
-    pending = any(str(entry.get("id")) not in settled for entry in entries)
-    held = _held_line(core, decider_cause) if decider_cause and pending else ""
-    line = "\n".join(t for t in (held, size_line) if t)
+    plain = set() if gap else repeats.ask(core, job, entries, dispatcher, on_step)   # SR-248
+    # the answer's schema wants a confidence; a plain "no" gives none and ``apply`` logs none
+    verdicts += [{"id": i, "verdict": "supported", "confidence": 1, "clear": True,
+                  "repeats": True, "by": MODEL, "judge": label, "model": model}
+                 for i in sorted(plain)]
+    rest = [e for e in entries if str(e.get("id")) not in plain]
+    parts = _split(job, rest) if rest else []      # SR-298: split before sending
+    for n, part in enumerate(parts):
+        sub = dataclasses.replace(job, inputs={**job.inputs, "records": part})
+        user = _dump(sub.inputs)
+        try:
+            if gap:
+                raise DispatchError("start", gap)
+            answer = _ask(core, dispatcher, sub, part, system, schema, on_step, user)
+        except DispatchError as exc:     # SR-185: these records wait; the others go on
+            left, why = [e for p in parts[n:] for e in p], exc.message
+            unreachable = unreachable or not gap
+            asked = not gap         # the model was asked and failed: the job's failure
+            break
+        sent = {str(entry.get("id")) for entry in part}
+        for raw in answer.get("verdicts") or ():
+            if isinstance(raw, Mapping) and str(raw.get("id")) in sent:
+                verdicts.append({**raw, "by": MODEL, "judge": label, "model": model,
+                                 "repeats": False})
+        questions += answer.get("questions") or ()
+        extra = {k: v for k, v in answer.items() if k not in ("verdicts", "questions")}
+    if questions:
+        extra["questions"] = questions
+    from iaso.judgment import judge_down, judge_up
+
+    if len(left) < len(entries):
+        names.append(str(getattr(dispatcher, "name", "model")))
+        judge_up(core.root, "model")
+    if unreachable:     # SR-359: the band's red line names this judge and the cause
+        judge_down(core.root, label, why, slot="model",
+                   code="not-configured" if gap else "")   # recheck_judges looks it up
+    line = size_line
     if left:
         from iaso.judgment import waiting_line
 
