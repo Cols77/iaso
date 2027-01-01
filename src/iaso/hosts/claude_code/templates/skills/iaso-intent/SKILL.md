@@ -131,8 +131,9 @@ each link of a superseded requirement to the new one with a note;
 run `{iaso} stale` for what the new and reworded requirements leave uncovered, write the plan
 (one acceptance test named per example, written at build; the code the proof needs),
 review it against the intent,
-the requirements and staleness, and fix until only low findings remain. At plan authoring and
-review, use [the design presentation guide](references/design-presentation.md). Write a brief
+the requirements and staleness, and fix until only low findings remain or the plan had its two
+reviews. At plan authoring and review, use
+[the design presentation guide](references/design-presentation.md). Write a brief
 showing current behaviour and what would happen if the branch lands. Keep it with the plan.
 Run the two-pass read in the same plan review. Before the gate, check the plan step's
 optional study with `{iaso} study candidates --json`. Use `{iaso} study propose` if a
