@@ -163,8 +163,8 @@ def test_every_kind_stub_follows_the_job_kind_protocol(name: str) -> None:
 def test_kinds_maps_the_kinds() -> None:
     from iaso.understand.kinds import KINDS
 
-    assert sorted(KINDS) == ["clarify", "issues", "judge", "question", "read", "rewordcheck",
-                             "selfdebug", "serves", "testchange", "tidy"]
+    assert sorted(KINDS) == ["clarify", "clash", "issues", "judge", "question", "read",
+                             "rewordcheck", "selfdebug", "serves", "testchange", "tidy"]
 
 
 def _params(func) -> list[str]:
