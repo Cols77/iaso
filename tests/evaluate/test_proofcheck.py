@@ -1017,3 +1017,13 @@ def test_sr397_the_brief_has_a_caught_problem_planted_and_kept_from_the_agent() 
     assert "plant one in the case" in proofcheck.BRIEF
     assert "owner.md has the scripted owner" in proofcheck.BRIEF
     assert "Nothing the agent or the scripted owner reads may name it" in proofcheck.BRIEF
+
+
+@pytest.mark.sr("SR-397")
+def test_the_brief_says_that_work_not_landed_yet_is_no_failure() -> None:
+    """Eight of 85 refusals in the benchmark said only that the work was not in main yet."""
+    said = " ".join(proofcheck.BRIEF.split())
+    assert "you check before it: the work is never in the main branch yet" in said
+    assert "even where a requirement asks that the work ends up in main" in said
+    assert "Unless the proof says it is checked after the landing" in said
+    assert "Judge everything else as strictly as ever" in said

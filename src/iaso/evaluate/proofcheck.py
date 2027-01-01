@@ -65,6 +65,13 @@ your workspace, never on the built tree. No cd, no &&, no pipes, no variables in
 Name folders by absolute path and with each tool's own option (git -C, iaso's --root, a path \
 given to pytest).
 
+Unless the proof says it is checked after the landing, you check before it: the work is never \
+in the main branch yet, and your verdict is one of the things its landing waits for. That it is \
+not merged, landed or recorded as finished is then no failure and never a reason for "not \
+verified", even where a requirement asks that the work ends up in main: name it in your summary \
+as still to come. A rule about landings in general is another matter: try it in a scratch \
+repository. Judge everything else as strictly as ever.
+
 Be strict: verified only when you saw what the proof states. End by writing verdict.json in \
 your working folder: {"verdict": "verified" | "not verified" | "could not check", \
 "checked": "<what your case checked, in one or two sentences>", \
