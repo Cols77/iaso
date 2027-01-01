@@ -60,6 +60,32 @@ def test_a_new_rule_is_read_against_the_earlier_one_in_its_place(
         assert "ask the owner now" in rows[0][0] and f"SR-002 {said} SR-001" in rows[0][0]
 
 
+@pytest.mark.sr("SR-706")
+def test_where_questions_only_warn_a_clash_the_request_settles_is_not_asked(
+        repo: Path, write_record) -> None:
+    """Tried by hand, 2027-01-01: "take the export button off" still said "ask the owner now"."""
+    from iaso import levels
+
+    write_record(repo, record_text("SR-001", "the page has an export button",
+                                   statement="The report page shows an export button."))
+    write_record(repo, record_text("SR-002", "the page has no export button",
+                                   statement="The report page shows no export button."))
+
+    def said() -> str:
+        core = open_core(repo)
+        return check_live_rows(core, ["SR-002"], backend=_backend(core, 0.02, 0.96),
+                               note=True)[0][0]
+
+    assert "ask the owner now" in said()        # the questions block: the owner is asked
+    path = levels.machine_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("preset: trial\n", encoding="utf-8")
+    levels.forget()
+    line = said()
+    assert "ask the owner now" not in line and "from the owner's request" in line
+    assert "SR-002 contradicts SR-001 (the page has an export button" in line
+
+
 @pytest.mark.sr("SR-722")
 def test_the_worst_sentence_decides_and_none_is_left_out() -> None:
     seen: list[str] = []

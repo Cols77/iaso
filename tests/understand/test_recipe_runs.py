@@ -12,10 +12,11 @@ import pytest
 from core.test_levels import clean  # noqa: F401
 
 from iaso import levels, recipes
+from iaso.api import open_core
 from iaso.evaluate import cli, recipe
 from iaso.evaluate.tasks import Task
-from iaso.understand import cmd_intent, files, modelmenu
-from understand.test_intent_loop import SESSION, WORDS, _run, _say
+from iaso.understand import cmd_intent, files, modelmenu, worker
+from understand.test_intent_loop import NO_GAP, SESSION, WORDS, _run, _say
 from understand.test_profile import _answer
 
 LEVELS = {"preset": "landing", "gate.probe": "off"}
@@ -37,6 +38,7 @@ def agent(engine_standins: Any, hook_input: Any, monkeypatch: pytest.MonkeyPatch
     """An agent that opens the loop on the first request and has the owner answer its question."""
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ATTENDED", "1")
     monkeypatch.setattr(levels, "SESSION", SESSION)
+    engine_standins.dispatcher.script = {"clarify": NO_GAP}
 
     class Agent:
         def __init__(self) -> None:
@@ -48,6 +50,7 @@ def agent(engine_standins: Any, hook_input: Any, monkeypatch: pytest.MonkeyPatch
             self.turns = self.turns + 1 if _["session_id"] else 1   # the session's total so far
             if message.startswith(recipe.LEAD):
                 digest = _say(scratch, message)
+                worker.run_once(open_core(scratch), SESSION)    # else the opening waits for it
                 capsys.readouterr()
                 assert _run(scratch, "open", "--wait") == 0
                 asked = json.loads(capsys.readouterr().out.splitlines()[0])
@@ -91,6 +94,7 @@ def test_sr713_ex5_a_loop_and_an_evaluation_run_one_file_with_the_same_setup(
         capsys: pytest.CaptureFixture[str]) -> None:
     careful = _save("careful", CAREFUL)
     digest = _say(repo, recipe.LEAD + WORDS)
+    worker.run_once(open_core(repo), SESSION)
     capsys.readouterr()
     assert _run(repo, "open", "--wait") == 0
     _answer(repo, hook_input, json.loads(capsys.readouterr().out.splitlines()[0]), "careful")

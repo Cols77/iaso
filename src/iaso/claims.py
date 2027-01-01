@@ -197,8 +197,9 @@ def _serves_warnings(core: Any, ids: list[str], paths: list[str],
     """Non-blocking "does this diff serve its claimed SRs?" warnings (R12.3, sp2 10.1) from
     the capture lane's ``diff_serves``; nothing when it is absent or fails. The exit code
     and the claims result never depend on it. A message git wrote itself (a merge, a revert) is
-    not read: its change is other commits'."""
-    if not paths or _GENERATED.match(message.lstrip()):
+    not read, nor is a merge in other words: its change is other commits'."""
+    if not paths or _GENERATED.match(message.lstrip()) or _git_path(
+            core.root, "MERGE_HEAD").exists():
         return []
     try:
         from iaso.capture.api import diff_serves
