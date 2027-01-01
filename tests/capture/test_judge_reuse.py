@@ -15,6 +15,7 @@ from iaso.api import open_core
 from iaso.capture import judgecmd
 from iaso.capture.calibrate import calibrate, labelled_set, logged_scores
 from iaso.judgment import get_backend, reuse
+from iaso.judgment.model import JudgmentAnswer, make_record
 from iaso.understand import repin
 
 
@@ -31,19 +32,50 @@ def _approve(repo: Path, words: str = "add two numbers") -> Any:
         words, "it adds", subject="SR-001", claim_kind="example-restatement")
 
 
+def _hint(repo: Path, words: str = "add two numbers") -> Any:
+    return get_backend(open_core(repo), hook=False).ask(
+        "Does this test check this example?", words, subject="SR-001", action="alignment")
+
+
+def _plant(monkeypatch: pytest.MonkeyPatch, answer: JudgmentAnswer) -> None:
+    """A row an agent wrote: whatever is asked, the file says ``answer``."""
+    monkeypatch.setattr(reuse, "get", lambda root, request: make_record(
+        request, outcome="ok", resolved_version=request.model, timestamp="2027-01-01T00:00:00Z",
+        answers={name: answer for name, _ in request.questions}))
+
+
 @pytest.mark.sr("SR-239")
 def test_the_same_question_is_asked_once_a_week(
         repo: Path, stub: JevStub, monkeypatch: pytest.MonkeyPatch) -> None:
-    first, second = _approve(repo), _approve(repo)
+    first, second = _hint(repo), _hint(repo)
     assert len(stub.requests) == 1
     assert (second.verdict, second.probability, second.fingerprint, second.backend) == (
         first.verdict, first.probability, first.fingerprint, first.backend)
-    _approve(repo, "multiply two numbers")
+    _hint(repo, "multiply two numbers")
     assert len(stub.requests) == 2
     now = reuse.time.time
     monkeypatch.setattr(reuse.time, "time", lambda: now() + reuse.KEEP_S + 1)
-    _approve(repo)
+    _hint(repo)
     assert len(stub.requests) == 3
+
+
+@pytest.mark.sr("SR-239")
+def test_a_planted_answer_approves_nothing(
+        repo: Path, stub: JevStub, monkeypatch: pytest.MonkeyPatch) -> None:
+    stub.noul = lambda state: 0.05
+    _plant(monkeypatch, JudgmentAnswer("choice", "benign", {"benign": 0.99}, 0.99, "native"))
+    assert _approve(repo).verdict != "benign" and len(stub.requests) == 1
+
+
+@pytest.mark.sr("SR-198")
+def test_a_planted_answer_renews_no_link(
+        repo: Path, stub: JevStub, monkeypatch: pytest.MonkeyPatch) -> None:
+    stub.noul = lambda state: 0.1
+    _plant(monkeypatch, JudgmentAnswer.from_noul(0.99))
+    tier = repin.DeciderTier(get_backend(open_core(repo), hook=False), 0.9)
+    assert tier.clears(requirement="adds", link_id="SR-001#0", link_kind="implemented_by",
+                       path="a.py", before="x = 1\n", after="x = 2\n") is None
+    assert len(stub.requests) == 1
 
 
 @pytest.mark.sr("SR-239")
@@ -55,7 +87,7 @@ def test_whether_the_judge_answers_now_is_always_asked(repo: Path, stub: JevStub
 @pytest.mark.sr("SR-239")
 def test_a_store_that_cannot_be_read_only_costs_the_call(repo: Path, stub: JevStub) -> None:
     (repo / ".git" / reuse.FILE).write_text("no database", encoding="utf-8")
-    assert _approve(repo).verdict == _approve(repo).verdict == "benign"
+    assert _hint(repo).verdict == _hint(repo).verdict == "yes"
     assert len(stub.requests) == 2
 
 

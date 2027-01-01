@@ -1,8 +1,9 @@
-"""A decision model's answer, kept a week for the same request: same model, state and questions.
-54% of the judgments logged since October repeated one word for word, most within a day, and the
-verdict changed in 2% of them. The file is in the git common directory (this machine only, every
-work copy reads it): hashes, labels and numbers, never the text asked about. A store that cannot be
-read or written only costs the call it would have saved."""
+"""A decision model's answer to a question that only hints, kept a week for the same request: same
+model, state and questions. At most 30% of the judgments since October were such a repeat, most
+within a day, and the verdict changed in 2% of repeats. Nothing here may decide alone: any program
+of this machine can write the file (``DeciderBackend._ask``). The file is in the git common
+directory (this machine only, every work copy reads it): hashes, labels and numbers, never the text
+asked about. A store that cannot be read or written only costs the call it would have saved."""
 
 from __future__ import annotations
 

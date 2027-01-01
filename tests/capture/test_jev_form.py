@@ -97,7 +97,6 @@ def test_the_verdict_cascade_does_not_use_a_calibration_of_the_other_form(
     entry = {"id": "INT-100", "kind": "intent", "premise": {"messages": [
         {"digest": "sha256:" + "1" * 64, "text": "please build feature alphaa"}]}}
     backend = get_backend(core, hook=False)
-    backend.reuse = False                           # the stub changed its mind since
     scored, why = verdict._ask_decider(core, [entry], backend)
     assert why == "" and scored["INT-100"]["score"] == 0.9
     assert not scored["INT-100"]["clears"]          # 0.9 is not strictly above the floor

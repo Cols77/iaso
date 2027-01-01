@@ -362,7 +362,7 @@ class DeciderBackend:
         self.retry_s: float | None = None    # after a failure: when to ask again; None: no use
         self.resolved_version: str | None = None
         self._kept: list[Mapping[str, Any]] | None = None    # ``keep_contradictions``
-        self.reuse = True       # an identical request of this week is answered without a call
+        self.reuse = True       # a hint asked word for word this week is answered without a call
 
     @property
     def version(self) -> str:
@@ -395,11 +395,15 @@ class DeciderBackend:
                                model=self.model, truncation=state.truncation)
 
     def _ask(self, questions: Sequence[tuple[str, JudgmentQuestion]], prefix: str,
-             paths: Sequence[str] = ()) -> JudgmentRecord:
+             paths: Sequence[str] = (), *, hint: bool = False) -> JudgmentRecord:
+        """``hint``: the answer only hints, so one of this week may do. Any program here can write
+        the file that keeps them, so an answer that decides something alone (an approval, a link
+        renewal, a hold) is always asked."""
         from iaso.judgment import JudgmentUnavailable, reuse
 
         request = self._request(questions, prefix, paths)
-        if self.reuse and (known := reuse.get(self.root, request)) is not None:
+        hint = hint and self.reuse
+        if hint and (known := reuse.get(self.root, request)) is not None:
             self.resolved_version = known.resolved_version
             return known
         if self._down is not None:
@@ -410,7 +414,7 @@ class DeciderBackend:
                      seconds=time.monotonic() - started, raw={"usage": record.usage},
                      result=record.outcome)
         self._logged(request, record)
-        if record.outcome == "ok":
+        if hint and record.outcome == "ok":
             reuse.put(self.root, request, record)
         heygen_out_of_credits = False
         credits_out = self.client.last_error == "HTTP 402"
@@ -490,7 +494,7 @@ class DeciderBackend:
             for r in records]
         prefix = "Request:\n" + prompt + "\n\n" + "\n".join(
             f"{r.id}: {record_text(r)}" for r in records) + "\n"
-        record = self._ask(questions, prefix)
+        record = self._ask(questions, prefix, hint=True)
         return [self._judgment(record, r.id, "intent-change", r.id,
                                "change" if float(record.answers[r.id].value) >= INTENT_CHANGE_BAR
                                else "no-change") for r in records]
@@ -640,7 +644,7 @@ class DeciderBackend:
         if self._kept and (kept := self._kept_judgment(self._request(questions, prefix),
                                                        record.id)):
             return kept
-        answer = self._ask(questions, prefix)
+        answer = self._ask(questions, prefix, hint=True)
         return self._judgment(answer, "contradiction", "contradiction", record.id,
                               str(answer.answers["contradiction"].value),
                               pair=answer.state_hash)    # which other text it was asked against
@@ -656,7 +660,7 @@ class DeciderBackend:
 
     def ask(self, question: str, context: str, *, subject: str, action: str) -> Judgment:
         record = self._ask([("ask", JudgmentQuestion.noul(question, "yes", "no"))],
-                           f"Context:\n{context}\n")
+                           f"Context:\n{context}\n", hint=action in ("alignment", "ownership"))
         p = float(record.answers["ask"].value)
         return self._judgment(record, "ask", action, subject, "yes" if p >= 0.5 else "no")
 
