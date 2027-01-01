@@ -219,3 +219,34 @@ def test_report_602b635f_a_copy_made_without_serves_names_the_calling_session(
     monkeypatch.chdir(main)
     assert workcopy.run("workcopy", ["fix", "mine"]) == 0
     assert [r["serves"].get("session") for r in workcopy.ledger(main)] == ["sess-live"]
+
+
+@pytest.mark.sr("SR-532")
+def test_a_name_another_open_session_has_is_refused(
+        main: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """1 January 2027: a second session got the first one's folder as if it were new."""
+    monkeypatch.chdir(main)
+    homes = {sid: main / ".iaso" / "session" / sid for sid in ("first", "second")}
+    for home in homes.values():
+        home.mkdir(parents=True)
+
+    def ask(sid: str, kind: str = "fix") -> int:
+        return workcopy.run("workcopy", [kind, "same", "--serves", f"session={sid}"])
+
+    def serves(kind: str = "fix") -> list[str]:
+        return [r["serves"]["session"] for r in workcopy.ledger(main)
+                if r["path"].endswith(f"{kind}-same")]
+
+    assert ask("first") == 0
+    path = capsys.readouterr().out
+    assert ask("second") == 1
+    told = capsys.readouterr()
+    assert told.out == "" and "(first)" in told.err and "on fix/same" in told.err
+    assert "choose another name" in told.err and serves() == ["first"]
+
+    assert ask("first") == 0 and capsys.readouterr().out == path      # its own copy, again
+    assert ask("first", "debug") == 0 and ask("second", "debug") == 0    # SR-708: a case's copy
+    assert serves("debug") == ["second"]
+
+    (homes["first"] / "ended.json").write_text("{}", encoding="utf-8")
+    assert ask("second") == 0 and serves() == ["second"]      # taken over from an ended session
