@@ -9,14 +9,21 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 import re
 import subprocess
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 from iaso import access
+from iaso.config import load_config
 
 STAGES = ("clarify", "plan", "build", "proven")
+# they decide what gets built; kept here and not in trace.is_code_path, which would have a merge
+# held on each one no requirement names
+BUILD_FILES = frozenset({"Makefile", "Dockerfile", "CMakeLists.txt", "package.json",
+                         "requirements.txt"})
 
 
 def _file(root: Path | str, intent: str = "") -> Path:
@@ -113,7 +120,7 @@ def own_write(root: Path | str, path: Path, data: bytes) -> None:
     except (OSError, ValueError):
         rel = ""
     state = _state(root, "") if rel else {}
-    if not rel or not _kind(rel, state.get("stage", "")):
+    if not rel or not _kind(root, rel, state.get("stage", "")):
         path.write_bytes(data)
         return
     _chmod(root, [rel], True)
@@ -239,12 +246,24 @@ def active(root: Path | str) -> tuple[str, str] | None:
     return (state.get("intent") or "", state["stage"]) if state.get("stage") else None
 
 
-def _kind(rel: str, stage: str) -> str:
+def _own_code(config: Any, rel: str) -> bool:
+    if rel.rsplit("/", 1)[-1] in BUILD_FILES:
+        return True
+    from iaso.trace import is_code_path  # slow to load: the edit hook needs it here alone
+
+    return is_code_path(config, rel) or any(
+        rel.startswith(f"{d.strip('/')}/") for d in config.test_dirs)
+
+
+def _kind(root: Path | str, rel: str, stage: str, config: Any = None) -> str:
     """What ``stage`` freezes of ``rel`` ("code", "records" or ""), read from the one access
     table (SR-593): a row is frozen at the stages it does not allow. Rows the agent never
-    writes but that are not the intent's (log, owner's store) and paths no row names are not
-    frozen, as access.decide allows them."""
+    writes but that are not the intent's (log, owner's store) are not frozen, as access.decide
+    allows them. The table names iaso's own folders: code and tests the project keeps elsewhere
+    (``nlsolve.c`` at the root, seen written at clarify in a benchmark) take the code row."""
     row = access.row_for(rel)
+    if row is None and _own_code(config or load_config(Path(root)), rel):
+        row = next(r for r in access.ROWS if r.name == "code")
     if stage not in STAGES or row is None or row.owner in ("loop", "iaso", "owner"):
         return ""   # the loop's own working files never freeze (SR-592); iaso's log is its own
     if row.owner == "capture":   # record files: written by capture, frozen like the records
@@ -264,10 +283,13 @@ def _frozen_files(root: Path | str, stage: str) -> dict[str, str]:
                           "--exclude-standard"], capture_output=True,
                          check=True).stdout.decode("utf-8", "replace")
     found: dict[str, str] = {}
+    config = load_config(Path(root))
     for rel in filter(None, out.split("\0")):
-        if _kind(rel, stage):
+        if _kind(root, rel, stage, config):
             try:
-                found[rel] = hashlib.sha1((Path(root) / rel).read_bytes()).hexdigest()
+                path = Path(root) / rel     # a link is where it points, not what is there
+                found[rel] = hashlib.sha1(os.readlink(path).encode() if path.is_symlink()
+                                          else path.read_bytes()).hexdigest()
             except OSError:
                 pass   # a tracked file deleted in the work tree: the fingerprint names it later
     return found
@@ -290,6 +312,8 @@ def check_fingerprint(root: Path | str, intent: str) -> list[str]:
 def _chmod(root: Path | str, rels: Iterable[str], writable: bool) -> None:
     for rel in rels:
         path = Path(root) / rel
+        if path.is_symlink():   # chmod follows it: a file outside the checkout became read-only
+            continue
         try:
             mode = path.stat().st_mode
             path.chmod(mode | 0o200 if writable else mode & ~0o222)
@@ -327,12 +351,14 @@ def frozen(root: Path | str, rel: str) -> str:
     if not rel:
         return ""   # outside this checkout
     rel = re.sub(r"^\.iaso/wt/[^/]+/", "", rel.replace("\\", "/").lstrip("/"))
-    kind = _kind(rel, stage)
+    kind = _kind(root, rel, stage)
     if not kind:
         return ""
     what = "code and tests" if kind == "code" else "intent records"
     head = (f"iaso: {rel} is frozen: {intent or 'the loop'} is at {stage}, which freezes the "
             f"{what}. ")
+    if access.row_for(rel) is None:     # the table names no such path: say which row it took
+        head += "(access row: code, owner: agent) "
     if stage == "clarify":   # SR-592: nothing is earlier, so the gate is the one step on
         return head + "Pass the gate (iaso intent gate clarify) to move on to the stage that " \
                       "allows it."
