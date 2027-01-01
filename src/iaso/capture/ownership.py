@@ -8,11 +8,8 @@ none blocks a commit, and the claims result is the same with and without judgmen
 from __future__ import annotations
 
 import ast
-import hashlib
-import json
-import subprocess
 from collections.abc import Sequence
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from iaso.contracts import Proposal
@@ -21,7 +18,6 @@ if TYPE_CHECKING:
     from iaso.api import Core
 
 MAX_CANDIDATES = 5
-SERVES_SCHEMA = Path(__file__).resolve().parents[1] / "understand" / "schemas" / "serves.json"
 
 
 def _ends(record: Any) -> list[str]:
@@ -127,60 +123,27 @@ def ownership_proposals(core: Core, paths: Sequence[str], *,
     return out
 
 
-CHANGE_MAX = 6000       # characters of the change shown: what it was measured with
-RULE_MAX = 4000
-SERVES_S = 30.0         # the commit waits for it
+def diff_serves(core: Core, sr_ids: Sequence[str], paths: Sequence[str],
+                message: str = "") -> list[str]:
+    """Queue the reading of the commit being written against the SRs it claims
+    (``understand.serves``): the commit never waits for a model, the warning comes with the
+    session's next message. With no model it says so here."""
+    from iaso.contracts import NoModel
+    from iaso.stale import current_session
+    from iaso.understand import dispatch, queue, serves
 
-
-def diff_serves(core: Core, sr_ids: Sequence[str], paths: Sequence[str], *, message: str = "",
-                dispatcher: Any = None) -> list[str]:
-    """One warning line per claimed SR the commit being written has nothing to do with, as the
-    Haiku level reads its message, files and change (owner, 1 January 2027: it gave 1 false alarm
-    in 49 where the decision model gave 11). Never blocks; with no model it says so."""
-    from iaso.contracts import DispatchError, Job, NoModel
-    from iaso.understand import agents, dispatch
-    from iaso.understand import schema as schema_check
-    from iaso.understand.judge import record_text
-    from iaso.understand.repin import _cut_timeout
-
-    index = core.index()
-    wanted = [i for i in sr_ids if i in index and index[i].kind == "requirement"]
-    if not wanted or not paths:
+    job = serves.build(core, current_session(core.root), ids=sr_ids, paths=paths,
+                       message=message)
+    if job is None:
         return []
-    inputs = {"commit": {"message": message[:CHANGE_MAX], "files": _staged(core, paths, "--stat"),
-                         "change": _staged(core, paths)},
-              "rules": [{"id": i, "text": record_text(index[i])[:RULE_MAX]} for i in wanted]}
-    schema = json.loads(SERVES_SCHEMA.read_text(encoding="utf-8"))
-    digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode("utf-8")).hexdigest()
     try:
-        dispatcher = dispatcher or dispatch.configured(core, model="haiku")
-        if (gap := dispatcher.available()) is not None:
-            return [f"iaso: judging unavailable: {gap}"]
-        _cut_timeout(dispatcher, SERVES_S)
-        answer = dict(dispatcher.run(
-            Job(id=f"serves-{digest[:16]}", kind="serves", schema=schema["id"], inputs=inputs),
-            system=agents.load("serves"), user=json.dumps(inputs, ensure_ascii=False, indent=1),
-            schema=schema, on_step=lambda step: None))
-    except (DispatchError, NoModel) as exc:
-        return [f"iaso: judging unavailable: {exc}"]
-    if schema_check.problems(answer, schema):
-        return ["iaso: judging unavailable: an answer outside the schema"]
-    off = {str(r["id"]) for r in answer["rules"] if r["label"] == "unrelated"}
-    shown = ", ".join(list(paths)[:6])
-    return [f"iaso: warning: {i} may not be served by {shown}" for i in wanted if i in off]
-
-
-def _staged(core: Core, paths: Sequence[str], *how: str) -> str:
-    """The commit being written: its change, or with ``--stat`` its files; no file that may hold
-    a secret."""
-    from iaso.judgment.state import is_secret_path
-
-    shown = [f":(literal){p}" for p in paths if not is_secret_path(p)][:500]
-    if not shown:
-        return ""
-    done = subprocess.run(["git", "diff", "--cached", "--no-color", "--no-ext-diff", *how, "--",
-                           *shown], cwd=core.root, capture_output=True)
-    return done.stdout.decode("utf-8", "replace")[:CHANGE_MAX]
+        gap = dispatch.configured(core, role="reader").available()
+    except NoModel as exc:
+        gap = str(exc)
+    if gap is not None:
+        return [f"iaso: judging unavailable: {gap}"]
+    queue.enqueue(core, job)
+    return []
 
 
 # --------------------------------------------------------------------------- test nodes
