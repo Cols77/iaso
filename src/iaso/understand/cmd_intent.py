@@ -37,7 +37,7 @@ from typing import Any, NoReturn
 from iaso import study
 from iaso.cliutil import EXIT_FINDINGS, EXIT_USAGE, add_common, emit, resolve_root
 from iaso.paths import state_dir
-from iaso.study import living
+from iaso.study import living, plan_review
 from iaso.study import preview as design
 from iaso.understand import files, gate, sketch
 
@@ -598,7 +598,11 @@ def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
     path, data = _find(root, _session(args, root), args.intent)
     if not _passed(data, "clarify"):
         raise ValueError("the clarify gate has not passed")
-    emit(design.candidate(core, path, data, args), True)
+    found = design.candidate(core, path, data, args)
+    if args.findings:
+        last = str(plan_review.given(path).get("revision") or "no review was given yet")
+        plan_review.found(path, last, findings_from(args.findings, last))
+    emit({**found, **plan_review.prepare(core, path, found, args)}, True)
     _say_hints(core)
     return 0
 
@@ -717,6 +721,8 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
         _say_skipped_proof(data)
         return 0
     findings = findings_from(args.findings, candidate["revision"] if candidate else "")
+    if candidate:
+        plan_review.found(path, candidate["revision"], findings)
     data["files"] = sorted({*data.get("files", ()), str(Path(args.findings).resolve())})
     data.pop("let_through", None)       # an earlier try's
     if args.stage == "plan" and not _passed(data, "clarify"):
@@ -1559,6 +1565,7 @@ def _clean_up(root: Path, path: Path, data: Mapping[str, Any]) -> None:
     session = path.parent.parent.name
     for name in data.get("files", ()):
         Path(name).unlink(missing_ok=True)
+    plan_review.forget(path)
     path.unlink(missing_ok=True)
     if any(not _passed(d, "build") and not d.get("handed_to") for _, d in loops(root, session)):
         return      # another loop of this session still needs them
@@ -1786,6 +1793,7 @@ def cmd_drop(core: Any, args: argparse.Namespace) -> int:
     for r in _checkouts(root):
         for p, d in loops(r):
             if d.get("digest") == data["digest"]:
+                plan_review.forget(p)
                 p.unlink(missing_ok=True)
                 holders.append((r, p.parent.parent.name))
         touch(r)
@@ -1881,6 +1889,9 @@ def run(command: str, argv: list[str]) -> int:
     review = verbs.add_parser("review-plan", help="read the inputs bound to a plan review")
     review.add_argument("--intent", required=True)
     review.add_argument("--preview-file", type=Path, required=True)
+    review.add_argument("--findings", metavar="FILE",
+                        help="the last review's answer: the next one checks it and reads only "
+                             "what changed since")
     for sub in (gater, review):
         sub.add_argument("--plan-file", type=Path, required=sub is review)
         sub.add_argument("--baseline", help="full Git commit ID of a recovered historical baseline")

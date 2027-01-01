@@ -79,7 +79,7 @@ const tests = await agent([
   'Until the plan gate passes, code and tests are frozen (the loop is at its plan stage): write no test and no code; a throwaway probe goes in a temporary folder outside the worktree.',
   'In the plan, name one acceptance test for each example of each requirement ({iaso} show <SR>): its id SR-###/EX-#, the test file and the test name it will have. The tests are written once the gate passes.',
   'Read the iaso-intent design presentation guide. Save the supplied plan and a Markdown design brief in temporary files in the worktree. Prepare the brief for a cold reader, citing current behaviour at the baseline and proposed effects when the branch lands.',
-  'Use {iaso} intent status --json' + SESSION + ' to find the loop and its baseline. Run {iaso} intent review-plan --intent ' + intent + SESSION + ' with --plan-file <plan> --preview-file <markdown> and any --baseline-source flags. Save the output separately.',
+  'Use {iaso} intent status --json' + SESSION + ' to find the loop and its baseline. Run {iaso} intent review-plan --intent ' + intent + SESSION + ' with --plan-file <plan> --preview-file <markdown> and any --baseline-source flags. Settle everything its first and terms lists name, and run it again. Save the last output separately.',
   'Write no implementation. Return ok and a finding naming the planned test files, planArgs with the quoted plan, preview and evidence flags, and candidate with the review-plan output path.',
 ].join('\n'), { label: 'plan tests', phase: 'Plan', model: LEVEL.sonnet, schema: STEP })
 if (!tests || !tests.ok) {
@@ -88,7 +88,7 @@ if (!tests || !tests.ok) {
 const gate = await agent([
   STATE, '', WORKTREE, '',
   tests.candidate && tests.planArgs
-    ? 'Read the iaso-intent design presentation guide. First read the brief by itself, then check the plan and evidence in the review snapshot at ' + tests.candidate + '. Use the same review turn for both passes.'
+    ? 'Read the iaso-intent design presentation guide. First read the brief by itself, then check the plan and evidence in the review snapshot at ' + tests.candidate + '; the file its review field names puts each example beside its test. Use the same review turn for both passes.'
     : 'The planning step did not return the review snapshot and its file arguments. Report a refused plan gate and identify the missing handoff. Do not run a plan gate without a reviewed revision.',
   'Write the revision from that snapshot and findings as {revision, findings: [{level, what}]}. Include any material cold-reader defects, open conflicts, unanswered questions and examples without a named acceptance test.',
   'When the brief and plan are ready, {iaso} intent gate plan --intent ' + intent + ' --findings <file> ' + (tests.planArgs || '') + SESSION,
