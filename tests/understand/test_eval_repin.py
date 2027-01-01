@@ -166,11 +166,13 @@ def test_jev_is_asked_about_the_requirement_with_the_diff() -> None:
 
         def _ask(self, questions, prefix):
             asked.append((questions, prefix))
-            return SimpleNamespace(answers={"yes_no": SimpleNamespace(value=0.25)})
+            return SimpleNamespace(answers={n: SimpleNamespace(
+                value=0.25 if n == "yes_no" else 0.75) for n, _ in questions})
 
     v = evalrepin.DeciderRepinJudge(Backend()).judge(_case("changed"))
     assert v == Verdict("changed", 0.25)
     ((name, question),), prefix = asked[0]
+    # a text of one line has no title to leave out: it is asked about as a whole
     assert question.kind == "noul" and question.instructions == evalrepin.DECIDER_QUESTION
     assert "SR: r" in prefix and "-x\n+y" in prefix
 
