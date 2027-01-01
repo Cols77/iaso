@@ -540,6 +540,10 @@ def _number(record_id: str) -> int:
 
 ASK_NOW = ("iaso: ask the owner now with the question tool, quoting the earlier record's title "
            "and its example, with three options: replace, keep both and merge: ")
+# where the judge's questions only warn (SR-706), the owner's request decides when it can
+SETTLE = ("iaso: settle this from the owner's request: where it says which one counts, do that in "
+          "the records and list it in one line of your reply; where both can't hold and it doesn't "
+          "say, ask the owner one question; otherwise decide yourself: ")
 
 
 def check_live(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (),
@@ -559,11 +563,12 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
     ``note`` (capture): the same, and a clash or an overlap is given as the question to ask
     (SR-569)."""
     try:
-        from iaso import query
+        from iaso import levels, query
 
         index = core.index()
         skip = query.retired_ids(index) | set(ids) | set(exclude)
         judge = None
+        lead = ASK_NOW if levels.level("ask.judge", core.root) == levels.BLOCK else SETTLE
         out: list[tuple[str, bool]] = []
         for new_id in ids:
             new = index.get(new_id)
@@ -581,8 +586,8 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
                 verdict, why, sure = _judge(judge, query.record_text(index[old_id]), new,
                                             index[old_id])
                 if note and verdict in ("contradicts", "overlaps"):
-                    out.append((ASK_NOW + settle_line(index, new_id, index[old_id], verdict,
-                                                      why), sure))
+                    out.append((lead + settle_line(index, new_id, index[old_id], verdict,
+                                                   why), sure))
                 elif verdict == "contradicts":
                     out.append((f"{new_id} contradicts {old_id} ({why}): supersede {old_id} "
                                 f"(supersedes: [{old_id}]) or reword it (updates), or bring "

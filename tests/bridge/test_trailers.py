@@ -201,6 +201,10 @@ def test_diff_serves_warning_never_blocks(repo: Path, write_record, monkeypatch)
     assert _FakeCaptureApi.calls == [(["SR-001"], ["app.py"])]
     # a message git wrote itself is not read: its change is other commits'
     assert check_msg(repo, "Merge branch 'x'\n\nSR: SR-001\n") == (0, [])
+    merging = repo / ".git" / "MERGE_HEAD"      # the same merge under a message of its own
+    merging.write_text("0" * 40 + "\n", encoding="utf-8")
+    assert check_msg(repo, "Take the reports in\n\nSR: SR-001\n") == (0, [])
+    merging.unlink()
 
     def boom(core, sr_ids, paths, message):
         raise RuntimeError("backend down")
