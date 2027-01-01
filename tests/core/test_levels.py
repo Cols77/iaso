@@ -140,7 +140,8 @@ def test_a_hint_is_said_once_a_session_and_each_stop_is_counted(
     for n in range(9):
         levels.stop("guard.stage", f"file {n} is locked. " + "Then " + "more " * 90 + "end.", repo)
     said = levels.hints(repo)
-    assert len(said) == levels.HINTS_A_CALL and said[0].endswith("file 0 is locked.")
+    assert len(said) == levels.HINTS_A_CALL + 1 and said[0].endswith("file 0 is locked.")
+    assert said[-1] == "iaso: 6 more hint(s) not shown, from: guard.stage"
     machine("preset: off")
     assert levels.stop("guard.main", "iaso: not here", repo) == "" and levels.hints(repo) == []
     assert levels.counts(repo)["guard.main"] == {"warn": 3, "different": 1}

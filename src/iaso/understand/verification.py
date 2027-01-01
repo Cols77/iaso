@@ -225,16 +225,18 @@ PLAN_HINT = ("choose the check of each requirement and assumption yourself (iaso
 
 
 def holds(core: Any, intent: str, data: Mapping[str, Any], session: str
-          ) -> Iterator[tuple[str, list[str], str]]:
+          ) -> Iterator[tuple[str, list[str], str, list[str]]]:
     """What keeps the plan gate closed, in the order it is settled: ``(the check's name in
-    levels, its reasons, the hint where it only warns)``."""
+    levels, its reasons, the hint where it only warns, the hint's points)``."""
+    from iaso.levels import by_record
+
     held = data.get("verification") or {}
     rows = held.get("lines") or {}
     unseen = held.get("shown") is None
     if unseen:
         yield "gate.verification-plan", [
             "the verification plan is not agreed: it was never shown to the owner "
-            "(iaso intent verify --show)"], PLAN_HINT
+            "(iaso intent verify --show)"], PLAN_HINT, []
     unsaid = [rid for rid in _rows(core, intent) if core.index()[rid.split("/")[0]].kind
               != "requirement" and rows.get(rid, {}).get("env") is None
               and rows.get(rid, {}).get("by") != "probe"]
@@ -244,9 +246,10 @@ def holds(core: Any, intent: str, data: Mapping[str, Any], session: str
             "another host, another operating system): verify --line <ID> --env, or --no-env"
             for rid in unsaid], (
             f"{len(unsaid)} assumption(s) may depend on a real terminal, host or operating system; "
-            f"try those there before you build: {', '.join(unsaid)}")
+            "try those there before you build:"), by_record(unsaid)
     if not unseen and (why := _not_agreed(core, intent, data, held, session)):
-        yield "gate.verification-plan", [f"the verification plan is not agreed: {why}"], PLAN_HINT
+        yield "gate.verification-plan", [
+            f"the verification plan is not agreed: {why}"], PLAN_HINT, []
     unrun = [rid for rid, row in rows.items()
              if (row.get("env") or (row.get("by") == "probe"
                                     and row.get("when", "at build") == "before planning"))
@@ -259,8 +262,8 @@ def holds(core: Any, intent: str, data: Mapping[str, Any], session: str
             "(--probe-summary and --probe-output; run it in that environment itself: for a "
             "terminal, one that draws, not output sent to a file)"
             for rid in unrun], (
-            f"{len(unrun)} assumption(s) about a real environment were not tried in it: "
-            f"{', '.join(unrun)}. Try each there, or note in one line why you did not")
+            f"{len(unrun)} assumption(s) about a real environment were not tried in it. Try each "
+            "there, or note in one line why you did not:"), by_record(unrun)
 
 
 def _not_agreed(core: Any, intent: str, data: Mapping[str, Any], held: Mapping[str, Any],
