@@ -14,9 +14,8 @@ import pytest
 
 from iaso.api import open_core
 from iaso.contracts import Link, LinkState, Pin, Target
-from iaso.judgment import JudgmentUnavailable, get_backend
+from iaso.judgment import JudgmentUnavailable, get_backend, reuse
 from iaso.judgment import decider as jev_mod
-from iaso.judgment import reuse
 from iaso.judgment.model import JudgmentQuestion, JudgmentRequest
 from iaso.judgment.state import assemble_state, is_secret_path
 
