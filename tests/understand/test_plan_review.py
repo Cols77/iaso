@@ -102,6 +102,21 @@ def test_findings_given_to_the_gate_reach_the_next_review(plan, capsys):
     assert "This is a later review" in task and "- high: the cost is missing" in task
 
 
+@pytest.mark.sr("SR-602")
+def test_a_gap_named_only_beside_its_example_holds_and_reaches_the_next_review(plan, capsys):
+    root, answer, _, _, _ = plan
+    out, gate = _inputs(plan, BRIEF, capsys)
+    review = {"revision": out["revision"], "examples": {
+        "SR-040/EX-1": "the old name is not checked", "SR-040/EX-2": "All checked.",
+        "SR-040/EX-3": "the count is not checked"},
+        "findings": [{"level": "low", "what": "Plan, SR-040/EX-3: count them"}]}
+    answer.write_text(json.dumps(review), encoding="utf-8")
+    assert _run(root, *gate) != 0
+    assert "SR-040/EX-1: the old name is not checked" in capsys.readouterr().err
+    _, task = _again(plan, capsys, brief=BRIEF + " Really.", findings=review)
+    assert task.count("- medium: ") == 1 and "- low: Plan, SR-040/EX-3" in task
+
+
 @pytest.mark.sr("SR-603")
 def test_links_and_notes_are_checked_all_at_once_before_any_review(plan, capsys):
     root, *_ = plan

@@ -28,6 +28,7 @@ import argparse
 import dataclasses
 import json
 import os
+import re
 import sys
 import time
 from collections.abc import Mapping, Sequence
@@ -437,6 +438,17 @@ def on_evidence(core: Any, sr_id: str) -> None:
             save(path, data)
 
 
+def _untested(review: Mapping[str, Any]) -> list[dict[str, str]]:
+    """What the reviewer wrote beside an example and in no finding: seen in a replay, a gap in a
+    test named there alone would have passed the gate and been lost to the next review."""
+    said = " ".join(str(f.get("what")) for f in review["findings"] if isinstance(f, Mapping))
+    examples = review.get("examples")
+    return [{"level": "medium", "what": f"{name}: {gap}"}
+            for name, gap in (examples.items() if isinstance(examples, Mapping) else ())
+            if not str(gap).lower().startswith("all checked")
+            and not re.search(rf"{re.escape(str(name))}(?!\d)", said)]
+
+
 def findings_from(path: str, revision: str = "") -> list[dict[str, str]]:
     """The findings file: a JSON list of ``{level: high|medium|low, what}``."""
     try:
@@ -446,7 +458,7 @@ def findings_from(path: str, revision: str = "") -> list[dict[str, str]]:
     if revision:
         if not isinstance(raw, dict) or raw.get("revision") != revision:
             raise ValueError("the review does not match this plan, brief and evidence revision")
-        raw = raw.get("findings")
+        raw = [*raw["findings"], *_untested(raw)] if isinstance(raw.get("findings"), list) else None
     if not isinstance(raw, list) or not all(isinstance(f, Mapping) for f in raw):
         raise ValueError(f"--findings {path}: a JSON list of {{level, what}}")
     out = []
