@@ -654,9 +654,9 @@ class DeciderBackend:
 
     def rule_pair(self, earlier: Record, new: Record) -> Judgment:
         """What becomes of ``earlier`` once ``new`` is added: both stay (``benign``), they clash
-        (``contradicts``) or one repeats the other (``overlaps``). ``contradiction`` is written
-        for a message of the owner's: between two rules it called 17 of 70 harmless pairs an
-        overlap or a clash, this one 9, for the same real ones found (1 January 2027)."""
+        (``contradicts``) or one repeats the other (``overlaps``); ``unsure`` in between, which is
+        for the agent alone. ``contradiction`` is written for a message of the owner's: between
+        rules it put a question to the owner for 18 of 38 real new ones, this one for 3."""
         questions = [("contradiction", RULE_PAIR)]
         prefix = (f"EARLIER RULE, in force today:\n{_rule(earlier)}\n\n"
                   f"NEW RULE, about to be added:\n{_rule(new)}\n")
@@ -667,7 +667,8 @@ class DeciderBackend:
         p = record.answers["contradiction"].probabilities
         stay, clash = p.get("both stay", 0.0), p.get("clash", 0.0)
         verdict, sure = (("benign", stay) if stay >= BOTH_STAY else
-                         ("contradicts", clash) if clash >= stay else
+                         ("unsure", stay) if stay >= MAYBE_STAY else
+                         ("contradicts", clash) if clash >= p.get("duplicate", 0.0) else
                          ("overlaps", 1 - stay))
         return self._judgment(record, "contradiction", "contradiction", new.id, verdict,
                               probability=sure, confidence=sure, pair=record.state_hash)
@@ -698,7 +699,9 @@ RULE_PAIR = JudgmentQuestion.choice(
               "reverses what the earlier rule says",
      "duplicate": "the new rule already says what the earlier rule says, so keeping the earlier "
                   "one is pointless"})
-BOTH_STAY = 0.92    # from 108 labelled pairs; on 128 others: 41 of 58 caught, 9 of 70 false
+# Both from 108 labelled pairs. On 128 others: under the second, 31 of 58 real ones and 2 of 70
+# false; under the first, 41 and 9.
+BOTH_STAY, MAYBE_STAY = 0.92, 0.8
 
 
 def _rule(record: Record) -> str:

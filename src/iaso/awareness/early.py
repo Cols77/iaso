@@ -595,7 +595,8 @@ def check_live_rows(core: Any, ids: Sequence[str], *, exclude: Sequence[str] = (
                                       ours=inflight.record_entry(new)["text"],
                                       theirs=inflight.record_entry(index[old_id])["text"],
                                       why=why, other=old_id)
-                elif rank == 0 and verdict != "extends" and not (verdict == "benign" and sure):
+                elif (rank == 0 or verdict == "unsure") and verdict != "extends" and not (
+                        verdict == "benign" and sure):
                     out.append((f"{new_id} may change what {old_id} says ({why}): supersede, "
                                 "reword, or leave it", False))
         return out

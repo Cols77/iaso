@@ -38,7 +38,8 @@ def _backend(core: Any, stay: float, clash: float) -> Any:
 
 @pytest.mark.sr("SR-237")
 @pytest.mark.parametrize(("stay", "clash", "said"), [
-    (0.95, 0.03, None), (0.2, 0.7, "contradicts"), (0.8, 0.05, "overlaps")])
+    (0.95, 0.03, None), (0.2, 0.7, "contradicts"), (0.6, 0.05, "overlaps"),
+    (0.01, 0.02, "overlaps"), (0.85, 0.05, "unsure")])
 def test_a_new_rule_is_read_against_the_earlier_one_in_its_place(
         repo: Path, write_record, stay: float, clash: float, said: str | None) -> None:
     write_record(repo, record_text("SR-001", "a club bill is capped at 500",
@@ -48,18 +49,18 @@ def test_a_new_rule_is_read_against_the_earlier_one_in_its_place(
                                    statement="The monthly club bill of a member has no cap "
                                              "in euros."))
     backend = _backend(open_core(repo), stay, clash)
-    rows = check_live_rows(open_core(repo), ["SR-002"], backend=backend)
+    rows = check_live_rows(open_core(repo), ["SR-002"], backend=backend, note=True)
     (shown,) = backend.asked
     assert shown.index("capped at 500 euros") < shown.index("NEW RULE") < shown.index("no cap")
     if said is None:
         assert rows == []
-    elif said == "contradicts":
-        assert "SR-002 contradicts SR-001" in rows[0][0]
+    elif said == "unsure":      # a doubt is the agent's to settle, no question for the owner
+        assert rows[0][0].startswith("SR-002 may change what SR-001 says")
     else:
-        assert "SR-002 may change what SR-001 says" in rows[0][0]
+        assert "ask the owner now" in rows[0][0] and f"SR-002 {said} SR-001" in rows[0][0]
 
 
-@pytest.mark.sr("SR-198")
+@pytest.mark.sr("SR-722")
 def test_the_worst_sentence_decides_and_none_is_left_out() -> None:
     seen: list[str] = []
 
