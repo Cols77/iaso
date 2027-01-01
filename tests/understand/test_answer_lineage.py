@@ -392,3 +392,49 @@ def test_a_refused_link_is_named_with_what_is_wrong(world):  # noqa: F811
                       ({**good, "source": "sha256:none"}, "link 1: no reply .*sha256:none")):
         with pytest.raises(CaptureError, match=said):
             checked_links(core, [bad], plan, prompt)
+
+
+def test_a_loops_capture_links_an_answer_given_after_a_later_message_in_it(world):  # noqa: F811
+    from types import SimpleNamespace
+
+    from iaso.capture.records import CaptureError
+    from iaso.understand import cmd_intent, files
+    from iaso.understand.lineage import checked_links, unlinked_lines
+
+    core = open_core(world)
+    request = next(e["digest"] for e in map(json.loads, core.paths.prompt_lines()))
+    loop = cmd_intent.open_loop(world, SESSION, request)
+
+    def stamp(path, opened, built=None):
+        data = files.read_json(path)
+        data["opened_at"] = opened
+        data["stages"]["build"] = {"state": "passed", "at": built} if built else {"state": "open"}
+        cmd_intent.save(path, data)
+
+    def answer(session=SESSION):
+        return core.log_append("events", "question-answer", {
+            "session": session, "question": "Which format?", "options": ["CSV", "JSON"],
+            "answer": "CSV", "via": "question-tool", "request": "sha256:go-on"}).digest
+
+    def link(source):
+        plan = SimpleNamespace(updates=[("SR-001", {})], requirements=[], decisions=[],
+                               intent=None, intent_ref=None)
+        raw = [{"source": source, "target": "SR-001", "point": "the format"}]
+        return checked_links(open_core(world), raw, plan, request)
+
+    mine, other = answer(), answer("another-session")
+    past, later, future = "2020-01-01T00:00:00Z", "2020-01-02T00:00:00Z", "2999-01-01T00:00:00Z"
+    stamp(loop, past)
+    assert [e.digest for e, *_ in link(mine)] == [mine]
+    said = "\n".join(unlinked_lines(open_core(world), request))
+    assert mine in said and other not in said
+    with pytest.raises(CaptureError, match="must belong to this request"):
+        link(other)
+    for opened, built in ((future, None), (past, later)):       # before the loop, and after it
+        stamp(loop, opened, built)
+        with pytest.raises(CaptureError, match="must belong to this request"):
+            link(mine)
+    stamp(loop, past)
+    stamp(cmd_intent.open_loop(world, SESSION, "sha256:" + "b" * 64), later)
+    with pytest.raises(CaptureError, match="must belong to this request"):
+        link(mine)      # a newer loop's answer

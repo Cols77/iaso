@@ -226,6 +226,47 @@ def test_sr622_ex4_the_plan_line_shows_what_the_probe_saw_with_its_output_linked
     assert "the pane drew in colour" in line and str(out) in line
 
 
+@pytest.mark.sr("SR-622")
+def test_sr622_ex4_the_question_to_the_owner_links_what_the_probe_printed(
+        intent: Path, assumption: str, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    out = tmp_path / "terminal.txt"
+    out.write_text("pane drew\n", encoding="utf-8")
+    _probe_line(intent, assumption, "--probe-summary", "it drew", "--probe-output", str(out))
+    capsys.readouterr()
+    assert _verify(intent, "--show") == 0
+    asked = json.loads(capsys.readouterr().out.splitlines()[-1])["questions"][0]["question"]
+    assert f"seen: it drew (what it printed: {out})" in asked
+
+
+@pytest.mark.sr("SR-622")
+def test_sr622_ex1_a_summary_without_its_captured_output_does_not_open_the_gate(
+        intent: Path, assumption: str, gate: list[str], tmp_path: Path,
+        capsys: pytest.CaptureFixture) -> None:
+    _probe_line(intent, assumption, "--probe-summary", "pane drew")
+    assert _show(intent) == 0
+    assert _run(intent, *gate) == 1
+    err = capsys.readouterr().err
+    assert assumption in err and "--probe-output" in err
+    assert _verify(intent, "--line", assumption, "--probe-output", str(tmp_path / "none")) != 0
+
+
+@pytest.mark.sr("SR-620")
+def test_sr620_a_check_after_landing_needs_a_reason_the_owner_sees(
+        intent: Path, assumption: str, capsys: pytest.CaptureFixture) -> None:
+    after = ("--when", "after landing")
+    assert _verify(intent, "--line", "SR-040", *after) != 0
+    assert "--reason" in capsys.readouterr().err
+    assert _verify(intent, "--line", assumption, *after, "--reason", "later") != 0
+    assert "before landing" in capsys.readouterr().err
+    assert _verify(intent, "--line", "SR-040", *after, "--reason", "only main reloads it") == 0
+    capsys.readouterr()
+    assert _verify(intent, "--show") == 0
+    *shown, asked = capsys.readouterr().out.splitlines()
+    assert any("when after landing | why not before: only main reloads it" in ln for ln in shown)
+    assert "after it lands) - why not before: only main reloads it" in \
+        json.loads(asked)["questions"][0]["question"]
+
+
 # SR-621 EX-3: the coverage judge names a hidden assumption --------------------------------
 
 @pytest.mark.sr("SR-621")

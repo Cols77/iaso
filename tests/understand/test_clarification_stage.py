@@ -223,6 +223,20 @@ def test_sr568_ex4_go_passes_and_the_gaps_left_are_labelled_assumptions(
 
 
 @pytest.mark.sr("SR-568")
+def test_sr568_ex4_a_gap_the_owner_answered_is_no_assumption_on_go(
+        intent: Path, models: FakeDispatcher, tmp_path: Path) -> None:
+    """The evaluator on Codex: one of three was settled, and go listed all three."""
+    models.script = {"coverage": _gaps("gap one", "gap two", "gap three")}
+    assert _clarify(intent, tmp_path) == 1
+    open_core(intent).log_append("events", "question-answer", {
+        "via": "question-tool", "session": SESSION, "question": "Q: gap one?",
+        "answer": "Add it"})
+    assert _clarify(intent, tmp_path, "--go") == 0
+    assert _loop(intent)["stages"]["clarify"]["assumptions"] == [
+        "assumption: gap two", "assumption: gap three"]
+
+
+@pytest.mark.sr("SR-568")
 def test_sr568_ex5_no_gap_passes_the_coverage_part(
         intent: Path, models: FakeDispatcher, tmp_path: Path) -> None:
     models.script = {"coverage": {"findings": []}}
