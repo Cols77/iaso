@@ -67,6 +67,22 @@ def rename(root: Path | str, old: str, new: str) -> None:
         tmp.replace(path)
 
 
+def keep_loop(root: Path | str, data: dict) -> None:
+    """The state of a loop ``done`` closed, kept with the stage until the landing (``close``), for
+    a reopen to go on with (``kept_loop``)."""
+    held = _state(root, "")
+    if held.get("intent") == data.get("intent"):
+        path = _file(root)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({**held, "loop": data}), encoding="utf-8")
+        tmp.replace(path)
+
+
+def kept_loop(root: Path | str, intent: str) -> dict:
+    held = _state(root, intent)
+    return (held.get("loop") or {}) if held.get("intent") == intent else {}
+
+
 def is_work_copy(root: Path | str) -> bool:
     """A linked work copy (its ``.git`` is a file), not main's checkout."""
     return (Path(root) / ".git").is_file()
