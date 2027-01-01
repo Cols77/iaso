@@ -89,6 +89,10 @@ def _premise_text(entry: Mapping[str, Any]) -> str:
                              ("Option they picked", "picked"), ("Written beside it", "note"),
                              ("Confirmed as meaning", "reading"))
                          if answer.get(key)))
+    for reply in premise.get("unclear") or ():
+        options = "; ".join(_option_text(o) for o in reply.get("options") or ())
+        parts.append(f"Question: {reply.get('question')}\nOptions: {options}\n"
+                     f"Typed in reply, picking no option (not clear): {reply.get('typed')}")
     return "\n\n".join(parts)
 
 

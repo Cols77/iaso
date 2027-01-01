@@ -56,7 +56,8 @@ sha256 of the owner's message: `message_digest` in `iaso clarify --wait --json`.
   `"same_as": "I-7"`.
 - `answer_links`, beside `intent`: the owner's answers at the question tool that the records
   rest on. The judge is shown no answer that is not linked, so it asks the owner again. Link
-  only an answer that is about the record:
+  only an answer that is about the record. A reply they typed that iaso could not read as a
+  clear answer is linked the same way: the judge reads it, and approves nothing on it:
   `"answer_links": [{"source": "sha256:...", "target": "decision:1", "point": "floats"}]`.
   `source` is the answer's digest; `target` is `intent`, `#1` (first requirement),
   `decision:1`, or the id of a record in `updates`; `point` says what it settles; add
