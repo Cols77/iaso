@@ -229,8 +229,15 @@ def test_hold_can_be_switched_off_for_one_commit(tmp_path: Path) -> None:
     done = _git(root, "-c", "iaso.mergeHold=false", "commit", "-m", "Merge feat-x")
     assert done.returncode == 0, done.stdout + done.stderr
     from iaso.api import open_core
+    from iaso.log import commit_written
 
     assert "merge-override" in [e.kind for e in open_core(root).events()]
+    # I-19: git was committing, so the entry was only noted; the next iaso command commits it
+    assert "merge-override" in _git(root, "status", "--porcelain", "-uall").stdout
+    for line in commit_written(root):
+        raise AssertionError(line)
+    assert "merge-override" not in _git(root, "status", "--porcelain", "-uall").stdout
+    assert _git(root, "log", "-1", "--format=%s").stdout.strip() == "iaso: records written"
 
 
 # --------------------------------------------------------------- rebase, cherry-pick, revert

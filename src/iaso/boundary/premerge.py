@@ -1776,11 +1776,13 @@ def log_hold_bypass(root: Path) -> None:
 
     try:
         from iaso.api import open_core
+        from iaso.log import commit_next_time
 
         head = (_git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD") or "").strip()
         open_core(root).log_append("events", "merge-override", {
             "operation": git_operation(root), "merging": head,
             "into": (_git(root, "rev-parse", "HEAD") or "").strip(), "via": HOLD_KEY})
+        commit_next_time(root)
     except Exception:  # noqa: BLE001 - the owner's bypass is never blocked by logging
         pass
 
