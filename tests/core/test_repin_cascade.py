@@ -107,7 +107,9 @@ class Backend:
         self.asked.append((questions, prefix))
         if self.p is None:
             raise JudgmentUnavailable("judge", "timed out")
-        return SimpleNamespace(answers={"yes_no": SimpleNamespace(value=self.p)})
+        # a sentence is asked whether it is now untrue: the other way round
+        return SimpleNamespace(answers={name: SimpleNamespace(
+            value=self.p if name == "yes_no" else 1 - self.p) for name, _ in questions})
 
 
 class Dispatcher:
@@ -147,12 +149,12 @@ def test_ex1_jev_above_threshold_repins_without_sonnet(project: Path) -> None:
     assert _state(project) == "current"
     (entry,) = open_core(project).log_read("events", ["repin"])
     assert entry.payload["note"].startswith("tests pass, meaning unchanged (judge)")
-    # the question JEV is asked is the one the repin eval scores
-    ((name, question),), prefix = backend.asked[0]
-    assert question.instructions == repin.DECIDER_QUESTION
-    from iaso.understand import evalrepin
-
-    assert evalrepin.DECIDER_QUESTION == repin.DECIDER_QUESTION
+    # each sentence and each example is asked about on its own
+    questions, prefix = backend.asked[0]
+    asked = [q.instructions for _, q in questions]
+    assert len(asked) > 1 and all("make this sentence of the requirement untrue" in q
+                                  for q in asked)
+    assert any("EX-1: given" in q for q in asked)
     assert "add returns the sum." in prefix and "+    return a  +  b" in prefix
 
 
@@ -465,3 +467,13 @@ def test_a_plain_repin_of_a_stale_link_says_its_meaning_was_not_judged(project: 
     assert "iaso repin --after-tests" in out.err
     assert main(["repin", LINK, "--root", str(project)]) == 0   # current now: no notice
     assert "was not judged" not in capsys.readouterr().err
+
+
+@pytest.mark.sr("SR-310")
+def test_the_time_limit_reaches_the_host_behind_the_run_log(project: Path) -> None:
+    from iaso.config import Config
+    from iaso.understand.dispatch import Logged
+
+    host = SimpleNamespace(name="claude-code", timeout_s=120.0)
+    repin._cut_timeout(Logged(host, project, Config(), "haiku"), 30)
+    assert host.timeout_s == 30

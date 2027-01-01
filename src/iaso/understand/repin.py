@@ -17,6 +17,7 @@ import contextlib
 import difflib
 import hashlib
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -129,6 +130,8 @@ def _cut_timeout(target: Any, seconds: float) -> None:
     """Lower ``target.timeout_s`` (a dispatcher's, each host's of a fallback, or the judge
     client's) to ``seconds``, never raise it; a stub without one is left alone. Floored at
     0.05 s: a zero timeout reads as "no timeout" to sockets and subprocesses alike."""
+    while (inner := getattr(target, "__dict__", {}).get("inner")) is not None:
+        target = inner      # ``Logged`` and ``Noticed`` only pass the run on: the host waits
     for host in getattr(target, "hosts", None) or [target]:
         current = getattr(host, "timeout_s", None)
         if isinstance(current, (int, float)):
@@ -184,16 +187,40 @@ def decider_prompt(*, requirement: str, link_id: str, link_kind: str, path: str,
     return text
 
 
-def decider_probability(backend: Any, prompt: str) -> float:
-    """the judge's probability of yes; ``JudgmentUnavailable`` when it cannot answer."""
+SENTENCE_QUESTION = "Does the change make this sentence of the requirement untrue: \"{}\""
+SENTENCES_MAX = 24      # questions in one request; the others follow in the next one
+
+
+def sentences(requirement: str) -> list[str]:
+    """What ``links.judged_requirement`` says, a sentence or an example each, its title left out."""
+    lines = [x for x in requirement.split("\n\nThis link is for example ")[0].split("\n")[1:]
+             if x.strip()]
+    examples = [x for x in lines if re.match(r"(EX|AC)-\d+:|guard ", x)]
+    statement = " ".join(x for x in lines if x not in examples)
+    return [s for s in re.split(r"(?<=[.;])\s+(?=[A-Z])", statement) if s] + examples
+
+
+def decider_probability(backend: Any, prompt: str, requirement: str = "") -> float:
+    """The judge's probability that the link still holds; ``JudgmentUnavailable`` when it cannot
+    answer. With the ``requirement`` a code change is read against, each of its sentences is asked
+    about, and the worst one counts: at the owner's 0.9 that renewed 17 of 25 good links instead
+    of 9, for the same 3 of 14 wrong ones (1 January 2027)."""
     from iaso.judgment import JudgmentUnavailable
     from iaso.judgment.model import JudgmentQuestion
 
-    question = JudgmentQuestion.noul(DECIDER_QUESTION, "unchanged", "changed")
-    record = backend._ask([("yes_no", question)], prompt)
-    if record is None:
-        raise JudgmentUnavailable("decision", "no answer")
-    return float(record.answers["yes_no"].value)
+    asked = [(f"s{n}", JudgmentQuestion.noul(
+        SENTENCE_QUESTION.format(s), "yes, after the change it is no longer true",
+        "no, it is still true or the change does not touch it"))
+        for n, s in enumerate(sentences(requirement) if requirement else ())]
+    whole = [("yes_no", JudgmentQuestion.noul(DECIDER_QUESTION, "unchanged", "changed"))]
+    worst = 1.0
+    for at in range(0, max(len(asked), 1), SENTENCES_MAX):
+        record = backend._ask(asked[at:at + SENTENCES_MAX] or whole, prompt)
+        if record is None:
+            raise JudgmentUnavailable("decision", "no answer")
+        values = [float(a.value) for a in record.answers.values()]
+        worst = min(worst, *(1 - v for v in values) if asked else values)
+    return worst
 
 
 class DeciderTier:
@@ -219,7 +246,9 @@ class DeciderTier:
             p = decider_probability(self.backend, decider_prompt(
                 requirement=requirement, link_id=link_id, link_kind=link_kind, path=path,
                 change=change, requirement_before=requirement_before,
-                end="" if change else after[:DIFF_MAX]))
+                end="" if change else after[:DIFF_MAX]),
+                # a reworded requirement is read as a whole: its change is not the code's
+                "" if requirement_before else requirement)
         except Exception:  # noqa: BLE001 - judge unreachable or failing: Sonnet judges
             return None
         with contextlib.suppress(Exception):    # below the bar too: what a wrong refusal scores
