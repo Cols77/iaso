@@ -64,6 +64,8 @@ export const T = {
   studiesWriting: 'studies · writing',
   settingsChip: 'settings',
   overviewChip: 'overview',
+  loopMapChip: 'loop map',
+  loopMapFailed: 'iaso could not open the loop map in the browser. Try again.',
   overviewFailed: 'iaso could not open the overview in the browser. Try again.',
   settingsMode: (m: string) => `  evaluator checks every proof: ${m === 'always' ? 'always' : 'ask me each time'}`,
   settingsAlways: 'always',

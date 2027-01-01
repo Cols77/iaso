@@ -39,7 +39,7 @@ def intent_line(core: Any, ctx: Mapping[str, Any]) -> Line | None:
     session = ctx.get("session")
     if not session:
         return None
-    from iaso.understand.cmd_intent import STAGES, _passed, loops
+    from iaso.understand.cmd_intent import STAGES, _over, _passed, loops
 
     found = [d for _, d in loops(Path(core.root), str(session))
              if not _passed(d, "build") and not d.get("handed_to")]
@@ -56,7 +56,7 @@ def intent_line(core: Any, ctx: Mapping[str, Any]) -> Line | None:
     tasks = data.get("tasks") if isinstance(data.get("tasks"), Mapping) else {}
     step = str(data.get("step") or "")
     left = [str(x) for x in tasks.get("left") or ()] or [
-        s for s in STAGES if not _passed(data, s) and s != step]
+        s for s in STAGES if not _over(data, s) and s != step]
     now = ""
     if tasks.get("label"):
         total = f"/{tasks['total']}" if tasks.get("total") else ""
@@ -132,12 +132,25 @@ def blocks_line(summary: Mapping[str, Any] | None) -> str | None:
     return "iaso: tests block now: " + " | ".join(parts) if parts else None
 
 
+def evaluator_lines(core: Any, ctx: Mapping[str, Any]) -> list[Line]:
+    """SR-719: the evaluator checks that failed or were lost, one line until that changes."""
+    try:
+        from iaso.evaluate import told
+
+        line = told.line(core, str(ctx.get("session") or ""))
+    except Exception:  # noqa: BLE001 - an advisory line never costs the others
+        return []
+    return [line] if line else []
+
+
 def session(core: Any, ctx: Mapping[str, Any]) -> list[Line]:
-    """(1): the intent line, the questions waiting, the open known issues, the records
-    changed since the agent last saw them, and what the tests block now."""
+    """(1): the intent line, the questions waiting, the evaluator checks that did not
+    pass or were lost, the open known issues, the records changed since the agent last saw
+    them, and what the tests block now."""
     from iaso import debug
 
     out = [line for line in (intent_line(core, ctx), _questions_line(core)) if line]
+    out += evaluator_lines(core, ctx)
     try:
         out += [Line(text) for text in debug.known_lines(core.root)]
     except Exception:  # noqa: BLE001 - a broken register never costs the brief
@@ -175,7 +188,7 @@ def symptom(core: Any, ctx: Mapping[str, Any]) -> list[Line]:
 def prompt(core: Any, ctx: Mapping[str, Any]) -> list[Line]:
     """(2) and (5): the intent line when the message does not name it, a known issue."""
     line = intent_line(core, ctx)
-    return [*([line] if line else []), *symptom(core, ctx)]
+    return [*([line] if line else []), *evaluator_lines(core, ctx), *symptom(core, ctx)]
 
 
 # -- (3) an edit ---------------------------------------------------------------------------

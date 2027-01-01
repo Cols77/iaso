@@ -67,7 +67,7 @@ def _look(core: Any, wt: Path, row: dict[str, Any], call: Any, runner: Any) -> d
 
 
 def _checker(core: Any, wt: Path, row: dict[str, Any], agent: Any) -> Any:
-    _, model = selfdebug._first_model(core.config, None)
+    _, model = selfdebug._first_model(core.config, None, core.root)
     return lambda older: agent(round=0, case=row, worktree=wt, model=model, previous=[],
                                evidence=selfdebug._evidence(core, row), older_cases=older)
 

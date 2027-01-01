@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 
@@ -11,6 +12,10 @@ def on_prompt(ctx: Any, core: Any, entry: Any) -> list[str]:
     job), then ``queue.retry_failed``. Returns agent-facing lines. Never raises: a failing
     understand layer never blocks the prompt."""
     lines: list[str] = []
+    with contextlib.suppress(Exception):
+        from iaso import levels
+
+        levels.new_turn(ctx.root, getattr(ctx, "session_id", ""))
     try:
         from iaso import study
 

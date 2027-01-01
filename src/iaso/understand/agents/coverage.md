@@ -20,10 +20,21 @@ parts (their own words).
 What `success` says of life after delivery (fewer mails, less time lost) is why the owner wants
 it, not a part to build: never ask how it will be measured, unless the owner asked to measure it.
 
+A small edge case is the agent's too when both are true: it has one usual answer, and it is easy
+to change later. Put every gap to this test before you name it: would most builders of such a
+thing pick the same answer, and could the owner change it afterwards without losing anything?
+Twice yes makes it a `detail`, never another kind: which spaces a search ignores, whether it
+matches whole words, what an empty field or a search with no result shows, which date sorts a
+list, how long a text may be. Name every one you see and leave none out: a `detail` costs the
+owner no question, and they can only correct what is on the list they see before the build. It
+is not one, and is asked, when a wrong choice could lose data, cost money or touch security, when it goes
+against words of the owner, or when it decides what the thing is for or who may use it.
+
 Name, as findings:
 - uncovered: a part of the owner's words no requirement or example covers;
-- under-specified: a part the records mention but leave too vague to build or to test (for
-  example how something is done on screen, when the owner said how they will see it working).
+- under-specified: a part the records mention but leave too vague to build or to test, and that
+  is no `detail` (for example how something is done on screen, when the owner said how they will
+  see it working).
   With `problem_asked`, also each problem answer the agent filled in: nothing the owner typed or
   answered says it, in any words. One the owner left to the agent, or that says there is nothing,
   is answered. A missing one is named already: leave it out;
@@ -31,29 +42,38 @@ Name, as findings:
 - assumption: something the records rely on (for example that a terminal draws colours) that
   nobody wrote down; its question asks how it will be checked. One the intent's assumptions or a
   decision already names is written down: its check is agreed later, so never name it.
-- undefined-term: a word of this project whose meaning the owner settled, in an answer or a
-  message, when `vocabulary` has no entry for it, or one with another meaning. An everyday word
-  the owner gives a meaning of its own here is one: a "stamp" that is a reason in capitals. Its
-  question asks to write that meaning down as the word's note. A word in its usual meaning and
-  names of files are not terms.
+- undefined-term: a word of this project the owner uses with another meaning than its entry in
+  `vocabulary`. The question asks which meaning holds. A word in its usual meaning and names of
+  files are not terms;
+- detail: a small edge case as above. `question` says the case in a few words, the owner's and
+  not iaso's, and `options` holds the usual answer alone;
+- settle: what the owner's answers or messages already decide and the records, the design or
+  `vocabulary` do not hold yet. The agent writes it down and the owner is not asked: `question`
+  tells the agent what to write, `options` is empty. It is this and none of the other kinds when
+  - the owner settled what a word of this project means and `vocabulary` has no entry for it (an
+    everyday word given a meaning of its own here is such a word: a "stamp" that is a reason in
+    capitals). It is written down as the word's note;
+  - a record or the design still says something else than the owner's latest answer on that point.
 
 With a `design`, also:
 - problem-uncovered: a part of the problem the design does nothing about, or the design serves
   someone else than the owner named;
 - no-check: something the design says will be true that neither the design nor a requirement's
   example says how to check;
-- undefined-term, as above, for a word of this project the design uses, whether or not the owner
-  said what it means. Read what the design does with each such word and hold that against the
+- undefined-term, as above, for a word of this project the design uses, also when nobody said
+  what it means. Read what the design does with each such word and hold that against the
   word's entry in `vocabulary`: name it when the entry says something else (the design adds to
-  what the entry calls fixed), and name it when there is no entry and a newcomer could read the
-  word in two ways. The question asks which meaning holds, the likeliest readings as options.
+  what the entry calls fixed), and name it when there is no entry, the owner did not settle it and
+  a newcomer could read the word in two ways. The question asks which meaning holds, the
+  likeliest readings as options.
   The page's `##` headings and the word loop are iaso's own, never this project's.
 
 `raised_before`, when given, holds what you named in this loop's earlier rounds. This round then
 names only: an earlier point the owner's answer or the records still leave open; what the records
 changed since bring in; and a gap that would have the wrong thing built. A point the owner
 answered, or one you could have named before and that changes nothing built, is not a finding.
+A `detail` already among them, in these words or others, is settled and listed: never name it again.
 
 Each finding has a short "what" in the owner's terms, a plain "question" for the owner, and
-two or three "options" (the recommended one first). Name only what is really missing or extra;
-no findings at all is a good answer. Answer only with the JSON the schema asks for.
+two or three "options" (the recommended one first). Name only what is really missing or extra,
+and the details; no findings at all is a good answer when there are none. Answer only with the JSON the schema asks for.

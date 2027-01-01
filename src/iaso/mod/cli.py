@@ -61,6 +61,7 @@ def run(command: str, argv: list[str]) -> int:
     parser.add_argument("--session", required=True)
     parser.add_argument("--study", default=None)
     parser.add_argument("--overview", action="store_true")
+    parser.add_argument("--loop-map", action="store_true")
     parser.add_argument("--loop", default="")
     parser.add_argument("--depth", default=None)
     parser.add_argument("--refresh", choices=("yes", "no"), default=None)
@@ -129,8 +130,12 @@ def run(command: str, argv: list[str]) -> int:
             if args.overview:
                 _answer(launch.open_overview(root, args.session, key), args.as_json)
                 return EXIT_OK
+            if args.loop_map:
+                _answer(launch.open_loop(root, args.session, key), args.as_json)
+                return EXIT_OK
             if not args.study:
-                print("iaso mod room: --study or --overview is required", file=sys.stderr)
+                print("iaso mod room: --study, --overview or --loop-map is required",
+                      file=sys.stderr)
                 return EXIT_USAGE
             _answer(launch.open_study(root, args.session, key, args.study), args.as_json)
             return EXIT_OK

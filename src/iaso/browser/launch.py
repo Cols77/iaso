@@ -95,6 +95,21 @@ def open_overview(root: Path, session: str, key: str) -> dict[str, Any]:
     return {"origin": origin, "page": "overview"}
 
 
+def open_loop(root: Path, session: str, key: str) -> dict[str, Any]:
+    """Open the room on the loop's page (SR-715), on this session's open loop when it has one."""
+    from iaso.understand import cmd_intent, loops
+
+    mine = [d for tree in loops.checkouts(root) for _, d in cmd_intent.loops(tree.path, session)
+            if not d.get("handed_to") and not cmd_intent._passed(d, "build")]
+    which = str(max(mine, key=lambda d: str(d.get("opened_at") or ""))["digest"]).removeprefix(
+        "sha256:")[:12] if mine else ""
+    origin, token = _room(root, session, key)
+    if not webbrowser.open(f"{origin}/?page=loop" + (f"&loop={which}" if which else "")
+                           + f"#token={token}"):
+        raise OSError("the default browser did not open")
+    return {"origin": origin, "page": "loop", "loop": which}
+
+
 def open_design_preview(root: Path, slug: str) -> None:
     """Open the newly published preview once, using a fresh local room capability."""
     found = study.get(root, slug)

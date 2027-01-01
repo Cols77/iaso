@@ -1,8 +1,9 @@
-"""The one question a loop opens with: how strictly iaso checks it. The owner's pick is a preset
-of ``levels`` for that loop: the answer hook sets it (``answered``), never the agent. Because the
-owner picked it, it also reaches the merge of the loop's branch (``picks``): git keeps which loops
-a branch holds in the branch's own settings, and each pick is read from the logged answer, not
-from a file the agent can write. Of several loops the strictest counts."""
+"""The one question a loop opens with: how strictly iaso checks it. The owner's pick is a recipe
+(``iaso.recipes``: a ready-made profile or one of their own) for that loop: the answer hook sets
+it (``answered``), never the agent. Because the owner picked it, it also reaches the merge of the
+loop's branch (``picks``): git keeps which loops a branch holds in the branch's own settings, and
+each pick is read from the logged answer, not from a file the agent can write. Of several loops
+the strictest counts."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from iaso import levels
+from iaso import levels, recipes
 from iaso.understand import files
 
 PROFILES = {
@@ -29,6 +30,7 @@ PROFILES = {
              "slowest."),
 }
 RECOMMENDED = " (Recommended)"
+OFFERED = 4             # options the question tool takes
 _KEY = "iasoloop"       # git config branch.<name>.iasoloop, one line a loop (``_id``)
 
 
@@ -51,23 +53,41 @@ def ask(path: Path, goal: str, recommend: str = "", why: str = "",
     if held and not again:
         return None
     machine = levels.machine_preset()
-    if recommend not in PROFILES:
+    known = {r.name: r for r in (*recipes.owners()[0], *recipes.ready().values())}
+    if recommend not in known:
         recommend, why = machine if machine in PROFILES else "full", ""
     why = why.strip() or ("this machine is set to it" if recommend == machine
                           else "nothing else is set on this machine")
     goal = " ".join(goal.split())
     goal = goal if len(goal) <= 90 else goal[:89] + "…"
     text = f'How strictly should iaso check this work: "{goal}"?'
+    # the recommended one first, then this machine's, the owner's own and the ready-made ones
+    names = sorted(known, key=lambda n: (n != recommend, n != machine))
+    if left := names[OFFERED:]:
+        text += f" Also there, type its name: {', '.join(known[n].label for n in left)}."
     options = []
-    for name in sorted(PROFILES, key=lambda n: n != recommend):     # the recommended one first
-        label, does = PROFILES[name]
+    for name in names[:OFFERED]:
+        label, does = known[name].label, known[name].does
         options.append({"label": label + RECOMMENDED, "description":
                         f"{does} Recommended: {why.rstrip('.')}."} if name == recommend
                        else {"label": label, "description": does})
     files.write_json_atomic(path, {**data, "profile": {
-        **held, "asked": text, "recommended": recommend}})
+        **held, "asked": text, "recommended": recommend,
+        "offered": {n: r.mark() for n, r in known.items()}}})
     return {"questions": [{"question": text, "header": "Checks", "multiSelect": False,
                            "options": options}]}
+
+
+def _ours(entry: Mapping[str, Any]) -> bool:
+    return str(entry.get("question") or "").startswith("How strictly should iaso check")
+
+
+def names_one(entry: Mapping[str, Any]) -> bool:
+    """The owner typed a recipe's name at this question, one iaso can use or not."""
+    try:
+        return _ours(entry) and recipes.find(str(entry.get("answer") or "")) is not None
+    except recipes.Unreadable:
+        return True
 
 
 def answered(core: Any, session: str, entries: Sequence[dict[str, Any]],
@@ -79,7 +99,7 @@ def answered(core: Any, session: str, entries: Sequence[dict[str, Any]],
 
     roots = [Path(core.root), *log.sibling_roots(core.paths)]
     for entry in entries:
-        if not str(entry.get("question") or "").startswith("How strictly should iaso check"):
+        if not _ours(entry):
             continue
         found = [(r, p, d) for r in roots for p, d in cmd_intent.loops(r, session)
                  if not d.get("handed_to")
@@ -88,18 +108,35 @@ def answered(core: Any, session: str, entries: Sequence[dict[str, Any]],
             continue
         root, path, data = found[-1]
         picked = str(entry.get("answer") or "").removesuffix(RECOMMENDED)
-        name = next((n for n, (label, _) in PROFILES.items() if label == picked), "")
-        if not name:
-            lines.append("iaso: no level of checks was picked, so this machine's settings hold "
+        try:
+            recipe, why = recipes.find(picked), "no level of checks was picked"
+            if recipe and recipe.name not in PROFILES and recipe.mark() != (
+                    data["profile"].get("offered") or {}).get(recipe.name):
+                recipe, why = None, (f"the recipe {recipe.name} changed since the question showed "
+                                     "it: ask the question again")
+        except recipes.Unreadable as exc:
+            recipe, why = None, str(exc)
+        if recipe is None:
+            lines.append(f"iaso: {why}, so this machine's settings hold "
                          "for the loop. Tell the owner, and go on")
             continue
-        entry["profile"] = {"name": name, "loop": _id(data)}
+        held = {k: v for k, v in recipe.levels.items() if k != "models"}
+        if recipe.name not in PROFILES:
+            held["recipe"] = recipe.name
+        # the levels as picked, so a file changed later never changes what the owner said yes to
+        own = {"models": dict(recipe.models), "skip": list(recipe.skip)}
+        entry["profile"] = {"name": recipe.name, "loop": _id(data), "levels": held, **own}
         models = (data.get("levels") or {}).get("models")
-        cmd_intent.save(path, {**data, "profile": {**data["profile"], "picked": name}, "levels": {
-            "preset": name, **({"models": models} if models else {})}})
+        cmd_intent.save(path, {
+            **data, "profile": {**data["profile"], "picked": recipe.name},
+            "levels": {**held, **({"models": models} if models else {})},
+            "recipe": own})
         levels.LOOP_SESSION = session
         levels.free_stage(root)
-        lines.append(f"iaso: this loop runs with: {PROFILES[name][0]}. "
+        lines.append(f"iaso: this loop runs with: {recipe.label}. "
+                     + (recipe.does + " " if recipe.name not in PROFILES else "")
+                     + (f"In this loop {cmd_intent.PROOF_SKIPPED}. "
+                        if "proof" in recipe.skip else "")
                      + (levels.notice(root).removeprefix("iaso: ") or "Checks stop as they say"))
 
 
@@ -136,9 +173,10 @@ def unbind(root: Path | str) -> None:
         _git(root, "config", "--unset-all", f"branch.{branch}.{_KEY}")
 
 
-def picks(root: Path | str, branch: str = "") -> list[str]:
-    """The owner's pick for each loop whose work ``branch`` holds (default: the one checked out),
-    "" for a loop they picked nothing for. No loop is known of a branch made by hand or a batch."""
+def picks(root: Path | str, branch: str = "") -> list[dict[str, str]]:
+    """The levels the owner picked for each loop whose work ``branch`` holds (default: the one
+    checked out), ``{}`` for a loop they picked nothing for. No loop is known of a branch
+    made by hand or a batch."""
     from iaso import log
     from iaso.api import open_core
 
@@ -148,12 +186,17 @@ def picks(root: Path | str, branch: str = "") -> list[str]:
     if not loops:
         return []
     paths = open_core(Path(root)).paths
-    found: dict[str, tuple[str, str]] = {}
-    for entry in [*log.read_kinds(paths, "events", ("question-answer",)),
-                  *log.kinds_of_other_checkouts(paths, ("question-answer",))]:
+    found: dict[str, tuple[str, dict[str, str]]] = {}
+    said = ("question-answer", "loop-setup")    # answered, or set on the loop's page (SR-716)
+    for entry in [*log.read_kinds(paths, "events", said),
+                  *log.kinds_of_other_checkouts(paths, said)]:
         pick = entry.payload.get("profile")
-        if isinstance(pick, Mapping) and pick.get("name") in PROFILES \
-                and not entry.payload.get("non_answer"):
+        if not isinstance(pick, Mapping) or entry.payload.get("non_answer"):
+            continue
+        held = pick.get("levels") or (      # an answer from before recipes names a profile alone
+            {"preset": str(pick["name"])} if pick.get("name") in PROFILES else None)
+        if isinstance(held, Mapping):
             loop = str(pick.get("loop"))
-            found[loop] = max(found.get(loop, ("", "")), (str(entry.at), str(pick["name"])))
-    return [found.get(loop, ("", ""))[1] for loop in loops]
+            found[loop] = max(found.get(loop, ("", {})), (str(entry.at), levels.trusted(held)),
+                              key=lambda f: f[0])
+    return [found.get(loop, ("", {}))[1] for loop in loops]

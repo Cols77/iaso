@@ -40,7 +40,9 @@ Decide:
   pick).
 - Every gap is asked: set its `blocking` to true and put the suggestion you would pick first,
   however sure you are of it. Never turn a gap into an assumption: `assumptions` holds only
-  details whose answer changes nothing in what gets built. All the gaps are asked at once, with
+  details whose answer changes nothing in what gets built, and small edge cases with one usual
+  answer that is easy to change later, both (which spaces a search ignores); never one where a
+  wrong choice could lose data, cost money or touch security. All the gaps are asked at once, with
   the question tool, in one turn. The count alone never turns the questions into a spec session.
 - Write every question as the one decision, with the recommended suggestion first and a
   one-line consequence for each suggestion. Use the person's own vocabulary, never the names of
