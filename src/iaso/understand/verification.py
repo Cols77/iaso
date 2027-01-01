@@ -6,6 +6,7 @@ plan gate holds while the plan was not shown after its last change."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ WHEN_WORDS = {"before planning": "before anything is built", "at build": "while 
               "before landing": "before it lands"}
 PLAN_YES, PLAN_CHANGE = "Yes, check it this way", "Change a check"
 SKIP_YES, SKIP_NO = "Yes, skip this probe", "No, the probe must run"
+MARK = re.compile(r"\s*\(recommended\)\s*$", re.I)
 
 
 def assumptions_of(core: Any, intent: str) -> list[str]:
@@ -156,14 +158,14 @@ def answered(core: Any, asked: str, *, session: str = "",
              since: str = "") -> tuple[str, str] | None:
     """When and what: the owner's last question-tool answer to exactly ``asked``, in any checkout
     (a loop opened in main keeps its answers in main's log): of ``session`` when named, not
-    before ``since``."""
+    before ``since``. The "(Recommended)" an agent puts after an option is not part of it."""
     from iaso.api import open_core
     from iaso.understand import cmd_intent
     from iaso.understand.judge import question_key
     from iaso.words import events_of
 
     key = question_key(asked)
-    found = [(str(e.at), str(e.payload.get("answer") or ""))
+    found = [(str(e.at), MARK.sub("", str(e.payload.get("answer") or "")))
              for n, checkout in enumerate(cmd_intent._checkouts(Path(core.root)))
              for e in events_of(core if n == 0 else open_core(checkout), ("question-answer",))
              if e.payload.get("via") == "question-tool" and not e.payload.get("non_answer")
