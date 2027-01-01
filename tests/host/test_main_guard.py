@@ -255,9 +255,17 @@ def test_a_command_that_only_reads_brings_no_hint(main: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("guard.main: warn\n", encoding="utf-8")
     assert bash(main, reads) == {} and "warn" not in levels.counts(main)["guard.main"]
+    # a write word beside the code, or in a folder's name, is no write
+    near = ("python3 - <<'E'\nimport glob\nprint(glob.glob('src/*'))\nE\n"
+            "grep -rn 'def _write' ../rewrite-x")
+    assert bash(main, near) == {} and "warn" not in levels.counts(main)["guard.main"]
     for code in ("open('src/app.py', 'w')", "Path('a').write_text('')", "os.remove('a')"):
         bash(main, f"python3 -c \"{code}\"")
-    assert levels.counts(main)["guard.main"]["warn"] == 3
+    for mixed in ("cat src/app.py; rm src/app.py", "echo $(cat src/app.py) > src/app.py",
+                  reads + "\ntouch src/b.py", "git log -1; git commit -m x",
+                  "ls; python3 - <<'E'\nprint(1)\nopen('src/app.py', 'w')\nE"):
+        bash(main, mixed)
+    assert levels.counts(main)["guard.main"]["warn"] == 8
 
 
 @pytest.mark.parametrize("code", [
