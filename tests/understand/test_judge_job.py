@@ -489,7 +489,9 @@ def test_evalset_judge_cases_load_and_run_on_the_fake(repo: Path, capsys) -> Non
     assert [c["name"] for c in cases] == [
         "int016-first-readback-beyond", "int013-first-readback-beyond", "int004-supported",
         "int006-answer-b-supported", "int007-answer-b-supported",
-        "int008-answer-a-supported", "typed-acceptance-picks-the-writers-option"]
+        "int008-answer-a-supported", "typed-acceptance-picks-the-writers-option",
+        "general-request-undoes-a-confirmed-rule",
+        "general-request-with-the-confirmed-rule-kept"]
     for case in cases:                                   # frozen copies, never read live
         (entry,) = case["inputs"]["records"]
         assert entry["hash"].startswith("sha256:frozen-") and entry["premise"]["messages"]
@@ -498,9 +500,9 @@ def test_evalset_judge_cases_load_and_run_on_the_fake(repo: Path, capsys) -> Non
     assert all(r["passed"] for r in results)
     assert evalrun.run("eval", ["--fake", "--root", str(repo)]) == 0
     (run,) = [e for e in open_core(repo).events() if e.kind == "eval-run"]
-    assert run.payload["passed"] >= 7 and run.payload["model"] == "fake"
-    # the run holds every lane's cases now (read, judge, clarify): the judge's seven are in it
-    assert len([c for c in run.payload["cases"] if c["kind"] == "judge"]) == 7
+    assert run.payload["passed"] >= 9 and run.payload["model"] == "fake"
+    # the run holds every lane's cases now (read, judge, clarify): the judge's nine are in it
+    assert len([c for c in run.payload["cases"] if c["kind"] == "judge"]) == 9
     assert f"{len(run.payload['cases'])} cases" in capsys.readouterr().out
 
 

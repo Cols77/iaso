@@ -14,6 +14,7 @@ from capture.capture_helpers import log_prompt
 from iaso import log
 from iaso.api import open_core
 from iaso.capture import proof
+from iaso.capture.capture import capture
 from iaso.contracts import Target
 from iaso.understand import clarify, cmd_intent, files, gate, hooks, typed, worker
 from understand.fakes import agree_plan
@@ -411,6 +412,16 @@ def test_open_on_an_ordinary_message_says_no_loop_not_start_building(
     assert "No intent loop opened" in out and "start building" not in out
 
 
+def test_open_beside_an_open_loop_says_to_go_on_with_it(
+        repo: Path, engine_standins: Any, capsys: pytest.CaptureFixture) -> None:
+    """Benchmark dbgf-j: told that no loop opened, the agent built outside the open one."""
+    cmd_intent.open_loop(repo, SESSION, "sha256:" + "b" * 64)
+    _say(repo, "and use tabs, please")
+    assert _run(repo, "open", "--wait", "--timeout", "5") == 0
+    out = capsys.readouterr().out
+    assert "already open" in out and "clarify step" in out and "No intent loop" not in out
+
+
 @pytest.mark.parametrize("ident", ["INT-001", "SR-040"])
 def test_ex5_a_record_that_contradicts_the_owners_words_holds_the_gate_until_reworded(
         intent: Path, tmp_path: Path, monkeypatch: Any, capsys: Any, ident: str) -> None:
@@ -476,7 +487,15 @@ def test_a_problem_topic_without_an_answer_is_named_by_the_gate(
     gate_it = ("gate", "clarify", "--intent", "INT-001", "--findings", _findings(tmp_path, "low"))
     assert _run(intent, *gate_it) == 1
     said = capsys.readouterr().err
-    assert "situation" in said and "success" in said and "out of scope" in said
+    assert "situation they are in" in said and "success look" in said and "stays out" in said
     assert "Who is this for" not in said and "What hurts" not in said
+    # an answer the agent did not keep was asked again, all five of them (2027-01-01)
+    assert "ask nothing: write their answer" in said and "Ask only those they never" in said
+    assert "Ask the owner these" not in said
+    core, doc = open_core(intent), said[said.index('"updates": ['):].split("]", 1)[0] + "]"
+    capture(core, json.loads("{" + doc.replace("...", "kept") + "}"))
+    assert open_core(intent).index()["INT-001"].fields["problem"] == {
+        "who": "shop staff", "hurts": "it is slow", "situation": "kept", "success": "kept",
+        "out_of_scope": "kept"}
     write_record(intent, int_text(1))
     assert _run(intent, *gate_it) == 0

@@ -370,6 +370,24 @@ def _intent(core: Any, intent: str) -> None:
         raise LookupError(f"no intent {intent}")
 
 
+def _live_intent(core: Any, intent: str, session: str | None) -> str:
+    """``intent``, or the one that replaced it while this session's loop was on it (benchmark
+    numer-j, 2027-01-01: the gate kept judging the replaced one against its own replacement).
+    ``_find`` then moves the loop."""
+    from iaso.query import superseded_ids
+
+    _intent(core, intent)
+    root, index = Path(core.root), core.index()
+    gone = superseded_ids(index)
+    if not session or intent not in gone:
+        return intent
+    held = {d.get("intent") for _, d in loops(root, session)
+            if not d.get("handed_to") and not _passed(d, "build")}
+    heirs = [r.id for r in index.values() if r.kind == "intent" and r.id not in gone
+             and intent in _replaced_by(root, r.id)]
+    return heirs[0] if intent in held and len(heirs) == 1 else intent
+
+
 def requirements_of(core: Any, intent: str) -> list[str]:
     """The live requirements linked to ``intent`` (derives_from or decides). A superseded one
     no longer counts; the requirement that replaces it does, wherever it was captured."""
@@ -466,6 +484,8 @@ def own_session() -> str | None:
 
 
 NO_LOOP = "iaso: No intent loop opened: the latest message is not a /iaso intent command."
+LOOP_GOES_ON = ("iaso: this session's intent loop is already open ({intent}), at its {step} step: "
+                "go on with it there; the latest message opens no second one.")
 
 
 def cmd_open(core: Any, args: argparse.Namespace) -> int:
@@ -529,7 +549,13 @@ def cmd_open(core: Any, args: argparse.Namespace) -> int:
                 lines.append(f"iaso: {exc}")
         lines += [*filter(None, [levels.notice(root)]), *levels.hints(root)]
     else:   # report-b04c212a: with no loop, never "start building"
-        lines = [NO_LOOP if line == cmd_clarify.READY else line for line in outcome.lines]
+        said = NO_LOOP
+        if held := [d for _, d in loops(root, session) if session and not d.get("handed_to")
+                    and not _passed(d, "build")]:
+            step = next((s for s in STAGES if not _over(held[-1], s)), STAGES[-1])
+            said = LOOP_GOES_ON.format(
+                intent=held[-1].get("intent") or "no intent recorded yet", step=step)
+        lines = [said if line == cmd_clarify.READY else line for line in outcome.lines]
     emit({**outcome.as_json(), "loop": opened.as_posix() if opened else None, "lines": lines}
          if args.as_json else lines, args.as_json)
     return 0
@@ -568,7 +594,7 @@ def _profile_question(core: Any, session: str | None, args: argparse.Namespace) 
 
 def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
     root = Path(core.root)
-    _intent(core, args.intent)
+    args.intent = _live_intent(core, args.intent, _session(args, root))
     path, data = _find(root, _session(args, root), args.intent)
     if not _passed(data, "clarify"):
         raise ValueError("the clarify gate has not passed")
@@ -601,7 +627,7 @@ def cmd_verify(core: Any, args: argparse.Namespace) -> int:
     from iaso.understand import verification
 
     root = Path(core.root)
-    _intent(core, args.intent)
+    args.intent = _live_intent(core, args.intent, _session(args, root))
     path, data = _find(root, _session(args, root), args.intent)
     if args.line:
         verification.change(core, args.intent, data, args.line, check=args.check, by=args.by,
@@ -668,7 +694,7 @@ def _one_gate(core: Any, args: argparse.Namespace) -> int:
 
 def _gate(core: Any, args: argparse.Namespace) -> int:
     root = Path(core.root)
-    _intent(core, args.intent)
+    args.intent = _live_intent(core, args.intent, _session(args, root))
     path, data = _find(root, _session(args, root), args.intent)
     if (args.preview_file or args.plan_file) and args.stage != "plan":
         raise ValueError("the design preview belongs to the plan review")
@@ -897,9 +923,19 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
     if found and not go:
         data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": found}
         settled = [f for f in found if f.get("kind") == "settle"]
-        ask = [f for f in found if f not in settled]
+        unwritten = [f for f in found if f.get("kind") == "unwritten"]
+        ask = [f for f in found if f not in settled and f not in unwritten]
         if _holds(core, path, data, "gate.coverage",
-                  f"the clarify gate: {len(ask)} question(s) for the owner", [
+                  f"the clarify gate: {len(ask)} question(s) for the owner" if ask else
+                  "the clarify gate: answers to write into the intent", [
+                *(["iaso: the clarify gate does not pass: the intent keeps no answer to these "
+                   "questions about the problem. Where the owner answered one in this loop, ask "
+                   "nothing: write their answer in the intent with iaso capture, under "
+                   '"updates": [{"id": "' + str(args.intent) + '", "problem": {'
+                   + ", ".join(f'"{f["topic"]}": "..."' for f in unwritten) + "}}]. Ask only "
+                   "those they never answered, one question per call, then judge again:",
+                   *(f"  {f['topic']}: {f['question']}" for f in unwritten)]
+                  if unwritten else []),
                 *([f"iaso: the clarify gate does not pass: the records leave {len(ask)} part(s) "
                    "uncovered, under-specified or beyond the owner's words. Ask the owner these "
                    "in ONE question-tool call (recommendation first), update the records and "
@@ -926,10 +962,11 @@ TOPICS = {"who": "Who is this for?", "situation": "What is the situation they ar
 
 
 def _unanswered(core: Any, intent: str) -> list[dict[str, Any]]:
-    """SR-630: a plain check, no model: each problem topic the intent holds no answer to."""
+    """SR-630: a plain check, no model: each problem topic the intent holds no answer to. The
+    owner may have answered it and the agent not kept it: asked again in two loops (2027-01-01)."""
     said = core.index()[intent].fields.get("problem") or {}
-    return [{"kind": "under-specified", "what": f"the problem: {topic.replace('_', ' ')}",
-             "question": question, "options": ["the likeliest answer first", "another reading"]}
+    return [{"kind": "unwritten", "topic": topic, "what": f"the problem: {topic.replace('_', ' ')}",
+             "question": question}
             for topic, question in TOPICS.items() if not said.get(topic)]
 
 
@@ -1389,7 +1426,7 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
     from iaso.capture import proof
 
     root = Path(core.root)
-    _intent(core, args.intent)
+    args.intent = _live_intent(core, args.intent, _session(args, root))
     path, data = _find(root, _session(args, root), args.intent)
     if _held_earlier(core, path, data, args.intent, ("clarify", "plan")):
         return EXIT_FINDINGS    # SR-608: a stale gate re-ran first and did not pass
@@ -1449,6 +1486,10 @@ def cmd_done(core: Any, args: argparse.Namespace) -> int:
         "intent": args.intent, "digest": data["digest"],
         **({"changes": data["changes"]} if data.get("changes") else {}),    # no plain recipe's run
         **({"let_through": let_through} if let_through else {})})
+    from iaso import stages
+
+    if stages.is_work_copy(root):
+        stages.keep_loop(root, data)
     _clean_up(root, path, data)     # first: its scratch files are no uncommitted work
     if not let_through:     # the merge check takes a closed loop for a proven one
         _record_closed(core, root, args.intent)
@@ -1773,8 +1814,23 @@ def cmd_reopen(core: Any, args: argparse.Namespace) -> int:
     from iaso import stages
 
     root = Path(core.root)
-    got = stages.reopen(root, args.intent, args.to, args.reason, session=_session(args, root))
+    session = _session(args, root)
+    kept = stages.kept_loop(root, args.intent)      # the stage's next write drops it
+    got = stages.reopen(root, args.intent, args.to, args.reason, session=session)
     print(f"iaso: {got.intent} reopened at {got.to}; reason recorded; built work is kept")
+    held = [(p, d) for r in _checkouts(root) for p, d in loops(r)
+            if d.get("intent") == args.intent and not d.get("handed_to")]
+    if kept and not held:   # forge-j, 2027-01-01: closed by ``done``, so every gate refused it
+        held = [(loop_path(root, session or files.CLI_SESSION, kept["digest"]), kept)]
+    if held:
+        path, data = next((h for h in held if h[0].parent.parent.name == session), held[-1])
+        for stage in STAGES[STAGES.index(got.to):]:
+            data["stages"][stage] = {"state": "open"}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        save(path, data)
+    else:
+        print("iaso: its loop is gone, so no gate runs on it: tell the owner that /iaso intent "
+              "with their words opens one again")
     if got.changed:
         print("iaso: frozen files changed by other means: " + ", ".join(got.changed[:8]))
     print(f"question for the owner: {got.questions[0]}")
