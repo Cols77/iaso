@@ -897,9 +897,19 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
     if found and not go:
         data["stages"]["clarify"] = {**data["stages"]["clarify"], "coverage": found}
         settled = [f for f in found if f.get("kind") == "settle"]
-        ask = [f for f in found if f not in settled]
+        unwritten = [f for f in found if f.get("kind") == "unwritten"]
+        ask = [f for f in found if f not in settled and f not in unwritten]
         if _holds(core, path, data, "gate.coverage",
-                  f"the clarify gate: {len(ask)} question(s) for the owner", [
+                  f"the clarify gate: {len(ask)} question(s) for the owner" if ask else
+                  "the clarify gate: answers to write into the intent", [
+                *(["iaso: the clarify gate does not pass: the intent keeps no answer to these "
+                   "questions about the problem. Where the owner answered one in this loop, ask "
+                   "nothing: write their answer in the intent with iaso capture, under "
+                   '"updates": [{"id": "' + str(args.intent) + '", "problem": {'
+                   + ", ".join(f'"{f["topic"]}": "..."' for f in unwritten) + "}}]. Ask only "
+                   "those they never answered, one question per call, then judge again:",
+                   *(f"  {f['topic']}: {f['question']}" for f in unwritten)]
+                  if unwritten else []),
                 *([f"iaso: the clarify gate does not pass: the records leave {len(ask)} part(s) "
                    "uncovered, under-specified or beyond the owner's words. Ask the owner these "
                    "in ONE question-tool call (recommendation first), update the records and "
@@ -926,10 +936,11 @@ TOPICS = {"who": "Who is this for?", "situation": "What is the situation they ar
 
 
 def _unanswered(core: Any, intent: str) -> list[dict[str, Any]]:
-    """SR-630: a plain check, no model: each problem topic the intent holds no answer to."""
+    """SR-630: a plain check, no model: each problem topic the intent holds no answer to. The
+    owner may have answered it and the agent not kept it: asked again in two loops (2027-01-01)."""
     said = core.index()[intent].fields.get("problem") or {}
-    return [{"kind": "under-specified", "what": f"the problem: {topic.replace('_', ' ')}",
-             "question": question, "options": ["the likeliest answer first", "another reading"]}
+    return [{"kind": "unwritten", "topic": topic, "what": f"the problem: {topic.replace('_', ' ')}",
+             "question": question}
             for topic, question in TOPICS.items() if not said.get(topic)]
 
 
