@@ -48,11 +48,12 @@ class DecisionsStub:
                         if q["type"] == "noul":
                             answers[name] = {"type": "noul", "noul": 0.95}
                         else:
-                            label = stub.labels.get(body["model"]) or (
-                                     "benign" if "benign" in q["criteria"]
-                                     else next(iter(q["criteria"])))
+                            label = stub.labels.get(body["model"])
+                            if label not in q["criteria"]:      # the two-rule question's own
+                                label = ("benign" if "benign" in q["criteria"]
+                                         else next(iter(q["criteria"])))
                             answers[name] = {"type": "choice", "choice": label,
-                                             "probabilities": {label: 0.9}, "confidence": 0.9}
+                                             "probabilities": {label: 0.95}, "confidence": 0.95}
                     data = json.dumps({"model": body["model"], "answers": answers}).encode()
                     self.send_response(200)
                 self.send_header("Content-Type", "application/json")

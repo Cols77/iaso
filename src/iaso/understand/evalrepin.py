@@ -170,7 +170,7 @@ class DeciderRepinJudge:
         from iaso.judgment import JudgmentUnavailable
 
         try:
-            p = repin.decider_probability(self.backend, self.prompt(case))
+            p = repin.decider_probability(self.backend, self.prompt(case), case.requirement)
         except JudgmentUnavailable as exc:
             raise CompareError(self.name, f"unreachable ({exc})") from exc
         return Verdict("unchanged" if p >= 0.5 else "changed", p)
