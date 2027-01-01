@@ -1794,6 +1794,24 @@ def _weak_set_question(ids: Sequence[str]) -> dict[str, Any]:
                          "consequence": "The reading is changed to your words first."}]}
 
 
+def _clash_question(record_id: str, found: Sequence[str]) -> dict[str, Any]:
+    """SR-372 EX-9: the judge found a contradiction and wrote no question about it: iaso asks
+    with what it found, never silence."""
+    clash = " ".join(_flat(f).rstrip(".") + "." for f in found) or (
+        f"{record_id} goes against something you said or agreed to.")
+    return {"question": f"What is being written down now does not fit with something you said "
+                        f"or agreed to earlier. {clash} Which should hold?",
+            "header": "Earlier rule", "records": [record_id],
+            "principle": f"earlier rule: {record_id}",
+            "recommended_reason": "nothing you agreed to is lost without your yes",
+            "options": [{"label": "Keep what I agreed to",
+                         "consequence": "The earlier rule and what it protects stay; the new "
+                                        "work goes around it."},
+                        {"label": "Change it",
+                         "consequence": "The new work applies everywhere; what the earlier rule "
+                                        "protected is lost."}]}
+
+
 def _unsure_question(record_id: str, doubt: str, said: str) -> dict[str, Any]:
     """The judge agrees with a record but the owner's answer on file does not make it sure: that
     answer and the doubt, put to the owner once for this version."""
@@ -1998,6 +2016,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
             elif verdict == "supported" and payload.get("answer_corrects") \
                     and record.id not in named:
                 sent[record.id] = "the owner's answer shows it misread them"
+        elif verdict == "contradicts" and record.id not in named:
+            asks.append(_clash_question(record.id, contradicts))
         elif not narrowing and (auto := _fast_tracked(core, record, raw, decider)) is not None:
             confirmed += _approve(core, job, [record.id], item, "auto-judge", auto,
                                   prompts_known)    # SR-248: on the judge's score, no question

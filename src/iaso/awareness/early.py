@@ -515,11 +515,20 @@ def _example_of(index: Mapping[str, Any], record: Any) -> str:
 def settle_line(index: Mapping[str, Any], new_id: str, old: Any, kind: str, why: str) -> str:
     """SR-569: one clash or overlap with ``old`` as the agent asks it, the same words at capture
     and at the clarify gate: the earlier record's title, its example and the three answers."""
+    replace = (f"capture \"supersedes\": [\"{old.id}\"] on the new {old.kind} "
+               f"(or iaso link <new {old.kind}> supersedes {old.id})")
+    if old.kind == index[new_id].kind == "intent" and _number(old.id) > _number(new_id):
+        replace = (f"{old.id} is the later one: iaso link {old.id} supersedes {new_id}, and the "
+                   f"loop goes on with {old.id}")
     return (f"{new_id} {kind} {old.id} ({old.title}; {why}); its example: "
-            f"{_example_of(index, old)}. replace: capture \"supersedes\": [\"{old.id}\"] "
-            f"on the new {old.kind} (or iaso link <new {old.kind}> supersedes {old.id}); "
+            f"{_example_of(index, old)}. replace: {replace}; "
             f'keep both: a decision of the new intent with "decides": ["{old.id}"]; merge: '
-            f"reword the new one to extend {old.id} and keep both")
+            f"reword the new one to extend {old.id}, with that same decision")
+
+
+def _number(record_id: str) -> int:
+    digits = record_id.rpartition("-")[2]
+    return int(digits) if digits.isdigit() else 0
 
 
 ASK_NOW = ("iaso: ask the owner now with the question tool, quoting the earlier record's title "
@@ -615,6 +624,8 @@ def intent_conflicts(core: Any, intent_id: str, *, backend: Any = None,
     for record in index.values():
         if record.kind == "decision" and record.id in own:
             settled |= to(record, "decides")
+        elif record.kind == "decision" and intent_id in to(record, "decides"):
+            settled |= to(record, "derives_from")   # the same "keep both", said from that side
     # a requirement of a settled (superseded) intent is settled with it
     settled |= {r.id for r in index.values() if to(r, "derives_from") & settled}
     skip = query.retired_ids(index) | own
