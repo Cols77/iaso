@@ -17,7 +17,7 @@ def _proof(command: str, argv: list[str]) -> int:
     from iaso.api import open_core
     from iaso.capture.records import CaptureError
     from iaso.cliutil import resolve_root
-    from iaso.evaluate import proofcheck
+    from iaso.evaluate import proofcheck, waiting
 
     parser = argparse.ArgumentParser(
         prog=f"iaso {command} proof",
@@ -39,13 +39,41 @@ def _proof(command: str, argv: list[str]) -> int:
             print("\n".join(cloud.start(core, args.ids, model=args.model,
                                         minutes=args.max_minutes)))
             return 0
-        rows = proofcheck.evaluate_proofs(core, args.ids, model=args.model,
-                                          minutes=args.max_minutes)
     except (ValueError, CaptureError) as exc:
         print(f"iaso: evaluate proof: {exc}")
         return 2
-    print("\n".join(proofcheck.lines(rows)))
-    return 0 if all(r["verdict"] == "verified" for r in rows) else 1
+    end = waiting.start(core.root, args.ids)
+    print(waiting.STARTED.format(ids=" ".join(args.ids)), flush=True)
+    try:
+        rows = proofcheck.evaluate_proofs(core, args.ids, model=args.model,
+                                          minutes=args.max_minutes)
+        said = "\n".join(proofcheck.lines(rows))
+        code = 0 if all(r["verdict"] == "verified" for r in rows) else 1
+    except (ValueError, CaptureError) as exc:
+        said, code = f"iaso: evaluate proof: {exc}", 2
+    end(said, code)
+    print(said)
+    return code
+
+
+def _wait(command: str, argv: list[str]) -> int:
+    """SR-726: ``iaso evaluate wait``: what the proof check running here says, within a limit."""
+    import argparse
+
+    from iaso.cliutil import resolve_root
+    from iaso.evaluate import waiting
+
+    parser = argparse.ArgumentParser(
+        prog=f"iaso {command} wait",
+        description="Wait for the proof check running here and print its verdict; exits 3 when "
+                    "it still runs after the limit.")
+    parser.add_argument("--seconds", type=float, default=waiting.LIMIT_S, metavar="N",
+                        help="stop waiting after this long (default: %(default)g)")
+    parser.add_argument("--root", default=None)
+    args = parser.parse_args(argv)
+    said, code = waiting.wait(resolve_root(args.root), args.seconds)
+    print(said)
+    return code
 
 
 def _fetch(command: str, argv: list[str]) -> int:
@@ -208,6 +236,8 @@ def run(command: str, argv: list[str]) -> int:
         return _proof(command, argv[1:])
     if argv[:1] == ["fetch"]:
         return _fetch(command, argv[1:])
+    if argv[:1] == ["wait"]:
+        return _wait(command, argv[1:])
     if argv[:1] == ["remote"] and len(argv) == 3:    # iaso's own step on the cloud machine
         from iaso.evaluate import cloud
 
