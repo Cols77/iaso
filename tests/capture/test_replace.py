@@ -20,7 +20,7 @@ from iaso.capture.replace import replace
 from iaso.hosts.claude_code import question_answer
 from iaso.understand import judge
 
-pytestmark = pytest.mark.sr("SR-277")
+pytestmark = pytest.mark.sr("SR-724")
 SESSION = "test-session"
 FIRST = "We're never open Mondays, don't let anyone book one."
 OLD = "The shop is never open on Mondays, and an order for a Monday is refused."

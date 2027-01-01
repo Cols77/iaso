@@ -563,7 +563,7 @@ def _decided(out: str) -> list[str]:
     return [line for line in out.splitlines() if line.startswith("Rule ")]
 
 
-@pytest.mark.sr("SR-277")
+@pytest.mark.sr("SR-723")
 def test_a_strong_match_comes_with_its_rule_the_owners_words_and_the_closest_example(
         records: Path, hook_input, write_record) -> None:
     write_record(records, INT1)
@@ -579,7 +579,7 @@ def test_a_strong_match_comes_with_its_rule_the_owners_words_and_the_closest_exa
     assert not _decided(again) and "iaso replace" not in again
 
 
-@pytest.mark.sr("SR-277")
+@pytest.mark.sr("SR-723")
 def test_a_decision_shows_its_question_and_what_was_chosen(
         records: Path, hook_input, write_record) -> None:
     write_record(records, "---\nid: DEC-001\ntitle: Old links\nquestion: What about old links?\n"
@@ -588,7 +588,7 @@ def test_a_decision_shows_its_question_and_what_was_chosen(
         "Rule DEC-001: What about old links? -> repin them"]
 
 
-@pytest.mark.sr("SR-277")
+@pytest.mark.sr("SR-723")
 def test_a_weak_match_stays_a_title_and_at_most_three_are_shown(
         records: Path, hook_input, write_record) -> None:
     out = _run(records, hook_input, "show the counts somewhere")
