@@ -1,0 +1,50 @@
+"""report-83fa568e: the merge check tells a requirement the evaluator checked and did not
+pass (with its reason) from one nobody has checked, also where the check only warns."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from iaso import levels
+from iaso.api import open_core
+from iaso.boundary.premerge import check
+from iaso.capture import proof
+from mergedriver.mdhelpers import commit_all, ex, make_repo, record, run_git, write_record
+
+pytestmark = pytest.mark.sr("SR-260")
+
+REASON = "the second pin is never written"
+
+
+def _requirements(root: Path, words: str) -> None:
+    for rid, title in (("SR-001", "links pin both ends"), ("SR-002", "pins are listed")):
+        write_record(root, record(rid, title, statement=f"{title}{words}.", examples=[ex(1)]))
+
+
+@pytest.mark.parametrize("level", ["block", "warn"])
+def test_the_merge_check_gives_the_reason_of_a_failed_check(tmp_path: Path, level: str) -> None:
+    root = make_repo(tmp_path / "main")
+    _requirements(root, "")
+    commit_all(root, "requirements")
+    feat = tmp_path / "feat"
+    run_git(root, "worktree", "add", "-q", "-b", "feat-x", str(feat))
+    _requirements(feat, ", always")     # both are changed intents, so both owe a proof
+    commit_all(feat, "reword")
+    proof.record_verdict(open_core(feat), "SR-001", "not verified", REASON, "https://x.test/run")
+    commit_all(feat, "the evaluator's verdict")
+    (root / "notes.txt").write_text("main side\n", encoding="utf-8")
+    commit_all(root, "main side")
+    machine = levels.machine_file()
+    machine.parent.mkdir(parents=True, exist_ok=True)
+    machine.write_text(f"merge.proof: {level}\n", encoding="utf-8")
+    run_git(root, "merge", "--no-commit", "--no-ff", "--no-verify", "feat-x")
+
+    text = "\n".join(check(open_core(root)).lines)
+
+    failed, unchecked = text.split("not checked yet (1):")      # two counts, two lists
+    assert "checked and not passed (1):" in failed and REASON in failed, text
+    assert "links pin both ends" in failed and "links pin both ends" not in unchecked, text
+    assert "pins are listed" in unchecked and "1 checked and not passed, 1 not checked yet" \
+        in unchecked, text

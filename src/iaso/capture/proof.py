@@ -636,9 +636,10 @@ def _agree_question(record: Record, kind: str, reason: str) -> str:
     if kind == "post-merge":
         return (f"Agree that the proof of {record.title} is shown only after its branch "
                 f"lands?\n\nWhy it cannot be shown before: {_flat(reason)}")
-    return (f"The evaluator could not check {record.title} only because of its own sandbox, "
-            "and a cloud VM or Docker run could not do it either. Let it land without anyone "
-            f"having seen it work?\n\nWhat was tried: {_flat(reason)}")
+    # the attempt is the agent's free text: never state where it ran as iaso's own finding
+    return (f"The evaluator could not check {record.title} only because of its own sandbox. "
+            "Let it land without anyone having seen it work?\n\nWhat the agent says was tried "
+            f"instead (iaso has not checked this): {_flat(reason)}")
 
 
 def _ask_agree(core: Core, record: Record, session: str, kind: str, reason: str
@@ -967,10 +968,11 @@ def unconfirmed_proofs(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
     """SR-260 (d), DEC-256: the requirements of ``ids`` (those a merge into the default
     branch delivers) whose proof is not shown working or not confirmed by the owner:
     ``{id, title, why}``, ``why`` ``not shown working`` or ``not confirmed by you``; with the
-    evaluator picked, an evaluator ``why`` and ``evaluate`` (what to run it on) instead. A
-    post-merge proof (SR-341) is none of them: it is shown after the landing. Nor is a
-    requirement a later one superseded on the way (SR-164): the merge delivers the one that
-    replaced it, and that one owes the proof."""
+    evaluator picked, an evaluator ``why`` and ``evaluate`` (what to run it on) instead. One
+    the evaluator checked and did not pass also has its ``reason``; the others are not
+    checked yet. A post-merge proof (SR-341) is none of them: it is shown after the landing.
+    Nor is a requirement a later one superseded on the way (SR-164): the merge delivers the one
+    that replaced it, and that one owes the proof."""
     from iaso.query import retired_ids
 
     index = core.index()
@@ -983,8 +985,11 @@ def unconfirmed_proofs(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
             continue
         if seen_by_owner(core, record):
             continue
-        if evaluator_said_no(core, record) or not shown_working(record):
+        if evaluator_said_no(core, record):
             # report-251bc353: an evaluator's no is not shown working, whatever was recorded
+            rows.append({"id": record_id, "title": record.title, "why": "not shown working",
+                         "reason": _no_reason(core, record)})
+        elif not shown_working(record):
             rows.append({"id": record_id, "title": record.title, "why": "not shown working"})
         elif not confirmed(core, record_id) and evaluator_picked(record, core):
             # the evaluator's verdict is owed, not the owner's yes: the agent reruns it
@@ -999,6 +1004,20 @@ def unconfirmed_proofs(core: Core, ids: Sequence[str]) -> list[dict[str, Any]]:
             rows.append({"id": record_id, "title": record.title,
                          "why": "not confirmed by you"})
     return rows
+
+
+def _no_reason(core: Core, record: Any) -> str:
+    """Why the evaluator's last ``not verified`` on ``record`` said no, in one line: the summary
+    of its evidence, unless evidence recorded since has replaced it (the log keeps outcomes
+    only)."""
+    at = ""
+    for entry in core.events():
+        if entry.kind == NOT_VERIFIED and entry.payload.get("record") == record.id \
+                and entry.payload.get("hash") == record.hash:
+            at = _flat(entry.payload.get("evidence_at"))
+    evidence = evidence_of(record) or {}
+    return ((_flat(evidence.get("summary")) if _flat(evidence.get("at")) == at else "")
+            or "its reason is no longer recorded")
 
 
 def _where(core: Core, where: str) -> str:

@@ -4,24 +4,32 @@ on:
   pull_request:
 jobs:
   tests:
+    name: tests (${{ matrix.os }}${{ matrix.part && format(', part {0} of 2', matrix.part) }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest]
+        # Windows is the slow one (74 to about 105 min on 2026-12-30), so two jobs share its tests:
+        # part 1 names the folders that take half the time, part 2 is all the rest, a new folder too
+        include:
+          - os: windows-latest
+            part: 1
+            tests: tests/understand tests/core tests/host tests/boundary tests/logs
+          - os: windows-latest
+            part: 2
+            tests: --ignore=tests/understand --ignore=tests/core --ignore=tests/host --ignore=tests/boundary --ignore=tests/logs
     runs-on: ${{ matrix.os }}
-    # a hung run ends and keeps its log; Windows is the slow one: 71 to 89 min on 2026-12-30.
-    # shortcut: when a run passes 105, split its tests over two jobs
-    timeout-minutes: 120
+    timeout-minutes: 120   # a hung run ends and keeps its log
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --group dev
-      - run: uv run pytest -n 2 -m "not load_bound" -p no:cacheprovider -ra -o faulthandler_timeout=600 --deselect tests/plugin/test_bundle_fresh.py
+      - run: uv run pytest -n 2 -m "not load_bound" -p no:cacheprovider -ra -o faulthandler_timeout=600 --deselect tests/plugin/test_bundle_fresh.py ${{ matrix.tests }}
       - name: tests with a time budget, alone (beside others each waits minutes for a free CPU)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != 1 }}
         run: uv run pytest -n 0 -m load_bound -p no:cacheprovider -ra -o faulthandler_timeout=600
       - name: bundle is fresh (main only, DEC-604)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part != 1
         run: uv run pytest -n 0 -p no:cacheprovider tests/plugin/test_bundle_fresh.py
   lint:
     runs-on: ubuntu-latest
