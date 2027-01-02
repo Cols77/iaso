@@ -193,6 +193,9 @@ def test_the_agents_plain_wording_filed_first_applies_the_pick(held, hook_input)
     asked = conflicts.ask(open_core(feat), "IC-001", "worktree-session",
                           question="Which wording of the relay should hold?",
                           options=json.dumps(options))
+    own = conflicts.question_of(conflicts.find(open_core(feat), "IC-001"))["options"]
+    assert [o["description"] for o in asked["questions"][0]["options"]] == [
+        f"in plain words. {o['description']}" for o in own]      # SR-744: iaso's account stays
     _answer(root, hook_input, asked, "Keep feat-x's version")
     assert open_conflicts(open_core(feat)) == ()
 

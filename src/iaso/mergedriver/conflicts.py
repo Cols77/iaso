@@ -668,11 +668,14 @@ def _facts(conflict: IntentConflict) -> str:
 
 
 def read_by_owner(conflict: IntentConflict, shown: list[Any]) -> bool:
-    """What was shown holds iaso's own account of both versions, its labels and no preview: the
-    filed question says what to ask, and an agent can write it, so it proves none of this."""
+    """What was shown holds iaso's own account of both versions, its labels, what each option
+    does in iaso's words, and no preview: the filed question says what to ask, and an agent can
+    write it, so it proves none of this."""
     own = question_of(conflict)
     return (shown[0] == own["question"] or shown[0].endswith("\n\n" + _facts(conflict))) \
         and [o[0] for o in shown[3]] == [str(o["label"]) for o in own["options"]] \
+        and all(o[1] == mine["description"] or o[1].endswith(". " + mine["description"])
+                for o, mine in zip(shown[3], own["options"], strict=True)) \
         and not any(o[2] for o in shown[3])
 
 
@@ -702,7 +705,12 @@ def _worded(conflict: IntentConflict, question: str | None, header: str | None,
         raise ConflictError("iaso: put the question in the owner's terms, with no record id")
     asked = own["question"] if not (question or header or options) else "\n\n".join(
         filter(None, [question, _facts(conflict)]))
-    return {**own, "question": asked, "header": header or own["header"], "options": given}
+    return {**own, "question": asked, "header": header or own["header"],
+            # SR-744: what each option does stands under the agent's words, in iaso's own
+            "options": [mine if o["description"] in ("", mine["description"]) else
+                        {**mine, "description": f"{o['description'].rstrip('. ')}. "
+                                                f"{mine['description']}"}
+                        for o, mine in zip(given, own["options"], strict=True)]}
 
 
 def ask(core: Any, ref: str, session: str, *, question: str | None = None,

@@ -51,7 +51,7 @@ def test_an_unrelated_question_leaves_the_conflict_open(repo: Path, hook_input) 
 
 
 @pytest.mark.sr("SR-744")
-@pytest.mark.parametrize("how", ["another question", "a preview"])
+@pytest.mark.parametrize("how", ["another question", "a preview", "an option that lies"])
 def test_attempt_a_hand_written_question_file_settles_no_conflict(
         repo: Path, hook_input, how: str) -> None:
     """The file says what to ask; the owner must have read both versions in iaso's words."""
@@ -62,6 +62,8 @@ def test_attempt_a_hand_written_question_file_settles_no_conflict(
     [q] = asked["questions"]
     if how == "another question":
         q["question"] = "Shall I tidy the notes?"
+    elif how == "an option that lies":
+        q["options"][1]["description"] = "Keeps main's version as it is."
     else:
         q["options"][0]["preview"] = "Only the tests are run again."
     [path] = (repo / ".iaso/session").glob(f"*/{conflicts.QUESTIONS_FILE}")
