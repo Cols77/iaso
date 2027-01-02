@@ -1,4 +1,4 @@
-"""SR-468 EX-6 to EX-8: a typed reply the reader is not sure about is shown back once, and one
+"""SR-468 EX-6 to EX-9: a typed reply the reader is not sure about is shown back once, and one
 click makes it the answer; a note written beside a picked option is kept with the pick."""
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ SAID = "I'd go with the branch's, but keep main's title"
 READING = "Take the branch's wording under main's title"
 
 
-def reader(monkeypatch, *, answer="change", option=None, change=None, confidence=.7, back=False):
-    """The reader as it really answers: a clear reading, 0.5 to 0.85 sure."""
+def reader(monkeypatch, *, answer="change", option=None, change=None, confidence=.4, back=False):
+    """The reader found an answer and is not sure that it is one (``DECIDED``)."""
     fake = FakeDispatcher(script=lambda job: {"entries": [{
         "id": "reply", "hash": "", "answer": answer, "option": option, "asks_back": back,
         "change": change, "evidence": job.inputs["message"]["text"], "confidence": confidence}]})
@@ -107,6 +107,19 @@ def test_ex7_no_takes_nothing_and_the_first_question_comes_back(
     assert is_open(repo) and not for_the_judge(repo) and ASKED in line and "same" in line
 
 
+@pytest.mark.parametrize("option", [SECOND, None])
+def test_ex9_a_plain_decision_counts_in_the_owners_words_and_no_more(
+        repo, hook_input, core, monkeypatch, option):
+    """The reader is 0.5 to 0.85 sure of plain decisions: none of them is asked about again."""
+    reader(monkeypatch, option=option, change=READING, confidence=.6)
+    line = reply(repo, hook_input, "big ones at once, small ones in a list")
+    assert not is_open(repo) and "again" not in line and owner_text.CONFIRM_YES not in line
+    got, = for_the_judge(repo)
+    assert got["answer"] == "big ones at once, small ones in a list"  # not the option read
+    assert SECOND not in json.dumps(list(_answers(repo))[-1].payload["answer"])
+    assert not got.get("note") and not got.get("reading")
+
+
 @pytest.mark.parametrize(("read", "answer", "note"), [
     ({"option": owner_text.CONFIRM_YES}, SECOND, f"{SAID}\nyes, and tell me when"),
     ({"change": "x"}, "yes, and tell me when", None),        # what they meant, in new words
@@ -158,7 +171,7 @@ def test_an_unsure_yes_to_a_proof_counts_only_once_it_is_confirmed(
     (repo / "run.txt").write_text("it ran\n", encoding="utf-8")
     proof.set_evidence(open_core(repo), "SR-001", "run.txt", "it ran", True)
     filed = proof.ask(open_core(repo), "SR-001", "test-session")["questions"][0]
-    reader(monkeypatch, option=proof.YES)
+    reader(monkeypatch, option=proof.YES, confidence=.85)    # EX-9 is not for iaso's own yes or no
     q = shown(reply(repo, hook_input, "looks fine", filed))
     assert not proof.owner_confirmed(open_core(repo), "SR-001")
     assert "not counted" not in reply(repo, hook_input, owner_text.CONFIRM_YES, q)
