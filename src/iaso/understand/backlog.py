@@ -73,9 +73,12 @@ def latest_verdicts(core: Any) -> dict[str, Mapping[str, Any]]:
 
 
 def judged_ids(core: Any, records: Sequence[Any]) -> set[str]:
-    """The records with a judgment of their current version."""
+    """The records with a judgment of their current version and of what they say of others."""
+    from iaso.confirm import added_links
+
     verdicts = latest_verdicts(core)
-    return {r.id for r in records if verdicts.get(r.id, {}).get("hash") == r.hash}
+    return {r.id for r in records if verdicts.get(r.id, {}).get("hash") == r.hash
+            and not added_links(core, r, verdicts[r.id])}
 
 
 def group_of(index: Mapping[str, Any], record: Any) -> str:
