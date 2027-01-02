@@ -609,14 +609,17 @@ def _hooks_run(root):
         "prompt": "go on"})), stdout=io.StringIO(), root=root)
 
 
-def _ends(root, tmp_path, text):
-    """A subagent ends in Claude Code: what its hook is given, its transcript among it."""
+def _ends(root, tmp_path, text, told="Review the plan."):
+    """A subagent ends in Claude Code: what its hook is given, its transcript among it. It was
+    ``told`` something, and its tools gave it ``text``."""
     import io
 
     from iaso.hosts.claude_code import subagent_stop
 
     log = tmp_path / "agent-a1.jsonl"
-    log.write_text(json.dumps({"type": "user", "toolUseResult": text}) + "\n", encoding="utf-8")
+    log.write_text("".join(json.dumps({"type": "user", "message": {"role": "user", "content": c}})
+                           + "\n" for c in (told, [{"type": "tool_result", "content": text}])),
+                   encoding="utf-8")
     out = io.StringIO()
     subagent_stop.main(stdin=io.StringIO(json.dumps({
         "session_id": SESSION, "agent_id": "a1", "cwd": str(root), "hook_event_name":
@@ -642,8 +645,15 @@ def test_an_answer_the_agent_wrote_itself_is_refused_until_a_reviewer_was_seen(
     assert plan_review.rounds(path) == 0
     _ends(root, tmp_path, "looked at plan-review in the docs, and at nothing of this plan")
     assert _bare(plan, forged) == 1
+    # the evaluator again: told of the task, even of all its text, it opened nothing of it, or
+    # only the first file, which shows nothing of the plan
+    first, second = task.read_text("utf-8"), task.with_suffix(".plan.md").read_text("utf-8")
+    _ends(root, tmp_path, "nothing to do", told=f"{task}\n{first}\n{second}\nOpen none of it.")
+    assert _bare(plan, forged) == 1
+    _ends(root, tmp_path, f"{task}\n{first}")
+    assert _bare(plan, forged) == 1
     # the reviewer, of whatever type, ends; its answer was saved by the agent
-    _ends(root, tmp_path, f"{task}\n{task.read_text(encoding='utf-8')}")
+    _ends(root, tmp_path, f"{task}\n{first}\n{second}")
     capsys.readouterr()
     assert _bare(plan, forged) == 0 and _stage(root) == "passed"
     assert "not known who wrote" not in capsys.readouterr().out

@@ -193,12 +193,29 @@ def _readers(loop_path: Path) -> Path:
     return _kept(loop_path).with_suffix(".readers.json")
 
 
+def _opened(transcript: bytes) -> str:
+    """What the subagent's tools gave it: not its assignment, nor what it said itself."""
+    found = []
+    for line in transcript.splitlines():
+        try:
+            content = json.loads(line)["message"]["content"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        found += [json.dumps(part, ensure_ascii=False) for part in content
+                  if isinstance(part, dict) and part.get("type") == "tool_result"]
+    return "\n".join(found)
+
+
 def ended(loop_path: Path, agent: str, transcript: bytes) -> None:
-    """A subagent ended: when what it read or said names the revision under review, it read this
-    plan. Told by the revision alone, so a reviewer of another type counts, and so does one whose
-    answer the loop's agent saved for it."""
-    revision = str(given(loop_path).get("revision") or "")
-    if revision and revision.encode() in transcript:
+    """A subagent ended: when it opened both files of the review under way, it read this plan.
+    Told by what its tools gave it, so a reviewer of another type counts, and so does one whose
+    answer the loop's agent saved for it; one only told of the plan does not."""
+    revision, read = str(given(loop_path).get("revision") or ""), _opened(transcript)
+    second = _kept(loop_path).with_suffix(".plan.md")
+    if not revision or revision not in read or not second.is_file():
+        return
+    heading = second.read_text(encoding="utf-8").partition(":")[0]   # a title may hold quotes
+    if heading + ":" in read:
         held = files.read_json(_readers(loop_path))
         files.write_json_atomic(_readers(loop_path),
                                 {**(held if isinstance(held, dict) else {}), revision: agent})
