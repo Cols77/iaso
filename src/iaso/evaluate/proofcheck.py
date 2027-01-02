@@ -542,13 +542,14 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
             verdict, summary = "could not check", (
                 f"the evaluator ran out of disk space: {error}" if full and not limit
                 else f"the evaluator's session failed: {error}")
-        elif _fingerprint(root) != before:
+        elif not (box and own_copy) and _fingerprint(root) != before:   # the box holds the tree
             verdict, summary, limit = "could not check", TREE_NOT_HELD, False
         elif uncopied and verdict != "verified":    # it may have failed for lack of them alone
             summary += f" (not in the evaluated copy, because not committed: {uncopied})"
-        if box and box.door.refused and verdict != "verified":   # it may be why
+        refused = [h for h in box.door.refused if not h.endswith(closed.NOISE)] if box else []
+        if refused and verdict != "verified" and not error:   # it may be why
             summary += (" (the evaluator is closed off from the internet and was refused "
-                        f"{', '.join(box.door.refused[:5])})")
+                        f"{', '.join(refused[:5])})")
         check, expect, failure = _read_check(workspace) if verdict == "could not check" \
             else ("", "", "")
         return Verdict(name, verdict, summary, Path(), checked, limit, check, expect, failure,

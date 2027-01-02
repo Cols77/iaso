@@ -26,6 +26,8 @@ DOOR, PORT = "/run/iaso-door", 8118
 KEYS = "/run/iaso-keys"         # the judge's key and Claude's pass, the only ones in the box
 TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
 SYSTEM = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt")
+# what the hosts send home or fetch for themselves: no proof ever fails for lack of it
+NOISE = (".datadoghq.com", ".oaiusercontent.com")
 # the box has no network, so a listener inside it hands each connection to the door's socket
 RELAY = f"""
 import socket, subprocess, sys, threading
