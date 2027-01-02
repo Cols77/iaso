@@ -884,6 +884,8 @@ def cmd_verify(core: Any, args: argparse.Namespace) -> int:
     path, data = _find(root, _session(args, root), args.intent)
     if args.probe_output and not Path(args.probe_output).is_file():
         raise ValueError(f"--probe-output {args.probe_output}: no such file")
+    if args.ask and not args.show:
+        raise ValueError("--ask words the question --show prints: give both")
     if args.line:
         verification.change(core, args.intent, data, args.line, check=args.check, by=args.by,
                             when=args.when, reason=None if args.ask_skip else args.reason,
@@ -900,7 +902,7 @@ def cmd_verify(core: Any, args: argparse.Namespace) -> int:
             print("iaso: the owner is not asked here: leave the probe out if its cost is not worth "
                   "it, and note that choice in one line of your reply")
     if args.show:
-        print("\n".join(verification.show(core, args.intent, data)))
+        print("\n".join(verification.show(core, args.intent, data, args.ask or "")))
     save(path, data)
     return 0
 
@@ -2325,6 +2327,8 @@ def run(command: str, argv: list[str]) -> int:
     verify = verbs.add_parser("verify", help="show or change the verification plan (SR-620)")
     verify.add_argument("--intent", required=True, metavar="INT-###")
     verify.add_argument("--show", action="store_true")
+    verify.add_argument("--ask", metavar="QUESTION",
+                        help="with --show: your own short question, for a plan too long to ask")
     verify.add_argument("--line", metavar="ID", help="the requirement or assumption to change")
     verify.add_argument("--check")
     verify.add_argument("--by")
