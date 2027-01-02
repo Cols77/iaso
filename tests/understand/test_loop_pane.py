@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from understand import test_intent_loop
-from understand.fakes import agree_plan
+from understand.fakes import agree_plan, no_design
 from understand.test_intent_loop import SESSION, _findings, _run
 
 pytestmark = pytest.mark.sr("SR-305")
@@ -31,6 +31,7 @@ def test_sr305_ex1_gates_with_their_low_findings_and_the_task_left(
     for stage in ("clarify", "plan"):
         if stage == "plan":
             agree_plan(intent, SESSION)
+            no_design(intent)
         assert _run(intent, "gate", stage, "--intent", "INT-001",
                     "--findings", _findings(tmp_path, "low", "low")) == 0
     assert _run(intent, "progress", "--task", "building", "--done", "3", "--total", "4",
@@ -40,6 +41,7 @@ def test_sr305_ex1_gates_with_their_low_findings_and_the_task_left(
     for stage in ("clarify", "plan"):
         if stage == "plan":
             agree_plan(intent, SESSION)
+            no_design(intent)
         assert loop["stages"][stage]["state"] == "passed"
         assert loop["stages"][stage]["left"] == ["a low finding", "a low finding"]
     assert (loop["tasks"]["done"], loop["tasks"]["total"], loop["tasks"]["left"]) == (
