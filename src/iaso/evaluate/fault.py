@@ -1,4 +1,4 @@
-"""SR-398: what a refused proof is at fault for: the code, unless no correct code could meet one
+"""SR-727: what a refused proof is at fault for: the code, unless no correct code could meet one
 example as it is worded. The evaluator says so and gives the right wording, a second model of the
 Sonnet level reads it and must agree, and iaso corrects that one example itself, once. The agent
 that built the work neither says it nor words it, and the owner's own words are theirs to change."""

@@ -184,7 +184,7 @@ class Verdict:
     check: str = ""       # SR-472: the guided check's script, in the repository once kept
     expect: str = ""
     failure: str = ""
-    fault: dict[str, str] = field(default_factory=dict)   # SR-398: an example held at fault
+    fault: dict[str, str] = field(default_factory=dict)   # SR-727: an example held at fault
 
 
 def subject(record: Any) -> str:
@@ -703,7 +703,7 @@ def record(core: Any, members: dict[str, list[str]], given: dict[str, str],
     rows = []
     for v in verdicts:
         limited = []
-        # SR-398: settled before the verdict is logged, which says which example it was
+        # SR-727: settled before the verdict is logged, which says which example it was
         said, against = fault.found(core, v, [i for i in members[v.name] if (
             r := core.index().get(i)) is not None and r.hash == given[i]])
         for sr_id in members[v.name]:
@@ -745,7 +745,7 @@ def lines(rows: list[dict[str, Any]]) -> list[str]:
             out.append(f"iaso: {i} verified: {why} (evidence: {r['report']}); the proof is "
                        "confirmed: tell the owner this verdict, that it is confirmed (not "
                        "pending their acceptance) and where the evidence is; ask nothing")
-        elif r["verdict"] == "not verified" and r.get("fault"):   # SR-398
+        elif r["verdict"] == "not verified" and r.get("fault"):   # SR-727
             out.append(f"iaso: {i} not verified: {why}; {r['fault']}")
         elif r["verdict"] == "not verified" and r["retry_left"]:
             out.append(f"iaso: {i} not verified: {why}; {code}; fix it and run iaso "

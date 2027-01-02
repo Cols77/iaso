@@ -1,4 +1,4 @@
-"""SR-398: a refused proof says whether the code or one example is at fault, and iaso corrects an
+"""SR-727: a refused proof says whether the code or one example is at fault, and iaso corrects an
 example no code can meet, once, in the evaluator's words."""
 
 # ruff: noqa: F811 - fixtures imported from the sibling test module
@@ -16,7 +16,7 @@ from iaso.capture import proof
 from iaso.evaluate import cloud, proofcheck
 from iaso.understand import dispatch
 
-pytestmark = pytest.mark.sr("SR-398")
+pytestmark = pytest.mark.sr("SR-727")
 FAULT = {"requirement": "SR-001", "example": "EX-1", "given": "a thing that is ready",
          "when": "it runs", "then": "it works", "why": "nothing works before it is ready"}
 
@@ -133,3 +133,15 @@ def test_a_refusal_for_an_example_is_kept_with_its_name(core, second) -> None:
     _check(core, Refuses())
     events = [e.payload for e in open_core(core.root).events() if e.kind == proof.NOT_VERIFIED]
     assert [e.get("example") for e in events] == ["SR-001 EX-1"]
+
+
+def test_broken_code_is_named_as_at_fault_and_no_example_changes(core) -> None:
+    before = _example(core)
+    line = _check(core, Fake({"SR-001": ("not verified", "no comma")}))
+    assert "not verified: no comma; at fault: the code; fix it" in line
+    assert _example(core) == before
+
+
+def test_the_evaluator_is_told_that_the_landing_is_still_to_come() -> None:
+    assert "the work is never in the main branch yet" in proofcheck.BRIEF
+    assert 'never a reason for "not verified"' in proofcheck.BRIEF
