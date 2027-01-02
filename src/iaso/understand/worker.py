@@ -483,9 +483,14 @@ def _wait_for_work(root: Path, session: str, signs: tuple[Any, ...], here: _Pres
     """Wait, holding no lock, until the session's work differs from ``signs`` (True). False
     when the worker is to go: its session ended, another worker took its place, the
     session's folder is gone, or nothing came for ``linger_s()`` (SR-530)."""
-    began = time.monotonic()
+    from iaso import hostrecord
+
+    began, looked = time.monotonic(), 0.0
     while True:
         _reap(children)
+        if time.monotonic() - looked >= hostrecord.SETTLES_S:   # SR-745
+            hostrecord.look_all(root)
+            looked = time.monotonic()
         # the request files themselves too: a folder's time can miss a write in the same tick
         if _signs(root, session) != signs or _asked(root, session):
             return True
