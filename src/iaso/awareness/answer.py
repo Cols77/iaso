@@ -485,8 +485,9 @@ def _stated(core: Any, prompt_at: str) -> Mapping[str, Any]:
 
 # the agent's lines (they name a command, so they are not owner text)
 EARLY_NOT_APPLIED = ('iaso: {dec}: the owner\'s answer "{answer}" is not one of the question\'s '
-                     "options, or the conflict changed since it was asked: nothing was recorded; "
-                     "ask it again as `iaso conflict ask {dec}` prints it")
+                     "options, what was shown is not iaso's own question, or the conflict changed "
+                     "since: nothing was recorded and the question stays open; ask it again as "
+                     "`iaso conflict ask {dec}` prints it")
 EARLY_HOLDS_MORE = ("iaso: {dec} says more than its question shows the owner ({more}): a pick "
                     "would approve it unread, so nothing was recorded. Put {dec} back to what iaso "
                     "wrote, then ask again with `iaso conflict ask {dec}`")
@@ -648,7 +649,8 @@ def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
     files.write_json_atomic(path, [*kept, {
         "key": question_key(question), "dec": early.dec, "hash": record.hash, "at": at,
         "versions": _hashes(core, early, _current(core)), "shown": _shown(options),
-        "takes": {option(k): k for k in sides}}])
+        "takes": {option(k): k for k in sides},
+        **({"refused": before["refused"]} if before and before.get("refused") else {})}])
     return {"questions": [{"question": question, "header": "Which version",
                            "multiSelect": False, "options": options}]}
 
@@ -663,7 +665,7 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
     this session's first): bound to it by its key, applied in the checkout that filed it
     only while what was shown, the decision and both versions are as filed; the picked label
     takes its side (``record_answer``, by the owner) and the question is marked answered.
-    Anything else records nothing and is said; a reply not among its options leaves it open.
+    Anything else records nothing, is said and leaves the question open (SR-744).
     Safe to repeat after a cut: a decision already rewritten to the pick only gets its missing
     approval, and each question is marked as soon as it is applied.
     ``digests``: the log digest of each entry (same order); the approval cites it, since the
@@ -676,6 +678,7 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
     for root, path in filed_at:
         filed = _asked(path)
         done: set[str] = set()
+        refused: dict[str, str] = {}
         where = None
         for n, entry in enumerate(entries):
             key = question_key(str(entry.get("question") or ""))
@@ -688,7 +691,8 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
             if not take:   # typed words, not one of its options: it stays open
                 lines.append(EARLY_NOT_APPLIED.format(dec=dec, answer=_short(answer, 60)))
                 continue
-            done.add(dec)
+            digest = digests[n] if n < len(digests) else ""
+            refused[dec] = digest       # until it is applied below
             where = where or (core if Path(root) == Path(core.root) else open_core(root))
             record = where.index().get(dec)
             early = early_of(record)
@@ -697,7 +701,7 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
                 lines.append(EARLY_HOLDS_MORE.format(dec=dec, more=more))
                 continue
             if early is None or not _asks(record, early, entry, str(take)) \
-                    or _used(where, dec, digests[n] if n < len(digests) else "") \
+                    or _used(where, dec, digest) \
                     or (record.hash != hit.get("hash")
                         and not _rewritten(record, early, str(take))) \
                     or not _shown_as(entry.get("options"), hit.get("shown")) \
@@ -707,13 +711,14 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
             if early.chosen != option(str(take)) or not _settled(where, dec):
                 record_answer(where, early, str(take), by="owner-answer",
                               note="the owner's answer through the question tool",
-                              answer={"digest": digests[n] if n < len(digests) else ""})
+                              answer={"digest": digest})
             lines.append(answer_line(where, early, str(take)))
             if take == BOTH and n < len(digests):
                 lines.append(EARLY_COMBINE.format(id=early.record, answer=digests[n]))
-            _mark_answered(path, filed, done)      # at once: a cut keeps what was applied
-        if done:
-            _mark_answered(path, filed, done)
+            done.add(dec)
+            _mark_answered(path, filed, done, refused)     # at once: a cut keeps what was applied
+        if refused:
+            _mark_answered(path, filed, done, refused)
     return lines
 
 
@@ -796,12 +801,16 @@ def _used(core: Any, dec: str, digest: str) -> bool:
         for e in core.events_of(("approval",)) if e.kind == "approval")
 
 
-def _mark_answered(path: Any, filed: Sequence[Mapping[str, Any]], done: set[str]) -> None:
-    """Kept, marked: the stop's fallback reads that it was asked and answered."""
+def _mark_answered(path: Any, filed: Sequence[Mapping[str, Any]], done: set[str],
+                   refused: Mapping[str, str]) -> None:
+    """Kept, marked: the stop's fallback reads that it was asked and answered. A question whose
+    pick was refused stays open, and that pick is not found again in the log (``_picks``)."""
     from iaso.understand import files
 
     files.write_json_atomic(Path(path), [
-        {**q, "answered": True} if str(q.get("dec")) in done else q for q in filed])
+        {**q, "answered": True} if str(q.get("dec")) in done
+        else {**q, "refused": [*q.get("refused", ()), refused[str(q.get("dec"))]]}
+        if str(q.get("dec")) in refused else q for q in filed])
 
 
 def mark_picked(filed_at: Sequence[tuple[Any, Any]], entries: Sequence[Mapping[str, Any]]
@@ -834,7 +843,8 @@ def _picks(core: Any, waiting: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         if not said.get("non_answer") and not said.get("unassigned") and any(
                 q.get("key") == key and said.get("answer") in (q.get("takes") or {})
                 and _shown_as(said.get("options"), q.get("shown"))
-                and e.at >= str(q.get("at") or "") for q in waiting):
+                and e.at >= str(q.get("at") or "") and e.digest not in q.get("refused", ())
+                for q in waiting):
             picks[key] = e
     return picks
 

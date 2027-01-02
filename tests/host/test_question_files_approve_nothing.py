@@ -118,8 +118,27 @@ def test_attempt_a_filed_question_that_says_something_else_settles_nothing(
     else:
         q = copy.deepcopy(q)
         q["options"][0]["preview"] = "Only the tests are run again."
-    assert "nothing was recorded" in ask._owner_picks(mine, q, PICK)
+    assert "nothing was recorded and the question stays open" in ask._owner_picks(mine, q, PICK)
     assert ask._state(mine, dec.id)[1] == "proposed"
+    # the evaluator, 2027-01-02: it was marked answered, and the next pick was passed over
+    assert not any(one.get("answered") for one in _filed(mine)[1])
+    for _ in range(2):      # asked again as often as needed: the refused pick does not wait
+        [q] = ask._asked(mine)["questions"]
+    assert "your answer is recorded" in ask._owner_picks(mine, q, PICK)
+    assert ask._state(mine, dec.id) == (PICK, "confirmed")
+
+
+@pytest.mark.sr("SR-744")
+def test_a_pick_of_the_open_question_counts_after_one_that_was_refused(
+        raised: tuple[Path, Path, Any]) -> None:
+    """The same question, shown once with a preview and then as iaso words it."""
+    _other, mine, dec = raised
+    [q] = ask._asked(mine)["questions"]
+    shown = copy.deepcopy(q)
+    shown["options"][0]["preview"] = "Only the tests are run again."
+    assert "nothing was recorded" in ask._owner_picks(mine, shown, PICK)
+    assert "your answer is recorded" in ask._owner_picks(mine, q, "feat-y's version")
+    assert ask._state(mine, dec.id) == ("feat-y's version", "confirmed")
 
 
 @pytest.mark.sr("SR-254", "SR-744")
