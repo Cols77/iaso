@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.cliutil import EXIT_REFUSED, EXIT_USAGE, add_common, emit, resolve_root
+from iaso.paths import is_checkout
 from iaso.present.owner_text import capped_join
 
 CONFIG_TEMPLATE = """\
@@ -181,7 +182,7 @@ def cmd_init(command: str, argv: list[str]) -> int:
     parser = _parser(command, "Adopt this repository: create .iaso/ (idempotent).")
     args = parser.parse_args(argv)
     root = resolve_root(args.root)
-    is_git = (root / ".git").exists()
+    is_git = is_checkout(root)
     if is_git and (refused := _git_refuses(root)):
         from iaso.present import owner_text
 

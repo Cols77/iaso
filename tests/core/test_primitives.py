@@ -12,10 +12,11 @@ from pathlib import Path
 import pytest
 
 from iaso import cli
+from iaso.awareness import gitfiles
 from iaso.config import load_config
 from iaso.contracts import Link, Pin, Record, Target
 from iaso.normalize import canonical_json, file_digest, normalize_text, sha256_bytes, sha256_text
-from iaso.paths import IasoPaths, find_root
+from iaso.paths import IasoPaths, find_root, is_checkout
 from iaso.text import CHANGE_WORDS, overlap, terms
 
 pytestmark = pytest.mark.sr("SR-230")
@@ -58,6 +59,7 @@ def test_file_digest_binary_uses_raw_bytes(tmp_path: Path) -> None:
 
 def test_find_root_prefers_iaso_dir(tmp_path: Path) -> None:
     (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
     inner = tmp_path / "pkg"
     (inner / ".iaso").mkdir(parents=True)
     deep = inner / "a" / "b"
@@ -82,6 +84,27 @@ def test_a_folder_with_a_sessions_leftovers_alone_is_no_repository(tmp_path: Pat
     assert find_root(work) == work.resolve()
     (tmp_path / ".iaso" / "requirements").mkdir()
     assert find_root(work) == tmp_path.resolve()
+
+
+def test_an_empty_git_folder_makes_no_repository(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex leaves an empty .git in a folder its sandbox may write (2027-01-02): iaso took /tmp
+    for the repository of each folder below it, wrote there, and set nothing up in the folder."""
+    (tmp_path / ".git").mkdir()
+    work = tmp_path / "work"
+    (work / ".git").mkdir(parents=True)
+    below = work / "x"
+    below.mkdir()
+    assert find_root(below) == below.resolve()
+    assert gitfiles.common_dir(work) is None and IasoPaths(work).owner_store() is None
+    monkeypatch.chdir(below)
+    cli.main(["brief"])
+    assert not (tmp_path / ".iaso").exists() and not (work / ".iaso").exists()
+    monkeypatch.chdir(work)
+    assert cli.main(["init"]) == 0 and (work / ".iaso" / "config.yaml").is_file()
+    (work / ".git").rmdir()                         # a work copy's .git is a file
+    (work / ".git").write_text("gitdir: /elsewhere\n", encoding="utf-8")
+    assert is_checkout(work)
 
 
 def test_config_yaml_overrides_and_cache(tmp_path: Path) -> None:

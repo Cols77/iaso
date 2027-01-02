@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 from iaso.cliutil import add_common, resolve_root
+from iaso.paths import is_checkout
 
 
 def _forms(root: Path) -> list[str]:
@@ -165,7 +166,7 @@ def migrate(root: Path) -> tuple[bool, list[str]]:
     if not found:
         return False, [owner_text.MIGRATE_NOTHING]
     git_lines: list[str] = []
-    if (root / ".git").exists():
+    if is_checkout(root):
         install.commit_msg_adoption(root, sys.executable, git_lines)
         install.git_adoption(root, sys.executable, git_lines, False)
     kept += [line for line in git_lines if "was kept" in line or "not installed" in line]
