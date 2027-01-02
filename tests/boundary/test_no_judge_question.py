@@ -1,4 +1,4 @@
-"""SR-245: where no judge is set up, the owner's click on iaso's own question, which shows each
+"""SR-743: where no judge is set up, the owner's click on iaso's own question, which shows each
 text in full, approves what holds a landing."""
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from iaso.api import open_core
 from iaso.boundary import one_question
 from iaso.hosts.claude_code import pretool
 
-pytestmark = pytest.mark.sr("SR-245")
+pytestmark = pytest.mark.sr("SR-743", "SR-245")
 YES, NO, CHANGE = (o["label"] for o in one_question.ALONE_OPTIONS)
 
 

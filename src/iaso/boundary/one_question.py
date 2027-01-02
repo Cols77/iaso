@@ -5,7 +5,7 @@ the question lists those it found to match the owner's words, with any gap it no
 hook makes the question again from the records, so only iaso's own words, about the texts as they
 are, approve anything.
 
-On a machine with no judge at all (``no_judge``) the same question stands in for it: it says that
+SR-743: on a machine with no judge at all (``no_judge``) the same question stands in for it: it says that
 nobody compared the texts with the owner's words, and shows each one in full."""
 
 from __future__ import annotations
