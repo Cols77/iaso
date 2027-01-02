@@ -264,17 +264,59 @@ fi
 #    path, with its .venv's interpreter, or, in a worktree without one, the main checkout's
 #    (named by the gitdir line of the worktree's .git file). When that code cannot start (no
 #    .venv, or the run fails), the packaged copy runs instead and the agent is told in one line.
+#    The files of a project never say that it is iaso's: any project can hold them. Only what is
+#    outside it does: this plugin is loaded from that checkout, or `iaso_source` in this
+#    machine's settings (config.yaml in iaso's home) names it. A work copy is one that the
+#    checkout's own .git folder lists, not one that merely points there.
+real() {  # s = the folder $1 without links; empty when it is not there
+  s=
+  [ -n "$1" ] && s=$(cd "$1" 2>/dev/null && pwd -P)
+}
+
+is_own() {  # true when $main is the iaso checkout this machine knows, and $root is part of it
+  real "$main"
+  [ -n "$s" ] || return 1
+  ours=$s
+  if [ -n "$tree" ]; then
+    case $tree in */* | .*) return 1 ;; esac    # "../" would lead back into the project
+    read_file "$main/.git/worktrees/$tree/gitdir"
+    slashes "${f%%"$nl"*}"
+    real "${s%/.git}"
+    listed=$s
+    real "$root"
+    [ -n "$s" ] && [ "$s" = "$listed" ] || return 1
+  fi
+  real "$plugin_root/.."
+  [ "$s" = "$ours" ] && return 0
+  [ -r "$home/config.yaml" ] || return 1
+  named=
+  while read -r key value || [ -n "$key" ]; do
+    [ "$key" = iaso_source: ] && named=$value
+  done < "$home/config.yaml"
+  named=${named#[\"\']}
+  named=${named%[\"\']}
+  case $named in '~/'*) named=$HOME/${named#'~/'} ;; esac
+  real "$named"
+  [ "$s" = "$ours" ]
+}
+
 own=
+main=
 if [ -f "$root/src/iaso/__main__.py" ] && [ -f "$root/plugin/.claude-plugin/plugin.json" ]; then
   main=$root
+  tree=
   if [ -f "$root/.git" ]; then
     read_file "$root/.git"
     case $f in
       gitdir:*/.git/worktrees/*)
         slashes "${f#gitdir: }"
-        main=${s%%/.git/worktrees/*} ;;
+        main=${s%%/.git/worktrees/*}
+        tree=${s#*/.git/worktrees/}
+        tree=${tree%%"$nl"*} ;;
     esac
   fi
+fi
+if [ -n "$main" ] && is_own; then
   # the platform's own layout first: a .venv carried over from the other OS cannot run
   if [ "$OS" = Windows_NT ]; then layouts="Scripts/python.exe bin/python"
   else layouts="bin/python Scripts/python.exe"; fi
