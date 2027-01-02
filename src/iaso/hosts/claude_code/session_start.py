@@ -162,9 +162,14 @@ def _handle(ctx: HookContext, verify: Any, timer: StepTimer) -> HookOutput:
 
     timer.mark("imports")
     try:  # advisory: older git hooks are brought up to date (SR-132, SR-539)
-        from iaso.boundary.premerge import refresh_post_hook, refresh_pre_commit_hook
+        from iaso.boundary.premerge import (
+            refresh_hook_code,
+            refresh_post_hook,
+            refresh_pre_commit_hook,
+        )
         from iaso.boundary.prepush import refresh_pre_push_hook
 
+        refresh_hook_code(ctx.root)
         refresh_post_hook(ctx.root)
         refresh_pre_commit_hook(ctx.root)
         refresh_pre_push_hook(ctx.root)
