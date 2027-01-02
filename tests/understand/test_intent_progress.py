@@ -10,7 +10,7 @@ import pytest
 
 from iaso.understand import cmd_intent, files
 from understand import test_intent_loop
-from understand.fakes import agree_plan
+from understand.fakes import agree_plan, no_design
 from understand.test_intent_loop import DIGEST, SESSION, _findings, _run
 
 pytestmark = pytest.mark.sr("SR-291")
@@ -58,6 +58,7 @@ def test_sr291_ex3_build_with_an_unknown_total(intent: Path, tmp_path: Path) -> 
     for stage in ("clarify", "plan"):
         if stage == "plan":
             agree_plan(intent, SESSION)
+            no_design(intent)
         assert _run(intent, "gate", stage, "--intent", "INT-001",
                     "--findings", _findings(tmp_path)) == 0
     assert _run(intent, "progress", "--task", "building") == 0
@@ -72,6 +73,7 @@ def test_sr291_ex4_intent_done_closes_the_loop(intent: Path, tmp_path: Path,
     for stage in ("clarify", "plan"):
         if stage == "plan":
             agree_plan(intent, SESSION)
+            no_design(intent)
         assert _run(intent, "gate", stage, "--intent", "INT-001",
                     "--findings", _findings(tmp_path)) == 0
     from iaso.capture import proof
@@ -101,6 +103,7 @@ def test_sr291_ex7_ex8_a_workflow_phase_gate_reports_through_iaso(intent: Path, 
     for stage in ("clarify", "plan"):
         if stage == "plan":
             agree_plan(intent, SESSION)
+            no_design(intent)
         assert _run(intent, "gate", stage, "--intent", "INT-001",
                     "--findings", _findings(tmp_path)) == 0
     assert _run(intent, "progress", "--task", f"colours gate {gate}",
@@ -117,6 +120,7 @@ def _build_with_a_phase_gate_line(intent: Path, tmp_path: Path) -> None:
     for stage in ("clarify", "plan"):
         if stage == "plan":
             agree_plan(intent, SESSION)
+            no_design(intent)
         assert _run(intent, "gate", stage, "--intent", "INT-001",
                     "--findings", _findings(tmp_path)) == 0
     assert _run(intent, "progress", "--task", "plan gate passed",
@@ -219,6 +223,7 @@ def test_sr291_a_new_loop_and_intent_done_reset_the_band_head(intent: Path, tmp_
     for stage in ("clarify", "plan"):
         if stage == "plan":
             agree_plan(intent, SESSION)
+            no_design(intent)
         assert _run(intent, "gate", stage, "--intent", "INT-001",
                     "--findings", _findings(tmp_path)) == 0
     from iaso.capture import proof

@@ -10,6 +10,7 @@ per note), ``check(root)`` (problems naming broken links and orphan notes) and
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -47,14 +48,14 @@ def note(root: Path, slug: str = "judge") -> None:
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{slug}.md").write_text(
         "---\ntitle: The judge\nsummary: Decides what the owner confirmed.\nexplains: []\n---\n"
-        "```mermaid\nflowchart LR\n    Records --> Judge\n```\n", encoding="utf-8")
+        "```mermaid\nflowchart LR\n    Records --> Judge --> Verdict\n```\n", encoding="utf-8")
 
 
 def refused(root, plan, capsys, text: str, *words: str) -> None:
     _, _, body, _, args = plan
     body.write_text(text, encoding="utf-8")
     capsys.readouterr()
-    assert _run(root, *args) != 0
+    assert _run(root, *args()) != 0
     out = capsys.readouterr()
     assert all(w.lower() in (out.out + out.err).lower() for w in words)
     assert study.studies(root) == []
@@ -97,7 +98,7 @@ def test_a_diagram_can_start_with_comments_and_blank_lines(plan):
     note(root)
     text = brief().replace("flowchart LR", "%% Draft ([\n\nflowchart LR", 1)
     body.write_text(text, encoding="utf-8")
-    assert _run(root, *args) == 0
+    assert _run(root, *args()) == 0
     [published] = study.studies(root)
     assert "%% Draft ([" in published["body"]
 
@@ -133,7 +134,7 @@ def test_ex6_a_complete_presentation_is_published(plan):
     root, _, body, _, args = plan
     note(root)
     body.write_text(brief(), encoding="utf-8")
-    assert _run(root, *args) == 0
+    assert _run(root, *args()) == 0
     [published] = study.studies(root)
     assert all(f"## {s}" in published["body"] for s in SECTIONS)
     assert "concepts used" not in published["body"].lower()  # SR-603 EX-3: no list at the end
@@ -165,7 +166,7 @@ def test_ex2_an_existing_note_is_linked_and_no_new_note_is_written(plan):
     note(root, "held-merges")
     body.write_text(brief(link="concept:held-merges"), encoding="utf-8")
     before = sorted(p.name for p in (root / ".iaso" / "concepts").glob("*.md"))
-    assert _run(root, *args) == 0
+    assert _run(root, *args()) == 0
     assert sorted(p.name for p in (root / ".iaso" / "concepts").glob("*.md")) == before
     assert concepts.check(root) == []
 
@@ -174,10 +175,11 @@ def test_ex2_an_existing_note_is_linked_and_no_new_note_is_written(plan):
 def test_ex1_a_benchmark_run_publishes_no_presentation_and_no_note(plan, monkeypatch):
     from iaso.evaluate.run import EVALUATOR_SANDBOX  # the existing benchmark-run signal
 
-    root, _, body, _, args = plan
+    root, findings, body, _, _ = plan
     monkeypatch.setenv(EVALUATOR_SANDBOX, "1")
     body.write_text(brief(), encoding="utf-8")
-    assert _run(root, *args) == 0
+    assert _run(root, "gate", "plan", "--intent", "INT-001", "--findings", str(findings),
+                "--preview-file", str(body)) == 0
     assert study.studies(root) == []
     assert not list((root / ".iaso").glob("concepts/*.md"))
 
@@ -234,7 +236,7 @@ def test_ex1_the_agent_of_an_evaluation_publishes_and_opens_nothing(
     from iaso.evaluate import run
     from iaso.evaluate.tasks import Task
 
-    root, _, body, _, args = plan
+    root, findings, body, _, _ = plan
     body.write_text(brief(link="concept:none").replace("[judge](concept:none)", "judge"),
                     encoding="utf-8")
     seen = tmp_path / "seen.json"
@@ -245,18 +247,27 @@ sys.stdin.read()
 from iaso import study
 from iaso.browser import launch
 from iaso.understand import cmd_intent
+from tests.understand.fakes import reviewed
 here = pathlib.Path.cwd()
 shutil.copytree({str(root / ".iaso")!r}, here / ".iaso", dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns("config.yaml"))
 urls = []
 launch._start = lambda root, token: "http://127.0.0.1:51820"
 launch.webbrowser.open = lambda url: urls.append(url) or True
-code = cmd_intent.run("intent", [*{list(args)!r}, "--root", str(here), "--session", {SESSION!r}])
+cmd_intent._stage_judge = lambda *a, **k: []      # no model answers in a test
+for loop in here.glob(".iaso/session/*/intent/*.json"):     # that commit is in another project
+    loop.write_text(json.dumps({{**json.loads(loop.read_text()), "baseline": None}}))
+given = pathlib.Path({str(findings)!r}), pathlib.Path({str(body)!r})
+args = reviewed(here, {SESSION!r}, *given) if {asked!r} else (
+    "gate", "plan", "--intent", "INT-001", "--findings", str(given[0]))
+code = cmd_intent.run("intent", [*args, "--root", str(here), "--session", {SESSION!r}])
 pathlib.Path({str(seen)!r}).write_text(json.dumps([code, urls, len(study.studies(here))]))
 print(json.dumps({{"result": "ok", "session_id": "s1"}}))
 """, encoding="utf-8")
     agent.chmod(0o755)
-    monkeypatch.setenv("PYTHONPATH", str(Path(iaso.__file__).parents[1]))
+    here = Path(__file__).resolve().parents[2]
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, (
+        Path(iaso.__file__).parents[1], here, here / "tests"))))
     (tmp_path / "checks").mkdir()
 
     class Owner:

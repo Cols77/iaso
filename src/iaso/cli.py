@@ -42,7 +42,7 @@ ROUTES: dict[str, str] = {
     "fidelity": "iaso.judgment.cli",
     "judge": "iaso.judgment.cli", "judgment": "iaso.judgment.cli",
     # CAPTURE (sub-project 2)
-    "capture": "iaso.capture.cli", "new": "iaso.capture.cli",
+    "capture": "iaso.capture.cli", "new": "iaso.capture.cli", "replace": "iaso.capture.cli",
     "intent": "iaso.understand.cli",   # open|gate|done|status: the loop; else the INT capture
     "example": "iaso.capture.cli", "decide": "iaso.capture.cli",
     "escalate": "iaso.capture.cli", "spec": "iaso.capture.cli",
@@ -119,6 +119,7 @@ records and integrity:
 
 intent capture:
   capture      record a whole read-back (INT, SR with examples, DEC) in one call, proposed
+  replace      a new rule in the place of an earlier one (ID), on the owner's words; proposed
   new          one record of a kind (intent, requirement, decision, feature, nc)
   intent       the owner's words and your read-back as an INT; open | gate clarify|plan
                --intent ID --findings FILE | done --intent ID | status: the intent loop

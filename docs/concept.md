@@ -626,8 +626,9 @@ On each prompt, the prompt hook:
    confirmation state changed since it was injected (session state keeps what the agent has
    seen; a `/clear` or compaction resets it), within `hooks.prompt_lines` and the
    `hooks.prompt_tokens` budget. A record cut by the budget is named with `iaso show` and
-   comes on a later prompt. Nothing is injected when nothing new is relevant. Examples and
-   covering tests are pulled on demand with `iaso show <ID>`;
+   comes on a later prompt. Up to three strong matches also come with their rule, the owner's
+   words and the closest example, once per session. Nothing is injected when nothing new is
+   relevant. Other examples and covering tests are pulled on demand with `iaso show <ID>`;
 3. checks for a possible intent change. The heuristic default flags a prompt that matches a
    confirmed record and contains change language (instead, no longer, remove, rename, also,
    change, should now, don't). When the judgment backend is enabled, it filters these

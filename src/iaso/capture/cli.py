@@ -89,11 +89,42 @@ def cmd_capture(command: str, argv: list[str]) -> int:
     return _guarded(act)
 
 
+def cmd_replace(command: str, argv: list[str]) -> int:
+    from iaso.capture.capture import load_document
+    from iaso.capture.replace import KEYS, replace
+
+    parser = _parser(command, "Put a new rule in the place of an earlier one, on the owner's "
+                     "words: writes it as proposed, with its tests and its code. The document "
+                     f"(JSON or YAML) takes {', '.join(KEYS)}. 'quote' is the owner's own "
+                     "sentence that undoes the earlier rule; leave it out when they answered a "
+                     "question. An example takes given, when, then and test (path::name).")
+    parser.add_argument("id", help="the requirement or decision to replace")
+    parser.add_argument("--file", default="-", help="the document (- = stdin)")
+    parser.add_argument("--prompt", default=None, help="the owner's message, when it is not the "
+                        "latest of this session")
+    args = parser.parse_args(argv)
+
+    def act() -> int:
+        from pathlib import Path
+
+        from iaso.capture.records import CaptureError
+
+        try:
+            text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text("utf-8")
+        except OSError as exc:
+            raise CaptureError(f"cannot read {args.file}: {exc}") from exc
+        new, lines = replace(_core(args), args.id, load_document(text), prompt=args.prompt)
+        emit({"id": new, "lines": lines} if args.as_json else lines, args.as_json)
+        return 0
+
+    return _guarded(act)
+
+
 # --------------------------------------------------------------------------- records
 
 
 def cmd_new(command: str, argv: list[str]) -> int:
-    from iaso.capture.records import KINDS, intent_fields, new_record
+    from iaso.capture.records import KINDS, intent_fields, new_record, short_title
 
     parser = _parser(command, "Write one record with the next ID, proposed.")
     parser.add_argument("kind", choices=KINDS)
@@ -111,7 +142,7 @@ def cmd_new(command: str, argv: list[str]) -> int:
     core = _core(args)
 
     def act() -> int:
-        fields: dict[str, Any] = {"title": args.title}
+        fields: dict[str, Any] = {"title": short_title(args.title)}
         if args.kind == "intent":
             fields = intent_fields(args.quote or "", args.readback or "", title=args.title)
         for key in ("statement", "feature", "description", "question", "chosen"):
@@ -505,6 +536,7 @@ HANDLERS: dict[str, Callable[[str, list[str]], int]] = {
     "escalate": cmd_escalate,
     "spec": cmd_spec,
     "capture": cmd_capture,
+    "replace": cmd_replace,
     "new": cmd_new,
     "intent": cmd_intent,
     "example": cmd_example,

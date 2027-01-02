@@ -134,6 +134,45 @@ def test_update_of_confirmed_record_says_unconfirmed(repo: Path, write_record,
     assert "SR-009 was confirmed; this edit needs the owner again" in capsys.readouterr().out
 
 
+def test_an_assumption_an_update_leaves_out_is_named_and_goes_back(
+        calc: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """numer-r, 2027-01-01: one new assumption sent alone took about 30 settled ones with it."""
+    def held():
+        return open_core(calc).index()["INT-001"].fields["assumptions"]
+
+    assert capture(calc, DOC, "--prompt", log_prompt(calc, PROMPT)) == 0
+    before = held()
+    assert before and capture(calc, {"updates": [{"id": "INT-001", "assumptions": ["new"]}]}) == 0
+    said = capsys.readouterr().out
+    assert held() == ["new"] and f"INT-001 lost {len(before)} of its assumptions" in said
+    assert all(a in said for a in before)
+    assert capture(calc, {"updates": [
+        {"id": "INT-001", "add_assumptions": [*before, "new"]}]}) == 0
+    assert held() == ["new", *before] and "lost" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("record", "key", "old", "new"), [
+    ("INT-001", "will", ["add numbers", "print the sum"], ["print the sum"]),
+    ("INT-001", "wont", ["no fractions", "no undo"], ["no undo"]),
+    ("SR-009", "examples", [{"given": "a is 1", "when": "add runs", "then": "it returns 2"},
+                            {"given": "a is 5", "when": "add runs", "then": "it returns 6"}],
+     [{"given": "a is 5", "when": "add runs", "then": "it returns 6"}])])
+def test_a_list_an_update_shortens_names_what_it_lost_and_a_rewording_does_not(
+        calc: Path, write_record, capsys, record, key, old, new) -> None:
+    write_record(calc, SR_009)
+    assert capture(calc, DOC, "--prompt", log_prompt(calc, PROMPT)) == 0
+    assert capture(calc, {"updates": [{"id": record, key: old}]}) == 0
+    capsys.readouterr()
+    assert capture(calc, {"updates": [{"id": record, key: new}]}) == 0
+    said = capsys.readouterr().out
+    gone = old[0]["given"] if key == "examples" else old[0]
+    kept = new[0]["given"] if key == "examples" else new[0]
+    assert f"{record} lost 1 of its {key}" in said and gone in said and kept not in said
+    other = [{**new[0], "given": "a is 7"}] if key == "examples" else ["something else"]
+    assert capture(calc, {"updates": [{"id": record, key: other}]}) == 0
+    assert "lost" not in capsys.readouterr().out
+
+
 GUARDS = {"clarify-gate": "kept", "records-per-change": "kept", "untraced-line": "kept",
           "judge": "kept", "proofs": "replaced by the evaluator's verdict",
           "merge-hold": "kept"}
@@ -165,6 +204,42 @@ def test_a_guard_table_that_says_nothing_real_is_refused(
     assert capture(calc, {"updates": [{"id": "SR-009", "guards": table}]}) == 2
     assert "guards" in capsys.readouterr().err
     assert tree_bytes(calc / ".iaso" / "requirements") == before
+
+
+@pytest.mark.parametrize("flags", [(), ("--dry-run",)])
+@pytest.mark.parametrize("bad", [
+    {"decisions": [{**DOC["decisions"][0], "title": "one title that says far too much " * 3}]},
+    {"requirements": [{**DOC["requirements"][0], "examples": [
+        {"id": "first", "given": "a is 1", "when": "add runs", "then": "it returns 2"}]}]}])
+def test_what_the_write_would_refuse_is_refused_before_the_first_record(
+        calc: Path, capsys, bad, flags) -> None:
+    """numer-u, 2027-01-02: a capture stopped at its third decision, after eight records."""
+    before = set(open_core(calc).index())
+    assert capture(calc, {**DOC, **bad}, *flags) == 2
+    core = open_core(calc)
+    assert set(core.index()) == before and not core.store.problems()
+    assert capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flags", [(), ("--dry-run",)])
+def test_a_stage_that_freezes_the_records_refuses_the_dry_run_too(
+        calc: Path, capsys, flags) -> None:
+    from iaso import stages
+
+    stages.set_stage(calc, "INT-170", "build")
+    assert capture(calc, DOC, *flags) == 2
+    assert "freezes the intent records" in capsys.readouterr().err
+
+
+def test_a_long_question_with_no_title_is_written_whole_as_the_dry_run_said(
+        calc: Path, capsys) -> None:
+    """SR-605: only a title the agent writes is held to the limit."""
+    asked = "Which error is reported when the restart length is wrong and the solver is another?"
+    item = {k: v for k, v in DOC["decisions"][0].items() if k != "title"}
+    doc = {**DOC, "decisions": [{**item, "question": asked}]}
+    assert capture(calc, doc, "--dry-run") == 0 and asked in capsys.readouterr().out
+    assert capture(calc, doc) == 0
+    assert asked in [r.title for r in open_core(calc).index().values()]
 
 
 def test_dry_run_writes_nothing(calc: Path, capsys) -> None:

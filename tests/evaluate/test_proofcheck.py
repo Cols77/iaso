@@ -322,6 +322,13 @@ def test_one_evaluators_crash_keeps_the_others_verdicts(core, write_record) -> N
 
 
 @pytest.mark.sr("SR-399")
+def _in_this_process(monkeypatch) -> None:
+    """SR-726: the command starts a process of its own, which would not see a test's stand-in."""
+    from iaso.evaluate import waiting
+    monkeypatch.setattr(waiting, "start", lambda root, ids, options: cli.main(
+        ["evaluate", "proof-run", *ids, "--root", str(root), *options]))
+
+
 def test_sr399_the_command_leaves_the_time_cap_to_the_number_of_proofs(
         core, write_record, monkeypatch) -> None:
     """report-c665874c: `iaso evaluate proof` passed its own 30 minutes, so one evaluator for
@@ -338,6 +345,7 @@ def test_sr399_the_command_leaves_the_time_cap_to_the_number_of_proofs(
         caps.append(minutes)
         return proofcheck.Verdict(name, "verified", "ok", Path())
 
+    _in_this_process(monkeypatch)
     real = proofcheck.evaluate_proofs
     monkeypatch.setattr(proofcheck, "evaluate_proofs",
                         lambda c, ids, **kw: real(c, ids, run=run, **kw))
@@ -441,6 +449,7 @@ def test_sr399_ex3_one_id_one_run(core) -> None:
 def test_sr397_ex1_the_cli_prints_the_lines_and_exits_by_the_verdicts(core, monkeypatch,
                                                                       capsys) -> None:
     fake = Fake({"SR-001": ("not verified", "gap")})
+    _in_this_process(monkeypatch)
     real = proofcheck.evaluate_proofs
     monkeypatch.setattr(proofcheck, "evaluate_proofs",
                         lambda c, ids, **kw: real(c, ids, claude=fake, binary="claude", **kw))
@@ -806,6 +815,7 @@ def test_sr481_the_evaluator_runs_the_model_the_owner_picked_and_an_explicit_one
     assert fake.calls[-1]["model"] == "claude-haiku-explicit"
     # the command leaves the model to the pick: it passes none of its own
     seen = {}
+    _in_this_process(monkeypatch)
     monkeypatch.setattr(proofcheck, "evaluate_proofs",
                         lambda core, ids, **kw: seen.update(kw) or [])
     cli.main(["evaluate", "proof", "SR-001", "--root", str(core.root)])
