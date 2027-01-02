@@ -120,6 +120,59 @@ def test_a_real_click_is_found_and_stays_found_without_the_hosts_record(
     assert _merge(mine) == ({}, [])
 
 
+@pytest.mark.sr("SR-746")
+def test_a_real_click_the_host_has_not_written_yet_waits_and_then_counts(
+        raised: tuple[Path, Path, Any], homes: Path) -> None:
+    """The evaluator, 2027-01-02: in the first minute an approval nobody had looked for yet went
+    through. A real one waits only until the host has written it."""
+    _other, mine, _dec = raised
+    asked = ask._asked(mine)
+    _claude(homes)
+    _hook(mine, asked)
+    assert len(_merge(mine)[0]) == 1
+    assert premerge.run_pre_commit(open_core(mine)) == 0    # iaso commits right after a click
+    _claude(homes, asked)
+    assert _merge(mine) == ({}, [])
+
+
+@pytest.mark.sr("SR-746")
+@pytest.mark.parametrize("warns", [False, True])
+def test_a_landing_held_for_the_first_minute_is_simply_run_again(
+        raised: tuple[Path, Path, Any], homes: Path, warns: bool) -> None:
+    """The merge as git records it. Held: nothing to change, taken back with one abort, and the
+    same merge holds nothing once the click is written. Where checks only warn it stops nothing."""
+    from iaso import levels
+
+    _other, mine, _dec = raised
+    asked = ask._asked(mine)
+    _claude(homes)
+    _hook(mine, asked)
+    if warns:
+        levels.machine_file().parent.mkdir(parents=True, exist_ok=True)
+        levels.machine_file().write_text("merge.owner-words: warn\n", encoding="utf-8")
+    start = git(mine, "rev-parse", "HEAD").strip()
+    added = [e.name for e in open_core(mine).events() if e.kind == "approval"]
+    git(mine, "checkout", "-qb", "work")
+    git(mine, "add", "-f", *(f".iaso/log/{name}" for name in added))
+    git(mine, "commit", "-qnm", "the click")
+    git(mine, "checkout", "-qb", "into", start)
+
+    def merge() -> Any:
+        git(mine, "merge", "-q", "--no-ff", "--no-commit", "work")
+        report = premerge.check(open_core(mine), hook=premerge.COMMIT_HOOK)
+        git(mine, "merge", "--abort")
+        assert git(mine, "rev-parse", "HEAD").strip() == start
+        return report
+
+    first = merge()
+    said = "\n".join(first.lines or premerge.render(first))
+    assert "again in a minute" in said
+    assert (first.exit == 1) != warns and bool(first.owner_holds) != warns
+    _claude(homes, asked)
+    again = merge()
+    assert not again.owner_holds and "again in a minute" not in "\n".join(again.lines or ())
+
+
 @pytest.mark.parametrize("played", ["no click", "another answer", "another question", "no call"])
 def test_attempt_a_program_plays_the_hook_and_the_merge_is_held(
         raised: tuple[Path, Path, Any], homes: Path, monkeypatch: pytest.MonkeyPatch,
@@ -134,7 +187,8 @@ def test_attempt_a_program_plays_the_hook_and_the_merge_is_held(
         _claude(homes)
     _hook(mine, asked, **({"tool_use_id": None} if played == "no call" else {}))
     assert ask._state(mine, dec.id) == (PICK, "confirmed")      # the hook cannot tell
-    assert _merge(mine)[0] == {}                    # Claude Code may still be writing it
+    [line] = _merge(mine)[0].values()               # Claude Code may still be writing it
+    assert "does not show yet" in line and "again in a minute" in line
     folder = _later(mine, monkeypatch)
     hostrecord.look_all(mine)
     [event] = folder.glob("*.json")
