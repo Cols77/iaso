@@ -148,8 +148,10 @@ _QUESTION = re.compile(r'Branch (?P<branch>.+?) says "(?P<theirs>.*)"; this requ
 
 # the question of an edit that was refused because another branch holds the record
 # (``edit_conflict._question``)
-_EDIT_QUESTION = re.compile(r'Which version of ".+" should we keep\? (?P<here>\S+) proposes ".*"\. '
-                            r'(?P<branch>\S+) proposes ".*"\.', re.DOTALL)
+_EDIT_QUESTION = re.compile(r'Which version of ".+" should we keep\? (?P<here>\S+) proposes '
+                            r'"(?P<ours>.*)"\. (?P<branch>\S+) proposes "(?P<theirs>.*)"\.',
+                            re.DOTALL)
+_HASH = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def _asked_texts(fields: Mapping[str, Any], raised_on: str, other: str) -> dict[str, str]:
@@ -557,12 +559,19 @@ def _shown_as(options: Any, filed: Any) -> bool:
     return [label for label, _ in shown] == [label for label, _ in filed or ()]
 
 
-def filed_options(early: Early) -> list[dict[str, str]]:
-    """The options ``ask`` files for ``early``: each side's label and its version's words
-    (what differs, when the words agree)."""
-    return [{"label": option(k), "description": _short(
-                 "both versions, combined" if k == BOTH
-                 else early.differ.get(k) or early.texts.get(k, ""), 200)}
+def filed_options(early: Early, *, short: bool = False) -> list[dict[str, str]]:
+    """The options ``ask`` files for ``early``: each side's label and all the words the decision
+    keeps of its version, so a pick approves none unseen (what differs first, when they begin
+    alike). ``short``: as they were shown until 2027-01-02, cut at 200 characters."""
+    def said(k: str) -> str:
+        if k == BOTH:
+            return "both versions, combined"
+        whole, differ = early.texts.get(k, ""), early.differ.get(k)
+        if short:
+            return _short(differ or whole, 200)
+        return f"{differ}. The version begins: {whole}" if differ and whole else differ or whole
+
+    return [{"label": option(k), "description": said(k)}
             for k in (early.other, early.raised_on, BOTH)]
 
 
@@ -591,7 +600,8 @@ def answer_problem(core: Any, payload: Mapping[str, Any],
         return "owner-answer approval is of no early decision"
     question = " ".join(str(record.fields.get("question") or "").split())
     if question_key(str(logged.get("question") or "")) != question_key(question) \
-            or not _shown_as(logged.get("options"), _shown(filed_options(early))):
+            or not any(_shown_as(logged.get("options"), _shown(filed_options(early, short=short)))
+                       for short in (False, True)):
         return "owner-answer approval cites an answer to another question"
     take = (payload.get("choice") or {}).get("take")
     if take not in (early.raised_on, early.other, BOTH) or logged.get("answer") != option(take):
@@ -721,9 +731,7 @@ def _asks(record: Any, early: Early, entry: Mapping[str, Any], take: str) -> boo
 
 def _unshown(core: Any, record: Any, early: Early) -> str:
     """What the decision holds that is not iaso's: a question in other words, or a part its
-    question does not show and a pick would approve unread. The parts' names, or "".
-    shortcut: ``early.texts`` past the clip the options show is not compared; compare it with the
-    two versions once an agent acts on those words and not on the version picked."""
+    question does not show and a pick would approve unread. The parts' names, or ""."""
     from iaso.awareness.early import raised_as
     from iaso.capture.records import title_or
 
@@ -740,11 +748,40 @@ def _unshown(core: Any, record: Any, early: Early) -> str:
         odd = [k for k, v in parts.items() if v != " ".join(str(shape.get(k) or "").split())]
         if not odd:
             break
+    if sorted([early.chosen, *(" ".join(str(a).split()) for a in _listed(
+            record.fields.get("alternatives")))]) != sorted(map(option, (*early.branches, BOTH))):
+        odd.append("options")
+    block = record.fields.get(FIELD) or {}
+    if set(block) - {"record", "raised_on", "other", "hashes", "texts", "differ"} \
+            or any(set(block.get(part) or {}) - set(early.branches)
+                   for part in ("hashes", "texts", "differ")) \
+            or any(not _HASH.fullmatch(str(h)) for h in early.hashes.values()):
+        odd.append("the two versions it keeps")
     question = " ".join(str(record.fields.get("question") or "").split())
-    asked = _QUESTION.fullmatch(question) or _EDIT_QUESTION.fullmatch(question)
-    if not asked or asked["branch"] != early.other:
+    if question not in _own_questions(early, question):
         odd.append("question")
     return ", ".join([*odd, *(["the text below"] if record.body.strip() else [])])
+
+
+def _listed(value: Any) -> list[Any]:
+    return [value] if isinstance(value, str) else list(value or ())
+
+
+def _own_questions(early: Early, question: str) -> list[str]:
+    """The question in iaso's words, made from the versions the decision keeps."""
+    from iaso.awareness.early import _clip_pair
+
+    theirs, ours = (early.differ.get(k) or early.texts.get(k, "")
+                    for k in (early.other, early.raised_on))
+    if not early.differ:
+        theirs, ours = _clip_pair(theirs, ours)
+    made = [text.EARLY_QUESTION.format(branch=early.other, theirs=theirs, ours=ours)]
+    edit = _EDIT_QUESTION.fullmatch(question)
+    if edit and (edit["here"], edit["branch"], edit["ours"], edit["theirs"]) == (
+            early.raised_on, early.other, early.texts.get(early.raised_on),
+            early.texts.get(early.other)):
+        made.append(question)
+    return [" ".join(q.split()) for q in made]
 
 
 def _used(core: Any, dec: str, digest: str) -> bool:

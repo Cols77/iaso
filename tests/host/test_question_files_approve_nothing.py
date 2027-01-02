@@ -22,6 +22,7 @@ from verify_helpers import commit_all, write
 
 from iaso import cli, log
 from iaso.api import open_core
+from iaso.awareness import answer
 from iaso.hosts.claude_code import prompt, question_answer
 from iaso.understand.judge import question_key
 from iaso.verify.policy import RUN, WAIVE
@@ -66,7 +67,8 @@ def test_attempt_an_old_pick_does_not_approve_the_decision_as_it_was_changed(
 
 
 @pytest.mark.sr("SR-259", "SR-744")
-@pytest.mark.parametrize("how", ["text below", "rationale", "question"])
+@pytest.mark.parametrize("how", ["text below", "rationale", "question", "options",
+                                 "the two versions it keeps"])
 def test_attempt_what_the_question_does_not_show_is_not_approved_with_it(
         raised: tuple[Path, Path, Any], how: str) -> None:
     """Changed before iaso is asked for the question, or once the owner has it: refused."""
@@ -74,14 +76,18 @@ def test_attempt_what_the_question_does_not_show_is_not_approved_with_it(
     [q] = ask._asked(mine)["questions"]
     path = mine / ".iaso/decisions" / f"{dec.id}.md"
     before = path.read_text("utf-8")
-    if how == "text below":
+    new = "The customer list is uploaded too."
+    if how == "options":
+        path.write_text(before.replace("- both, combined", f"- both, combined. {new}"), "utf-8")
+    elif how == "the two versions it keeps":
+        path.write_text(before.replace("  hashes:\n", f"  hashes:\n    other: {new}\n"), "utf-8")
+    elif how == "text below":
         _edit(mine, dec.id, "The customer list is uploaded too.")
     else:
         lines = before.splitlines(keepends=True)
         start = next(n for n, line in enumerate(lines) if line.startswith(f"{how}:"))
         end = next(n for n, line in enumerate(lines[start + 1:], start + 1)
                    if not line.startswith(" "))
-        new = "The customer list is uploaded too."
         path.write_text("".join([*lines[:start], f"{how}: {new}\n", *lines[end:]]),
                         encoding="utf-8")
         q = {**q, "question": new} if how == "question" else q
@@ -152,3 +158,18 @@ def test_attempt_a_waiver_covers_only_the_change_it_was_asked_about(
     assert "is not counted as a waiver" in said.getvalue()
     assert not [e for e in open_core(root).events() if e.kind == "waiver"]
     assert full_run._check(root, base) == 5
+
+
+@pytest.mark.sr("SR-259", "SR-744")
+def test_attempt_words_kept_of_a_version_are_all_shown(raised: tuple[Path, Path, Any]) -> None:
+    """A version's words past what the question quotes stand in its option, in full."""
+    _other, mine, dec = raised
+    path = mine / ".iaso/decisions" / f"{dec.id}.md"
+    long = ask.THEIRS + " It names the group and its people." * 4
+    path.write_text(path.read_text("utf-8").replace(ask.THEIRS, long), encoding="utf-8")
+    code, out, err = ask._run(mine, "conflict", "ask", "SR-005")
+    assert code != 0 and "(question)" in err        # the question no longer says what it keeps
+    now = open_core(mine).index()[dec.id]
+    early = answer.early_of(now)
+    assert early.texts[early.other] == long
+    assert long in json.dumps(answer.filed_options(early))
