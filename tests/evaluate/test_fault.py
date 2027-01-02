@@ -13,7 +13,7 @@ from evaluate.test_proofcheck import Fake, core, go  # noqa: F401
 from iaso import questions
 from iaso.api import open_core
 from iaso.capture import proof
-from iaso.evaluate import cloud, proofcheck
+from iaso.evaluate import cloud, fault, proofcheck
 from iaso.understand import dispatch
 
 pytestmark = pytest.mark.sr("SR-727")
@@ -121,6 +121,20 @@ def test_an_example_in_the_owners_words_is_asked_about(core, second) -> None:
     assert "no program can meet it" in asked["options"][0]["description"]
     assert "said once already" in _check(core, Refuses())       # checked again before the answer
     assert _example(core) == before and len(questions.open_(core.root)) == 1
+
+    def settled(answer: str) -> list[str]:
+        now = open_core(core.root)
+        if answer:
+            now.log_append("events", "question-answer", {
+                "question": asked["question"], "answer": answer, "via": "question-tool"})
+        return fault.settle(open_core(core.root), ["SR-001"])
+
+    assert not settled("") and not settled("No, keep it") and _example(core) == before
+    (line,) = settled("Yes, change it (Recommended)")
+    after = _example(core)
+    assert "SR-001 EX-1 now has the wording the owner said yes to" in line
+    assert after["given"] == FAULT["given"] and after["by"] == "evaluator" and "quote" not in after
+    assert not settled("")
 
 
 def test_the_fault_comes_back_from_the_cloud_and_an_older_machine_names_none() -> None:

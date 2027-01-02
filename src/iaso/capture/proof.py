@@ -947,11 +947,13 @@ def confirmed(core: Core, record_id: str) -> bool:
 
 
 def record_verdict(core: Core, sr_id: str, verdict: str, summary: str,
-                   where: str, limit: bool = False, example: str = "") -> dict[str, Any]:
+                   where: str, limit: bool = False, example: str = "",
+                   wording: Mapping[str, str] | None = None) -> dict[str, Any]:
     """SR-397, SR-398: the only writer of an evaluator's verdict (the evaluator run calls it).
     ``verified`` records passing evidence and logs ``proof-verified``; ``not verified`` records
     failing evidence and logs ``proof-not-verified`` (``retry_left`` only on the first; one for an
-    ``example`` at fault, as in "SR-001 EX-2", is none of the builder's tries);
+    ``example`` at fault, as in "SR-001 EX-2", with its right ``wording``, is none of the
+    builder's tries);
     ``could not check`` leaves the record as it is and logs ``proof-unchecked``."""
     if verdict == "could not check":
         record = _requirement(core, sr_id)
@@ -967,7 +969,8 @@ def record_verdict(core: Core, sr_id: str, verdict: str, summary: str,
                "evidence_at": _flat(evidence_of(record).get("at"))}
     entry = core.log_append("events", VERIFIED if ok else NOT_VERIFIED,
                             {**payload, "where": evidence_of(record).get("where")} if ok
-                            else {**payload, **({"example": example} if example else {})})
+                            else {**payload, **({"example": example, "wording": dict(wording or {})}
+                                                if example else {})})
     # kept outside every work copy: the merge check in main trusts it from there, and iaso
     # commits what it wrote itself (``ownresults``)
     ownerstore.record(core.root, entry)

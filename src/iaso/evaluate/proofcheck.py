@@ -716,7 +716,7 @@ def record(core: Any, members: dict[str, list[str]], given: dict[str, str],
                     "the requirement was reworded while the evaluator ran"
             limit = verdict == "could not check" and bool(getattr(v, "limit", False)) and same
             got = proof.record_verdict(core, sr_id, verdict, summary, str(v.report), limit,
-                                       fault.name(said))
+                                       fault.name(said), said)
             if limit:
                 limited.append(sr_id)
             rows.append({"id": sr_id, "verdict": verdict, "summary": summary,

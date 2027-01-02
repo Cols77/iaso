@@ -13,6 +13,7 @@ from typing import Any
 from iaso.config import LEVELS
 
 KIND = "examplefault"
+YES = "Yes, change it"
 PARTS = ("given", "when", "then")
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["fault", "why"],
           "properties": {"fault": {"type": "string", "enum": ["code", "example"]},
@@ -89,32 +90,66 @@ def _against(core: Any, record: Any, said: Mapping[str, str], summary: str) -> s
         f"a second model did not agree: {' '.join(str(answer.get('why') or '').split())}"
 
 
+def _question(title: str, example: Mapping[str, Any], said: Mapping[str, str]) -> str:
+    return ("The independent check says no program can meet one example of "
+            f"\"{title}\", and that example is in your words. Today: given "
+            f"{example['given']}; when {example['when']}; then {example['then']}. May it "
+            f"become: {_now(said)}? The reason: {said['why']}")
+
+
+def _now(said: Mapping[str, str]) -> str:
+    return "given {given}; when {when}; then {then}".format(**said)
+
+
+def _put(core: Any, record: Any, said: Mapping[str, str], *drop: str) -> None:
+    from iaso.capture.records import rewrite
+
+    rewrite(core, record, {"examples": [
+        {**{k: v for k, v in e.items() if k not in drop}, **{k: said[k] for k in PARTS},
+         "by": "evaluator"} if e["id"] == said["example"] else dict(e)
+        for e in record.fields["examples"]]})
+
+
+def settle(core: Any, ids: Collection[str]) -> list[str]:
+    """Before a check: put in each wording the owner said yes to, to exactly iaso's question. Their
+    earlier sentence goes with it. Agents told to write it themselves did not manage to."""
+    from iaso.capture.proof import NOT_VERIFIED
+    from iaso.understand import verification
+
+    done = []
+    for event in core.events():
+        said = {**(event.payload.get("wording") or {})}
+        if event.kind != NOT_VERIFIED or said.get("requirement") not in ids:
+            continue
+        record = core.index().get(said["requirement"])
+        example = next((e for e in record.fields["examples"] if e["id"] == said["example"]),
+                       {}) if record else {}
+        if example.get("quote") and verification.answer(
+                core, _question(record.title, example, said), since=str(event.at)) == YES:
+            _put(core, record, said, "quote")
+            done.append(f"iaso: {name(said)} now has the wording the owner said yes to: "
+                        f"{_now(said)}")
+    return done
+
+
 def correct(core: Any, said: Mapping[str, str]) -> str:
     """Put the right wording in the record, marked as the evaluator's (the judge reads the record
     again, as after any rewording), or ask the owner when the example carries their words. Returns
     what was done, for the agent."""
     from iaso import stages
-    from iaso.capture.records import rewrite
 
     record = core.index()[said["requirement"]]
-    examples = [dict(e) for e in record.fields["examples"]]
-    example = next(e for e in examples if e["id"] == said["example"])
-    now = "given {given}; when {when}; then {then}".format(**said)
+    example = next(e for e in record.fields["examples"] if e["id"] == said["example"])
     at = f"at fault: {name(said)}, not the code ({said['why']})"
     if example.get("quote"):
         stages.file_question(
-            core.root, None, "The independent check says no program can meet one example of "
-            f"\"{record.title}\", and that example is in your words. Today: given "
-            f"{example['given']}; when {example['when']}; then {example['then']}. May it "
-            f"become: {now}? The reason: {said['why']}", record.id, "Example",
-            [("Yes, change it", "the example gets the new wording and is checked again."),
+            core.root, None, _question(record.title, example, said), record.id, "Example",
+            [(YES, "the example gets the new wording and is checked again."),
              ("No, keep it", "the example stays as it is and the work has to meet it.")],
             why="as it reads, no program can meet it")
         return (f"{at}. It is in the owner's words: iaso puts its question to them when your turn "
-                "ends, so change nothing and ask nothing of your own about it. After their yes, "
-                f"write this wording into that one example (updates in iaso capture): {now}. "
-                "Then run the check again")
-    example.update({k: said[k] for k in PARTS}, by="evaluator")
-    rewrite(core, record, {"examples": examples})
-    return (f"{at}. iaso corrected that example, leave its wording: {now}. Run the check again; "
-            "the owner is not asked")
+                "ends, so change nothing and ask nothing of your own about it. Once they answered, "
+                "run the check again: after a yes iaso puts the new wording in itself")
+    _put(core, record, said)
+    return (f"{at}. iaso corrected that example, leave its wording: {_now(said)}. Run the check "
+            "again; the owner is not asked")
