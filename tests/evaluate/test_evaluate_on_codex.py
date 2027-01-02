@@ -19,6 +19,7 @@ from iaso.contracts import Target
 from iaso.evaluate import owner as ownermod
 from iaso.evaluate import proofcheck, run
 from iaso.evaluate.tasks import Task
+from iaso.hosts.claude_code import ask_gate
 from iaso.understand.dispatch import providers
 
 INT = "---\nid: INT-001\ntitle: Grounded\nquote: q\nreadback: Ground the work.\n---\n"
@@ -234,7 +235,10 @@ def test_ex2_the_answer_is_the_next_message_of_the_codex_turn(
     assert [t["source"] for t in turns if t["role"] == "owner"] == ["script", "scripted-owner"]
     starts = codex_starts(codex_session)
     assert len(starts) == 2
-    assert "build it" in starts[0]["stdin"] and "3 by 3, always" in starts[1]["stdin"]
+    # the message alone: with instructions in front of it a typed /iaso intent opened no loop
+    assert [s["stdin"].strip() for s in starts] == ["build it", "3 by 3, always"]
+    assert all(any(a.startswith("developer_instructions=") and ask_gate.STAND_IN_NAME in a
+                   for a in s["argv"]) for s in starts)
 
 
 @pytest.mark.sr("SR-466")
