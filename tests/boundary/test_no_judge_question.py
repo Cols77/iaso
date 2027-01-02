@@ -1,0 +1,192 @@
+"""SR-245: where no judge is set up, the owner's click on iaso's own question, which shows each
+text in full, approves what holds a landing."""
+
+from __future__ import annotations
+
+import copy
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path += [str(Path(__file__).resolve().parents[1] / lane) for lane in ("host", "merge")]
+
+# ruff: noqa: E402
+from boundary.test_trial import (  # noqa: F401
+    _ask,
+    _held,
+    _judged,
+    _reply,
+    _waiting,
+    base,
+    machine,
+    write,
+)
+
+from iaso.api import open_core
+from iaso.boundary import one_question
+from iaso.hosts.claude_code import pretool
+
+pytestmark = pytest.mark.sr("SR-245")
+YES, NO, CHANGE = (o["label"] for o in one_question.ALONE_OPTIONS)
+
+
+def _programs(path: Path, monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    """This machine has git and the agents ``names``, and no key."""
+    path.mkdir(exist_ok=True)
+    (path / "git").symlink_to(shutil.which("git"))
+    for name in names:
+        (path / name).write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        (path / name).chmod(0o755)
+    monkeypatch.setenv("PATH", str(path))
+    for name in ("OPENROUTER_API_KEY", "IASO_FAKE_DISPATCH"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _programs(tmp_path / "bin", monkeypatch)
+
+
+def _detail(root: Path, record_id: str, title: str, example: str) -> None:
+    write(root, f".iaso/requirements/{record_id}.md",
+          f"---\nid: {record_id}\ntitle: {title}\nstatement: {title} is done.\nexamples:\n"
+          f"- id: EX-1\n  given: a table\n  when: it opens\n  then: {example}\n"
+          "proof:\n  plan: open the table\n  kind: command\n---\n")
+
+
+def _question(asked: dict) -> str:
+    return asked["questions"][0]["question"]
+
+
+def test_one_click_approves_the_texts_it_showed_and_undo_takes_one_back(
+        base, alone, hook_input) -> None:  # noqa: F811
+    from iaso.understand import typed
+
+    root, _ = base
+    ids = _waiting(root, "Totals", "Names")
+    _detail(root, "SR-010", "Totals", "the sum is right")
+    asked, _said = _ask(root)
+    text = _question(asked)
+    for part in ("No judge is set up", "Totals is done.", "the sum is right", "open the table",
+                 "Names is done.", "/iaso undo"):
+        assert part in text
+    assert not pretool.incomplete_question(asked) and [YES, NO, CHANGE] == [
+        o["label"] for o in asked["questions"][0]["options"]]
+    assert _held(root) == ids
+    assert "approved SR-010, SR-011" in _reply(root, hook_input, asked, YES)
+    assert _held(root) == []
+    assert typed._undoable(open_core(root).status(["SR-010"])["SR-010"])
+    _detail(root, "SR-010", "Totals", "the sum is roughly right")
+    assert _held(root) == ["SR-010"]        # a later rewording waits again, alone
+
+
+def test_a_no_or_change_it_first_approves_nothing(base, alone, hook_input) -> None:  # noqa: F811
+    root, _ = base
+    ids = _waiting(root, "Totals")
+    asked, _said = _ask(root)
+    for pick in (NO, CHANGE):
+        _reply(root, hook_input, asked, pick)
+    assert _held(root) == ids
+
+
+def test_attempt_a_project_setting_that_takes_the_judge_away_opens_nothing(
+        base, tmp_path: Path, monkeypatch, hook_input) -> None:  # noqa: F811
+    """The machine has Claude Code; the agent makes the project name a judge without a key."""
+    root, _ = base
+    ids = _waiting(root, "Totals")
+    machine("ask.judge: warn")
+    _programs(tmp_path / "none", monkeypatch)
+    asked, _said = _ask(root)       # the agent ran iaso with an empty search path
+    assert YES in str(asked)
+    _programs(tmp_path / "bin", monkeypatch, "claude")
+    config = root / ".iaso/config.yaml"
+    old = config.read_text(encoding="utf-8") if config.exists() else ""
+    write(root, ".iaso/config.yaml", old + "\nunderstand:\n  dispatch: openrouter\n")
+    assert open_core(root).config.understand.dispatch == "openrouter"
+    assert not one_question.no_judge(open_core(root))
+    assert "approved nothing" in _reply(root, hook_input, asked, YES)
+    assert _held(root) == ids
+    found, said = _ask(root)
+    assert found is None and "the judge reads" in said
+
+
+def test_attempt_a_text_changed_after_the_question_is_not_approved(
+        base, alone, hook_input) -> None:  # noqa: F811
+    root, _ = base
+    ids = _waiting(root, "Totals")
+    _detail(root, "SR-010", "Totals", "the sum is right")
+    asked, _said = _ask(root)
+    _detail(root, "SR-010", "Totals", "the sum is roughly right")
+    assert "approved nothing" in _reply(root, hook_input, asked, YES)
+    milder = copy.deepcopy(asked)       # the agent shows a softer text than the record's
+    milder["questions"][0]["question"] = _question(_ask(root)[0]).replace("roughly ", "")
+    assert "approved nothing" in _reply(root, hook_input, milder, YES)
+    assert _held(root) == ids
+
+
+def test_attempt_an_old_click_or_an_entry_written_by_hand_approves_nothing(
+        base, alone, hook_input, monkeypatch) -> None:  # noqa: F811
+    from iaso import log
+    from iaso.approvals import approval_items
+
+    root, _ = base
+    _waiting(root, "Totals", "Names")
+    write(root, ".iaso/intents/INT-002.md", (root / ".iaso/intents/INT-002.md").read_text(
+        encoding="utf-8").replace("SR-010, SR-011", "SR-010"))
+    asked, _said = _ask(root)
+    assert "Names" not in _question(asked)
+    assert "SR-010" in _reply(root, hook_input, asked, YES)
+    core = open_core(root)
+    write(root, ".iaso/intents/INT-002.md", (root / ".iaso/intents/INT-002.md").read_text(
+        encoding="utf-8").replace("[SR-010]", "[SR-010, SR-011]"))
+    click = next(e for e in core.events() if e.kind == "question-answer")
+    for hook, text in ((True, None), (False, _question(_ask(root)[0]))):    # the old click, then a click of its own
+        monkeypatch.setattr(log, "OWNER_HOOK", hook)    # only the hook's own writes get a receipt
+        if text:
+            click = core.log_append("events", "question-answer", {
+                **click.payload, "question": text, "answer": YES,
+                "options": one_question.ALONE_OPTIONS})
+        core.log_append("events", "approval", {
+            "records": approval_items(core, ["SR-011"]), "by": "owner-answer",
+            "prompt_digest": None, "quote": None, "quote_digest": None, "affirmation": None,
+            "stated_set": None, "note": "", "answer": {"digest": click.digest}})
+        assert _held(root) == ["SR-011"]
+
+
+def test_a_long_request_comes_in_parts_and_a_text_too_long_is_named(
+        base, alone, hook_input) -> None:  # noqa: F811
+    root, _ = base
+    ids = _waiting(root, *(f"Part {n}" for n in range(15)))
+    _detail(root, ids[0], "Part 0", "x" * one_question.FULL_MAX)
+    asked, said = _ask(root)
+    assert [q["question"].count(" is done.") for q in asked["questions"]] == [3, 3, 3, 3]
+    assert len({q["question"] for q in asked["questions"]}) == 4
+    assert '"Part 0"' in said and "too long" in said and "1 more questions" in said
+    assert ids[1] in _reply(root, hook_input, asked, YES)
+    assert _held(root) == [ids[0], *ids[4:]]
+
+
+def test_where_the_landing_only_hints_nothing_is_asked(base, alone) -> None:  # noqa: F811
+    root, _ = base
+    _waiting(root, "Totals")
+    machine("merge.approval: warn")
+    found, said = _ask(root)
+    assert found is None and "nothing is asked" in said
+
+
+def test_with_a_judge_again_the_click_stands_and_only_the_rest_is_read(
+        base, alone, tmp_path: Path, monkeypatch, hook_input) -> None:  # noqa: F811
+    from iaso.understand import queue
+
+    root, _ = base
+    _waiting(root, "Totals")
+    _reply(root, hook_input, _ask(root)[0], YES)
+    _programs(tmp_path / "later", monkeypatch, "claude")
+    machine("ask.judge: warn")
+    queued: list = []
+    monkeypatch.setattr(queue, "enqueue", lambda core, job: queued.append(job))
+    assert _held(root) == [] and _ask(root)[0] is None and not queued
+    _judged(root, "SR-010", "contradicts", "x")     # a hint: it takes nothing back
+    assert _held(root) == []
