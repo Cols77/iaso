@@ -159,14 +159,16 @@ assumption. Change no source before the plan gate passes; the gate refuses until
 recorded (`--probe-summary`, `--probe-output`, `--runs-on
 this-machine|cloud-vm|docker|unavailable`). `--show` ends with a question: put exactly that
 question to the owner in the question tool, word for word, never one of your own; it is where
-they change any check, and there is no other approval. Make each change they ask for with
-`verify --line <ID> --check --by --when`, then `--show` again and put the new plan through the
-question tool again: the plan gate passes only on their yes to that question. A requirement
-that can only be shown once landed takes `--when "after landing" --reason "<why not before>"`,
-and its proof `--post-merge` with that same reason. A probe is
-skipped only on the owner's yes: `verify --line <ID> --ask-skip --reason --cost --unchecked`
-prints the question to put to the owner. Where iaso prints no question, the owner is not
-asked: choose the checks yourself and note the choice in one line.
+they change any check, and there is no other approval. Where it says the plan is too long for
+that, give the owner the plan in your reply and word the decision yourself in a short question
+(`--show --ask "<question>"`): their yes counts for the plan as shown. Make each change they
+ask for with `verify --line <ID> --check --by --when`, then `--show` again and put the new plan
+through the question tool again: the plan gate passes only on their yes to that question. A
+requirement that can only be shown once landed takes `--when "after landing" --reason "<why not
+before>"`, and its proof `--post-merge` with that same reason. A probe is skipped only on the
+owner's yes: `verify --line <ID> --ask-skip --reason --cost --unchecked` prints the question to
+put to the owner. Where iaso prints no question, the owner is not asked: choose the checks
+yourself and note the choice in one line.
 
 Pass the revision-bound findings through
 `{iaso} intent gate plan --findings <file> --intent <intent> --plan-file <plan>

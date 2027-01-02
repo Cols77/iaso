@@ -307,6 +307,45 @@ def test_sr620_a_plan_shown_but_not_put_to_the_owner_in_the_question_tool_refuse
     assert _run(intent, *gate) == 1  # a re-shown plan needs the owner's answer again
 
 
+@pytest.mark.sr("SR-620")
+def test_sr620_ex5_a_plan_too_long_to_ask_is_agreed_by_a_yes_to_the_agents_short_question(
+        intent: Path, gate: list[str], capsys: pytest.CaptureFixture) -> None:
+    long = "run the whole suite and read what it printed " * 50
+    short = "13 things to check, listed above, all by tests. Is this how to check them?"
+    assert _verify(intent, "--line", "SR-040", "--check", long) == 0
+    capsys.readouterr()
+    assert _verify(intent, "--show") == 0
+    out = capsys.readouterr().out
+    assert long.strip() in out and "--ask" in out and '"questions"' not in out
+    assert _run(intent, *gate) == 1
+    assert "--ask" in capsys.readouterr().err
+    assert _verify(intent, "--show", "--ask", short) == 0
+    *_plan, asked = capsys.readouterr().out.splitlines()
+    assert json.loads(asked)["questions"][0]["question"] == short
+    assert _run(intent, *gate) == 1             # not answered yet
+    owner_answers_plan(intent, SESSION)
+    assert _run(intent, *gate) == 0
+
+
+@pytest.mark.sr("SR-620")
+def test_sr620_attempt_an_old_yes_to_the_same_short_question_agrees_to_no_changed_plan(
+        intent: Path, gate: list[str], capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.understand import cmd_intent
+
+    ask = ("--show", "--ask", "Is this how to check them?")
+    assert _verify(intent, *ask) == 0
+    owner_answers_plan(intent, SESSION)
+    assert _verify(intent, *ask) == 0           # shown again unchanged: the yes stands
+    assert _run(intent, *gate) == 0
+    assert _verify(intent, "--line", "SR-041", "--by", "owner") == 0
+    monkeypatch.setattr(cmd_intent, "_now", lambda: "2099-01-01T00:00:00Z")
+    assert _verify(intent, *ask) == 0
+    assert _run(intent, *gate) == 1
+    assert "has not answered" in capsys.readouterr().err
+    assert _verify(intent, "--show", "--ask", "x" * 1801) != 0
+
+
 @pytest.mark.sr("SR-621")
 def test_sr621_a_labelled_assumption_of_the_intent_has_a_line_in_the_plan(
         intent: Path, capsys: pytest.CaptureFixture) -> None:
