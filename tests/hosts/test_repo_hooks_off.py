@@ -192,6 +192,7 @@ def test_iaso_still_finds_the_repositorys_hooks_folder(repo, ran):
 
 # a start of iaso without -P, and why it stays: (file, a part of its line)
 WITHOUT_P = {
+    ("src/iaso/boundary/premerge.py", "new.replace("): "the old line, renewed to the new one",
     ("src/iaso/__main__.py", "Allow ``python -m iaso``"): "says what a person may type",
     ("src/iaso/build.py", "Runs detached"): "the module's name in a docstring",
     ("src/iaso/boundary/landing.py", 'prog="python -m'): "the name its --help shows",
