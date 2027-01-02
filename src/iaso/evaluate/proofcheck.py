@@ -575,11 +575,12 @@ def _log_run(core: Any, name: str, got: Verdict, level: str | None) -> None:
                      "waiting" if waiting else "ran", got.summary if waiting else "")
 
 
-def _listed_assumptions(core: Any, intent: str) -> str:
-    """SR-621: the assumptions the intent lists itself, with the check and the result its loop
-    holds; the decisions that carry a check are told apart from these."""
+def _assumptions(core: Any, intent: str) -> str:
+    """SR-621: the assumptions of ``intent``, those it lists itself and the decisions that carry a
+    check, each with the check and the result its loop holds."""
+    from iaso.capture.records import assumptions_of
     from iaso.readback import _items
-    from iaso.understand import cmd_intent
+    from iaso.understand import cmd_intent, verification
 
     held: dict[str, Any] = {}
     for _path, data in cmd_intent.loops(Path(core.root)):
@@ -591,6 +592,12 @@ def _listed_assumptions(core: Any, intent: str) -> str:
         row = held.get(rid, {})
         out += (f"Assumption {rid}: {text}; check: {row.get('check') or 'none set'}; "
                 f"result: {row.get('summary') or 'not run yet'}\n")
+    for a in assumptions_of(core, intent):
+        row = held.get(a.id, {})
+        out += (f"Assumption {a.id}: {a.fields.get('question')} "
+                f"(assumed: {a.fields.get('chosen')}); "
+                f"check: {row.get('check') or a.fields['check']}; "
+                f"result: {verification.result(a, row) or 'not run yet'}\n")
     return out
 
 
@@ -627,15 +634,7 @@ def grouped(core: Any, ids: list[str]) -> dict[str, tuple[str, list[Any]]]:
             "Exercise this intent end to end through the proofs of its requirements below; "
             "give one verdict for the whole.\n\n")
         if told:   # SR-621: the assumptions with their checks and results, beside the requirements
-            from iaso.capture.records import assumptions_of
-
-            told += _listed_assumptions(core, name)
-            told += "".join(
-                f"Assumption {a.id}: {a.fields.get('question')} "
-                f"(assumed: {a.fields.get('chosen')}); check: {a.fields['check']}; "
-                f"result: {a.fields.get('result') or 'not run yet'}\n"
-                for a in assumptions_of(core, name))
-            told += "\n"
+            told += _assumptions(core, name) + "\n"
         out[name] = (told + "\n".join(subject(r) for r in members), members)
     return out
 

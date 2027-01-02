@@ -298,12 +298,17 @@ def level(name: str, root: Path | str) -> str:
         # each loop's work keeps the owner's pick for it; one without a pick, the machine's
         # a named branch no loop is known of is not this session's loop's work either
         loops = _picks(root) or ([{}] if MERGING else loops)
+        # in the loop's own checkout what it set itself counts too, where that is the harder one
+        return _hardest(name, loops, machine, {} if MERGING else loop)
     return _hardest(name, loops, machine)
 
 
-def _hardest(name: str, loops: Iterable[Mapping[str, str]], machine: Mapping[str, str]) -> str:
+def _hardest(name: str, loops: Iterable[Mapping[str, str]], machine: Mapping[str, str],
+             own: Mapping[str, str] | None = None) -> str:
+    """``own``: levels that count only for the names they cover; the machine fills no gap there."""
     loops = list(loops)
-    return max((min((_of(held, n) or _of(machine, n) or BLOCK for held in loops),
+    return max((min((_of(held, n) or _of(machine, n) or BLOCK
+                     for held in [*loops, *([own] if own and _of(own, n) else [])]),
                     key=LEVELS.index) for n in (name, FOLLOWS.get(name)) if n), key=LEVELS.index)
 
 
@@ -397,7 +402,13 @@ def stop(name: str, reason: str | None, root: Path | str, about: str = "",
     if at == WARN:
         _HINTS.append((f"{name}:{about or _same(reason)}", "iaso: only a hint, nothing was "
                        f"stopped ({name}): {_short(hint or reason)}{_listed(points)}"))
-    return reason if at == BLOCK else ""
+    if at != BLOCK:
+        return ""
+    try:
+        settings(machine_file())
+    except Unreadable as exc:   # it may block for that alone
+        return f"{reason}\n{exc} ({machine_file()})"
+    return reason
 
 
 def hints(root: Path | str) -> list[str]:
@@ -548,17 +559,20 @@ def notice(root: Path | str) -> str:
 
 def asked(lines: Iterable[str], models: str = "") -> dict[str, str]:
     """What a loop is to be given: ``name=level`` or a preset's name each. ``ValueError`` when
-    a line makes no sense or names a check no loop may set."""
+    a line makes no sense or sets a check no loop may relax softer than this machine has it."""
     rows = [f"preset: {line}" if line in PRESETS else line.replace("=", ": ", 1)
             for line in lines]
     held = parse("\n".join([*rows, *([f"models: {models}"] if models else [])]))
     if "recipe" in held:
         raise ValueError("a recipe is the owner's pick for a loop: recommend it with "
                          "iaso intent open --profile <its name>")
-    fixed = [k for k in held if k in CHECKS and any(_covers(p, k) for p in MACHINE_ONLY)
-             or k in MACHINE_ONLY]
+    machine = _safe(machine_file())
+    fixed = [k for k in held if (k in MACHINE_ONLY or k in CHECKS
+                                 and any(_covers(p, k) for p in MACHINE_ONLY))
+             and any(LEVELS.index(held[k]) > LEVELS.index(_of(machine, n) or BLOCK)
+                     for n in CHECKS if _covers(k, n))]
     if fixed:
-        raise ValueError(f"a loop can't set {', '.join(fixed)}: only this machine's file "
+        raise ValueError(f"a loop can't set {', '.join(fixed)} softer: only this machine's file "
                          f"({machine_file()}) does")
     return held
 

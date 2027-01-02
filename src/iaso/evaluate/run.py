@@ -275,7 +275,8 @@ def codex_turn(binary: str, scratch: Path, message: str, *, model: str, session_
     """SR-466: one headless ``codex exec`` call in the scratch repository, the Codex form of
     ``claude_turn``. The first turn starts a session; a later one (``session_id`` set) resumes
     the newest session of this folder, which is the scratch repository's own. The system text
-    leads the first message (Codex has no system-prompt flag); ``ask`` gives the agent the
+    goes in Codex's own setting for it: in front of the message, a typed ``/iaso intent`` was no
+    command any more and opened no loop (SR-466). ``ask`` gives the agent the
     stand-in question tool as an MCP server. ``max_turns`` has no Codex counterpart."""
     with tempfile.TemporaryDirectory(prefix="iaso-ask-") as folder:
         # Codex runs a folder's hooks only when the folder is trusted, and skips them with a
@@ -288,8 +289,9 @@ def codex_turn(binary: str, scratch: Path, message: str, *, model: str, session_
             system += (f"\n\nTo ask the owner a question, call the {ask_gate.STAND_IN_NAME} tool "
                        "of the iaso_ask server; the owner answers at once. Never write a "
                        "question for the owner into your reply.")
+        extra += ["-c", f"developer_instructions={_toml(system)}"]
         got = _codex_call(binary, scratch, message, model=model, resume=bool(session_id),
-                          system=system, timeout_s=timeout_s, env=env, extra=extra,
+                          system="", timeout_s=timeout_s, env=env, extra=extra,
                           answer=config / "answer.txt")
         return {**got, "asked": _asked(config)}
 

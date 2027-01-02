@@ -29,6 +29,10 @@ kind = "repin"
 SCHEMA_ID = "repin.v1"
 HERE = Path(__file__).resolve().parent
 CONTEXT_LINES = 12
+# numer-s1, 2027-01-01: read with the question made for code, an intent "did not do" each detail its
+# requirement added, and finished work went back to planning. Measured on 40 cases, in 80 readings
+# by Haiku: none wrong; with the code's question 7 of 26 good links refused
+BETWEEN_RECORDS = frozenset({"derives_from", "decides", "supersedes"})
 DIFF_MAX = 160_000   # Sonnet reads this much; the study room folds long diffs (SR-267 EX-6)
 
 
@@ -87,7 +91,7 @@ class ModelMeaningJudge:
             inputs["requirement_before"] = requirement_before
             if not change:
                 inputs["end"] = after[:DIFF_MAX]
-        return self._ask(kind, inputs)
+        return self._ask("repin_record" if link_kind in BETWEEN_RECORDS else kind, inputs)
 
     def same_behaviour(self, *, record: str, decisions: list[str], path: str,
                        before: str, after: str) -> Meaning:

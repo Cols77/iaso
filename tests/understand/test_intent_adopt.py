@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import io
+import json
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from conftest import git
 
+from iaso import stages
+from iaso.hosts.claude_code import pretool
 from iaso.understand import cmd_intent, files, gate
 from understand.test_read_job import int_text
 
@@ -230,3 +234,51 @@ def test_ex6_a_takeover_before_the_clarify_gate_passed_leaves_code_locked(
     mine = files.read_json(cmd_intent.loop_path(taker, NEW, DIGEST))
     assert mine["stages"]["clarify"] == {"state": "open"}
     assert stages.frozen(taker, "src/pkg/mod.py") and stages.frozen(taker, "tests/test_mod.py")
+
+
+def _hook(at: Path, tool: str, **tool_input: str) -> str:
+    """What the edit hook tells the agent of session OLD before a call made in ``at``."""
+    out = io.StringIO()
+    pretool.main(root=at, stdout=out, stdin=io.StringIO(json.dumps({
+        "session_id": OLD, "cwd": str(at), "tool_name": tool, "tool_input": tool_input})))
+    said = json.loads(out.getvalue() or "{}").get("hookSpecificOutput", {})
+    return said.get("permissionDecisionReason") or said.get("additionalContext") or ""
+
+
+def _status(at: Path, capsys: pytest.CaptureFixture) -> str:
+    capsys.readouterr()
+    assert cmd_intent.run("intent", ["status", "--root", str(at), "--session", OLD]) == 0
+    return capsys.readouterr().out
+
+
+def test_ex2_a_work_copy_names_the_loop_its_session_left_in_main(
+        repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """Benchmark numer-t, 2027-01-01: a second request went on in the first one's work copy. It
+    said that no loop was open, and the code was changed there before the clarify gate."""
+    wt = tmp_path / "wt"
+    git(repo, "worktree", "add", "-q", "-b", "impl/x", str(wt))
+    assert "no intent loop is open" in _status(wt, capsys)
+    cmd_intent.open_loop(repo, OLD, DIGEST)
+    take = f"iaso intent adopt --digest {'b' * 12}"
+    assert take in _status(wt, capsys) and take not in _status(repo, capsys)
+    assert take in _hook(repo, "Bash", command=f"cd {wt} && touch src/a.py")
+    assert take not in _hook(wt, "Write", file_path=str(wt / "src/a.py"), content="1")   # once
+    assert cmd_intent.run("intent", ["adopt", "--digest", "b" * 12, "--root", str(wt),
+                                     "--session", OLD]) == 0
+    said = _status(wt, capsys)
+    assert "main's checkout" not in said and "clarify open" in said
+    assert stages.active(wt) == ("", "clarify")
+
+
+def test_two_requests_of_one_session_keep_their_work_copies_apart(
+        repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    wt = tmp_path / "wt"
+    git(repo, "worktree", "add", "-q", "-b", "impl/x", str(wt))
+    cmd_intent.open_loop(wt, OLD, "sha256:" + "a" * 64)
+    stages.set_stage(wt, "", "clarify")
+    cmd_intent.open_loop(repo, OLD, DIGEST)
+    said = _status(wt, capsys)
+    assert "a" * 12 + ": clarify open" in said and "a work copy of its own" in said
+    assert cmd_intent.run("intent", ["adopt", "--digest", "b" * 12, "--root", str(wt),
+                                     "--session", OLD]) == 0
+    assert "was at work on " + "a" * 12 in capsys.readouterr().err

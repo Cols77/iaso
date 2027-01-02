@@ -529,13 +529,16 @@ def main(*, root: Path | str | None = None, watchdog: bool = True, start: float 
         tool_input = data.get("tool_input")
         answer = decide(base, str(data.get("session_id") or ""), str(data.get("tool_name") or ""),
                         tool_input if isinstance(tool_input, dict) else {}, data)
-        if data.get("tool_name") == "Bash" and data.get("session_id") and \
+        shell = data.get("tool_name") == "Bash"
+        if (shell or data.get("tool_name") in EDIT_TOOLS) and data.get("session_id") and \
                 "permissionDecision" not in answer.get("hookSpecificOutput", {}):
-            with contextlib.suppress(Exception):    # a hint only: the command goes on
-                from iaso.hosts.claude_code.edit_check import after_shell
+            from iaso.hosts.claude_code.edit_check import after_shell, loop_elsewhere
 
-                bound = after_shell(base.resolve(), str(data["session_id"]), data)
-                if bound:
+            for look in (loop_elsewhere, after_shell) if shell else (loop_elsewhere,):
+                with contextlib.suppress(Exception):    # a hint only: the call goes on
+                    bound = look(base.resolve(), str(data["session_id"]), data)
+                    if not bound:
+                        continue
                     answer = answer or {"hookSpecificOutput": {"hookEventName": "PreToolUse"}}
                     said = answer["hookSpecificOutput"]
                     said["additionalContext"] = "\n".join(

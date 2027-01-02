@@ -58,9 +58,9 @@ class GuardJudge(Judge):
         return Meaning(self.within, "the added behaviour" if self.within else "it is new", 0.9)
 
 
-def adds_helper(wt: Path) -> None:
+def adds_helper(wt: Path, helper: str = HELPER) -> None:
     fixes_add(wt)
-    (wt / HELPER).write_text("def rounded(x):\n    return round(x, 2)\n", "utf-8")
+    (wt / helper).write_text("def rounded(x):\n    return round(x, 2)\n", "utf-8")
 
 
 def adds_inside_linked_file(wt: Path) -> None:
@@ -69,9 +69,10 @@ def adds_inside_linked_file(wt: Path) -> None:
         handle.write("\n\ndef rounded(x):\n    return round(x, 2)\n")
 
 
+@pytest.mark.parametrize("HELPER", [HELPER, "rounding.py"])     # code outside src/ counts too
 def test_ex1_new_code_no_record_links_gets_a_proposed_linked_record_before_the_commit(
-        iaso_repo: Path) -> None:
-    fixer = Fixer(adds_helper)
+        iaso_repo: Path, HELPER: str) -> None:
+    fixer = Fixer(lambda wt: adds_helper(wt, HELPER))
     out, _, judge = _gfix(iaso_repo, fixer, GuardJudge())
     assert out.state == "fixed", out.detail
     assert any(s["path"] == HELPER for s in judge.within_asked)   # judged before the commit

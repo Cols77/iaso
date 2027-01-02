@@ -271,6 +271,21 @@ def test_ex1_ex3_a_guard_with_no_real_attempt_example_is_refused(
 
 
 @pytest.mark.sr("SR-498")
+@pytest.mark.parametrize("kind", ["no_attempt", "fake_attempt"])
+def test_only_a_guard_the_requirement_speaks_of_needs_an_attempt(
+        world: Path, kind: str) -> None:  # noqa: F811
+    """SR-724, 2027-01-01: three readings of one rule asked for four other guards in turn."""
+    given = answer(("SR-001", "supported"), **{"SR-001": {"clear": True, "guards": {kind: SIX}}})
+    assert _verdict(applied_on(world, ["SR-001"], given))["verdict"] == "supported"
+    path = world / ".iaso/requirements/SR-001.md"
+    path.write_text(path.read_text("utf-8").replace(
+        "statement: ", "statement: The merge waits for the owner. ", 1), "utf-8")
+    verdict = _verdict(applied_on(world, ["SR-001"], given))
+    assert verdict["verdict"] == "beyond"
+    assert [line.rsplit(": ", 1)[1] for line in verdict["beyond"]] == ["merge-hold"]
+
+
+@pytest.mark.sr("SR-498")
 def test_ex2_a_guard_with_a_bypass_example_passes(world: Path) -> None:  # noqa: F811
     given = answer(("SR-001", "supported"), **{"SR-001": {"guards": {}}})
     assert _verdict(applied_on(world, ["SR-001"], given))["verdict"] == "supported"

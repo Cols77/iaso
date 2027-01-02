@@ -265,7 +265,7 @@ RAN = frozenset({"unusable-answer"})
 
 
 def judge_down(root: Path, judge: str, cause: str, *, code: str = "", detail: str = "",
-               slot: str = "", now: float | None = None) -> None:
+               slot: str = "", titles: Sequence[str] = (), now: float | None = None) -> None:
     """SR-359 EX-1: note in ``session/judges.json`` that ``judge`` cannot settle a
     record and why, for the band's red line, until ``judge_up``. ``slot`` (the judge by
     default) is where it is kept: the model judge keeps one slot whatever its label, so a
@@ -280,6 +280,9 @@ def judge_down(root: Path, judge: str, cause: str, *, code: str = "", detail: st
     path, held = _judges(root)
     down = held.get("down") if isinstance(held.get("down"), dict) else {}
     line = f"{label}, {plain} ({detail})"
+    if titles and code in RAN:      # SR-413 EX-6: what it could not settle
+        more = f" and {len(titles) - 3} more" if len(titles) > 3 else ""
+        line += " on " + ", ".join(f'"{t}"' for t in titles[:3]) + more
     was = down.get(slot) if isinstance(down.get(slot), dict) else {}
     if was.get("line") != line or _stale(was, now):
         _keep(path, {**held, "down": {**down, slot: {"code": code, "cause": cause, "line": line,

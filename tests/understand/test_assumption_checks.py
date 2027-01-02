@@ -80,6 +80,25 @@ def test_ex2_the_evaluator_is_given_the_assumptions_with_checks_and_results(
         assert words in told, words
 
 
+def test_ex2_a_decisions_result_is_the_one_of_its_check_in_the_plan(intent: Path) -> None:
+    from iaso.understand import cmd_intent, verification
+
+    dec = _assume(intent, "Does the terminal draw colours?", "draw colours")
+    line = ("verify", "--intent", "INT-001", "--line", dec)
+
+    def told() -> str:
+        return proofcheck._assumptions(open_core(intent), "INT-001")
+
+    assert _run(intent, *line, "--saw", "colours drew in the probe") == 0
+    assert "check: draw colours; result: colours drew in the probe" in told()
+    assert _result(intent, dec, "colours drew in tmux") == 0
+    assert _run(intent, *line, "--check", "draw colours in 40 columns") == 0
+    assert "check: draw colours in 40 columns; result: not run yet" in told()
+    _, data = next(iter(cmd_intent.loops(intent)))
+    left = verification.unchecked(open_core(intent), "INT-001", data)
+    assert (dec, "draw colours in 40 columns") in left
+
+
 def test_ex2_the_evaluator_is_given_the_assumptions_the_intent_lists_itself(
         intent: Path) -> None:
     core = open_core(intent)
