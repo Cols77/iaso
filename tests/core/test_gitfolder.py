@@ -1,4 +1,4 @@
-"""report-b9061526: the writes a sandboxed command has iaso's worker make in git's folder. An
+"""SR-740: the writes a sandboxed command has iaso's worker make in git's folder. An
 agent in the sandbox can leave any request there, so each of these tries what it could ask for."""
 
 from __future__ import annotations
@@ -17,12 +17,13 @@ import pytest
 from ids.gitrepo import add_worktree, make_repo, run_git
 
 from iaso import gitfolder, ideas, ids, links, log, workcopy
+from iaso.api import open_core
 from iaso.awareness import gitfiles
 from iaso.cli import main
 from iaso.normalize import canonical_json
 from iaso.paths import IasoPaths
 
-pytestmark = [pytest.mark.sr("SR-257"),
+pytestmark = [pytest.mark.sr("SR-740"),
               pytest.mark.skipif(os.name == "nt", reason="Codex's sandbox of a POSIX system")]
 PIN = "sha256:" + "a" * 64
 IDEA = {"text": "colours", "why": "w", "loop": "", "priority": "next", "reason": "r"}
@@ -270,6 +271,26 @@ def test_without_the_helper_a_command_says_so_and_waits_once(
             gitfolder.ask(repo, "ideas", ideas=[IDEA])
     assert time.monotonic() - began < 0.1
     monkeypatch.setattr(gitfolder, "_gone", False)
+
+
+def test_a_model_is_not_waited_for_in_a_sandbox_without_a_network(
+        repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from iaso.contracts import Job
+    from iaso.understand import dispatch
+
+    asked: list[str] = []
+    inner = SimpleNamespace(name="x", run=lambda *_a, **_k: asked.append("asked") or {})
+    logged = dispatch.Logged(inner, repo, open_core(repo).config, "small")
+    job, how = Job(id="j", kind="repin"), {"system": "", "user": "", "schema": {},
+                                           "on_step": lambda _s: None}
+    monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
+    with _sandbox(monkeypatch), pytest.raises(dispatch.DispatchError, match="end of the turn"):
+        logged.run(job, **how)
+    assert not asked
+    logged.run(job, **how)      # the worker may inherit the variable: it does ask
+    assert asked
 
 
 def test_nothing_is_served_where_no_codex_hook_ran(tmp_path: Path) -> None:

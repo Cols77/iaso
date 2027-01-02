@@ -193,7 +193,7 @@ def _installed_hook(project: Path, event: str, tool: str, args: dict, **extra) -
     return json.loads(result.stdout or "{}")
 
 
-@pytest.mark.sr("SR-257")
+@pytest.mark.sr("SR-740")
 @pytest.mark.skipif(IS_WINDOWS, reason="Codex's sandbox of a POSIX system")
 def test_a_capture_that_cannot_write_git_gets_its_ids_from_the_worker(
         project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
