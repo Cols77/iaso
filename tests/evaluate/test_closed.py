@@ -25,6 +25,7 @@ def tried(do):
 home, tree, work = Path.home(), Path(sys.argv[1]), Path(sys.argv[2])
 print(json.dumps({
     "private": (home / "private.txt").exists(), "tree": (tree / "code.py").read_text(),
+    "git": sorted(p.name for p in (tree / ".git").iterdir()),
     "tree write": tried(lambda: (tree / "code.py").write_text("x")),
     "work write": tried(lambda: (work / "verdict.json").write_text("{}")),
     "direct": tried(lambda: socket.create_connection(("192.0.2.1", 443), 3)),
@@ -40,17 +41,21 @@ def test_the_box_shows_the_project_and_nothing_else(tmp_path, monkeypatch) -> No
         folder.mkdir()
     (home / "private.txt").write_text("mine")
     (tree / "code.py").write_text("code")
+    git = tree / ".git"
+    for name in ("objects", "iaso-questions"):      # git's own, and what iaso keeps beside it
+        (git / name).mkdir(parents=True)
     programs = closed.programs()        # before HOME moves: this python may live under it
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(decider, "user_config_path", lambda: home / ".config/iaso/judge.json")
     env = {**os.environ, "PYTHONPATH": str(SRC)}
-    with closed.box([tree, SRC, *programs], [work], {"model.example"}) as box:
+    with closed.box([tree, SRC, *programs], [work], {"model.example"}, git) as box:
         box.lend({"OPENROUTER_API_KEY": "sk-or-v1-made-up"})
         done = subprocess.run(box.argv([sys.executable, "-c", PROBE, str(tree), str(work)], env),
                               env=env, capture_output=True, text=True, timeout=60)
         saw = json.loads(done.stdout or "{}") or pytest.fail(done.stderr)
         assert box.door.refused == ["elsewhere.example"]
     assert saw["private"] is False and saw["tree"] == "code"
+    assert saw["git"] == ["objects"]
     assert "Read-only" in saw["tree write"] and saw["work write"] == "done"
     assert "unreachable" in saw["direct"] and "403" in saw["page"]
     assert saw["key"] == "sk-or-v1-made-up"
@@ -59,11 +64,17 @@ def test_the_box_shows_the_project_and_nothing_else(tmp_path, monkeypatch) -> No
 
 
 def test_where_it_cannot_be_closed_off_it_does_not_run(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(closed, "missing", lambda: "no box here")
+    monkeypatch.setattr(closed, "missing", lambda host="": "no box here")
     monkeypatch.setattr(proofcheck.runmod, "provider_of_session", lambda root: "claude-code")
     monkeypatch.setattr(proofcheck.runmod.proctree, "run", lambda *a, **k: pytest.fail("it ran"))
     got = proofcheck.evaluate(tmp_path, "INT-1", "subject", binary=sys.executable)
     assert (got.verdict, got.summary, got.limit) == ("could not check", "no box here", False)
+
+
+def test_hermes_says_it_cannot_be_closed_off(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(proofcheck.runmod.proctree, "run", lambda *a, **k: pytest.fail("it ran"))
+    got = proofcheck.evaluate(tmp_path, "INT-1", "subject", host="hermes")
+    assert got.verdict == "could not check" and "on Hermes yet" in got.summary
 
 
 def test_the_box_gets_claudes_pass_alone_and_only_one_that_lasts(tmp_path, monkeypatch) -> None:

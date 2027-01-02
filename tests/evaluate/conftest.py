@@ -103,6 +103,6 @@ def open_evaluator(request, monkeypatch):
 
     box = SimpleNamespace(door=SimpleNamespace(refused=[]), lend=lambda keys: None,
                           argv=lambda argv, env: argv)
-    monkeypatch.setattr(closed, "missing", lambda: "")
+    monkeypatch.setattr(closed, "missing", lambda host="": "")
     monkeypatch.setattr(closed, "box", lambda *a: contextlib.nullcontext(box))
     monkeypatch.setattr(closed, "claude_pass", lambda env, minutes: "pass")

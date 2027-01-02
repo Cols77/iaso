@@ -334,7 +334,7 @@ def evaluate(root: Path, name: str, subject: str, *, model: str | None = None, m
         from iaso.hosts.hermes import models as hermes_models
 
         if binary is None:
-            why = hermes_host.missing()
+            why = closed.missing("hermes") or hermes_host.missing()
             if why:
                 return Verdict(name, "could not check", why, Path())
             binary = shutil.which("hermes")
@@ -432,8 +432,7 @@ def _closed(root: Path, workspace: Path, env: dict[str, str], binary: str,
     from iaso.heavy import common_dir
 
     config = load_config(root)
-    read = [root, common_dir(root),
-            *closed.programs(binary, *runmod.BUILD_TOOLS, str(config.verify.python or ""))]
+    read = [root, *closed.programs(binary, *runmod.BUILD_TOOLS, str(config.verify.python or ""))]
     write = [workspace]
     urls = [str((config.judgment.judge or {}).get("base_url") or "")]
     if codex:      # its login, and the model provider its own config chooses
@@ -442,7 +441,7 @@ def _closed(root: Path, workspace: Path, env: dict[str, str], binary: str,
         if provider := runmod.codex_provider(env):
             read.append(home / "config.toml")
             urls.append(str(provider.get("base_url") or ""))
-    return closed.box(read, write, closed.hosts(env, *urls))
+    return closed.box(read, write, closed.hosts(env, *urls), common_dir(root).resolve())
 
 
 def _lend(box: closed.Box, root: Path, env: dict[str, str], minutes: int, codex: bool) -> str:
@@ -465,7 +464,7 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
               binary: str, host: str, extra_env: dict[str, str],
               codex: bool = False) -> Verdict:
     boxed = codex or claude is runmod._claude_call    # the real session, not a stand-in for it
-    if boxed and (why := closed.missing()):   # the owner, 2027-01-02: "Don't run it, say why"
+    if boxed and (why := closed.missing(host)):   # the owner, 2027-01-02: "Don't run it, say why"
         return Verdict(name, "could not check", why, Path())
     workspace = Path(tempfile.mkdtemp(prefix="iaso-proof-"))
     box: closed.Box | None = None
@@ -542,7 +541,9 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
             verdict, summary = "could not check", (
                 f"the evaluator ran out of disk space: {error}" if full and not limit
                 else f"the evaluator's session failed: {error}")
-        elif not (box and own_copy) and _fingerprint(root) != before:   # the box holds the tree
+        # nothing in the box can change the tree, so for a run on its own copy a change is
+        # somebody else's work; Codex reads the tree itself and would have judged a mix
+        elif not (box and own_copy) and _fingerprint(root) != before:
             verdict, summary, limit = "could not check", TREE_NOT_HELD, False
         elif uncopied and verdict != "verified":    # it may have failed for lack of them alone
             summary += f" (not in the evaluated copy, because not committed: {uncopied})"

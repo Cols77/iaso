@@ -26,6 +26,8 @@ DOOR, PORT = "/run/iaso-door", 8118
 KEYS = "/run/iaso-keys"         # the judge's key and Claude's pass, the only ones in the box
 TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
 SYSTEM = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt")
+# git's own part of a git folder: iaso keeps the owner's words and questions beside it
+GIT = ("HEAD", "config", "packed-refs", "objects", "refs", "info", "index", "worktrees")
 # what the hosts send home or fetch for themselves: no proof ever fails for lack of it
 NOISE = (".datadoghq.com", ".oaiusercontent.com")
 # the box has no network, so a listener inside it hands each connection to the door's socket
@@ -57,8 +59,12 @@ def inside() -> bool:
     return os.path.exists(MARK)
 
 
-def missing() -> str:
-    """Why this machine cannot close the evaluator off, else ""."""
+def missing(host: str = "") -> str:
+    """Why an evaluator on ``host`` cannot be closed off on this machine, else "".
+    shortcut: Linux, Claude and Codex only; Hermes' sessions run in its shared gateway, outside
+    any box put around its command: lift each when its own way is built."""
+    if host == "hermes":
+        return "the evaluator cannot be closed off on Hermes yet, so it does not run there"
     if sys.platform != "linux":
         return "the evaluator can be closed off only on Linux for now"
     if shutil.which("bwrap") is None:
@@ -148,8 +154,14 @@ def claude_pass(env: Mapping[str, str], minutes: int) -> str:
 
 class Box:
     def __init__(self, door: Door, folder: Path, read: Sequence[Path],
-                 write: Sequence[Path]) -> None:
-        self.door, self.folder, self.read, self.write = door, folder, read, write
+                 write: Sequence[Path], git: Path | None) -> None:
+        self.door, self.folder = door, folder
+        self.mounts = {os.path.normpath(p): flag for flag, paths in
+                       (("--ro-bind", read), ("--bind", write)) for p in paths
+                       if os.path.exists(p)}
+        if git:
+            self.mounts |= {str(git / n): "--ro-bind" for n in GIT if (git / n).exists()}
+            self.mounts[str(git)] = "--tmpfs"
 
     def lend(self, keys: Mapping[str, str]) -> None:
         """Put ``keys`` in the box as the user's env file (``judge.json``), where iaso and the
@@ -174,11 +186,13 @@ class Box:
                 out += ["--symlink", os.readlink(path), path]
             elif os.path.exists(path):
                 out += ["--ro-bind", path, path]
-        for flag, paths in (("--ro-bind", self.read), ("--bind", self.write)):
-            # a folder before what is in it, or it would cover that again
-            for path in sorted({os.path.normpath(p) for p in paths if os.path.exists(p)}):
-                out += (["--symlink", os.readlink(path), path] if os.path.isfile(path)
-                        and os.path.islink(path) else [flag, path, path])
+        for path, flag in sorted(self.mounts.items()):    # a folder before what is in it
+            if flag == "--tmpfs":
+                out += [flag, path]
+            elif os.path.isfile(path) and os.path.islink(path):
+                out += ["--symlink", os.readlink(path), path]
+            else:
+                out += [flag, path, path]
         out += ["--bind", str(self.folder / "door"), DOOR,
                 "--ro-bind", str(self.folder / "mark"), MARK]
         if (self.folder / "keys").exists():
@@ -190,13 +204,15 @@ class Box:
 
 
 @contextlib.contextmanager
-def box(read: Sequence[Path], write: Sequence[Path], allowed: set[str]) -> Iterator[Box]:
+def box(read: Sequence[Path], write: Sequence[Path], allowed: set[str],
+        git: Path | None = None) -> Iterator[Box]:
+    """A box that shows ``read`` and ``git``'s own part of a git folder, and holds ``write``."""
     with tempfile.TemporaryDirectory(prefix="iaso-door-") as name:
         folder = Path(name)
         (folder / "mark").touch()
         door = Door(folder / "door", allowed)
         try:
-            yield Box(door, folder, read, write)
+            yield Box(door, folder, read, write, git)
         finally:
             door.server.close()
 
