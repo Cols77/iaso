@@ -36,7 +36,9 @@ write a case folder (requests.json, owner.md, agent.md, checks/test_*.py) and ru
 iaso set up, sends each request as a headless turn, lets the scripted owner answer the \
 questions, runs the checks and leaves transcript.jsonl (every question put through the \
 question tool and its answer included), score.json and the scratch \
-repository's .iaso/ in the run folder. A case draws no design sketch, page or notice unless an \
+repository's .iaso/ in the run folder. Name no model for a case or its owner \
+unless this text or the proof names one: it runs on a small one by itself, and a large one uses up \
+the owner's allowance in minutes. A case draws no design sketch, page or notice unless an \
 empty file named design is in its folder: add it when the proof is about them or about the \
 project's word notes. Otherwise run the proof's command yourself.
 
