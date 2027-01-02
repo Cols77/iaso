@@ -71,6 +71,27 @@ def test_example_appends_ex_n(repo: Path, write_record, capsys) -> None:
     assert run(repo, "example", "SR-404", "--given", "G", "--when", "W", "--then", "T") == 2
 
 
+@pytest.mark.parametrize("then", ["it prints 'ab  ' with two spaces", "it prints\na   1\n\nbc  2",
+                                  "a\ttab: and a #, a \\n and 'quotes' \"both\""])
+def test_an_example_keeps_its_spaces_and_line_breaks(repo: Path, write_record, capsys,
+                                                     then: str) -> None:
+    """2027-01-02, a benchmark run: an output of two spaces was saved with one, so no correct
+    program could meet the example."""
+    from iaso.capture.capture import capture
+    from iaso.capture.records import rewrite
+
+    write_record(repo, SR_004)
+    example = {"given": "a table", "when": "it is printed", "then": f"  {then}\n"}
+    capture(open_core(repo), {"updates": [{"id": "SR-004", "add_examples": [example]}]})
+    core = open_core(repo)
+    assert core.index()["SR-004"].examples[-1].then == then
+    rewrite(core, core.index()["SR-004"], {"statement": "Another wording."})
+    assert open_core(repo).index()["SR-004"].examples[-1].then == then
+    capsys.readouterr()
+    assert run(repo, "show", "SR-004") == 0
+    assert then in capsys.readouterr().out
+
+
 def test_decide_writes_alternatives_and_matters(repo: Path, write_record, capsys) -> None:
     write_record(repo, SR_004)
     assert run(repo, "decide", "--question", "Floats too?", "--chosen", "integers only",

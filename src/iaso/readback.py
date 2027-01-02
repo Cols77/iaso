@@ -45,7 +45,7 @@ def _items(raw: Any) -> list[tuple[str | None, str]]:
 def _example_text(example: Any) -> str:
     if example.given or example.when or example.then:
         return f"given {example.given}, when {example.when}, then {example.then}"
-    return example.criterion
+    return _flat(example.criterion)
 
 
 def record_lines(record: Any) -> list[str]:
@@ -69,7 +69,7 @@ def record_lines(record: Any) -> list[str]:
     elif record.kind == "requirement":
         lines.append(f"{rid}: {_flat(fields.get('statement') or record.title)}")
         for example in record.examples:
-            lines.append(f"{rid}/{example.id}: {_flat(_example_text(example))}")
+            lines.append(f"{rid}/{example.id}: {_example_text(example)}")
     elif record.kind == "decision":
         chosen = _flat(fields.get("chosen"))
         lines.append(f"{rid}: {_flat(record.title)}" + (f": {chosen}" if chosen else ""))

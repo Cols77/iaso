@@ -103,6 +103,18 @@ def test_an_example_no_code_can_meet_is_corrected_once_by_iaso(core, second) -> 
     assert "still not verified after the retry" in _check(core, Refuses())
 
 
+def test_the_corrected_example_is_exactly_what_the_evaluator_wrote(core, second,
+                                                                   monkeypatch) -> None:
+    then = "it prints 'ab  ' and then\na  b"
+    assert f"then {then}. Run the check" in _check(core, Refuses(then=then))
+    assert _example(core)["then"] == then
+    # and where the record does not hold it, iaso does not say that it does
+    monkeypatch.setattr(fault, "_put", lambda *a: None)
+    said = {**FAULT, "then": "something else"}
+    assert "could not put its right wording in the record" in fault.correct(
+        open_core(core.root), said)
+
+
 def _shown(core) -> list[str]:
     from iaso import explain
 
