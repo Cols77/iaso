@@ -184,7 +184,7 @@ def test_of_several_answers_the_agent_names_one(shop, hook_input):
 
 def test_an_unclear_reply_approves_nothing_and_says_so(shop, hook_input, monkeypatch):
     said(shop, "Take bookings every day of the week from now on.")
-    reader(monkeypatch, option="The new one", confidence=.7)
+    reader(monkeypatch, option="The new one", confidence=.4)
     ask(shop, hook_input, "Mondays too?", "hm, probably, but ask my brother")
     new, lines = replace(open_core(shop), "SR-001", NEW)
     assert replacing.UNCLEAR.format(new=new) in lines and "not approved" in lines[-1]
