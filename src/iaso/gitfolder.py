@@ -14,17 +14,19 @@ asks. Nothing a request names is opened or written in the project."""
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import re
 import stat
-import subprocess
 import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+
+from iaso import gitrun
 
 ANSWERS = "iaso-answers"        # in git's folder; a Codex hook makes it, and so turns this on
 ASKS = "git-writes"             # in a checkout's cache folder
@@ -117,9 +119,9 @@ def _git(main: Path, *args: str, data: bytes | None = None, cwd: Path | None = N
     # repository can name a program for each of these
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env |= {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none", "GIT_TERMINAL_PROMPT": "0"}
-    done = subprocess.run(["git", "-c", f"core.hooksPath={os.devnull}", "-c",
-                           "core.fsmonitor=false", *args], cwd=cwd or main, env=env, input=data,
-                          capture_output=True, timeout=60)
+    done = gitrun.run(["git", "-c", f"core.hooksPath={os.devnull}", "-c",
+                       "core.fsmonitor=false", *args], cwd=cwd or main, env=env, input=data,
+                      capture_output=True, timeout=60)
     if done.returncode:
         raise Closed(f"git {args[0]}: {done.stderr.decode('utf-8', 'replace').strip()[:200]}")
     return done.stdout.decode("utf-8", "replace").strip()
@@ -215,8 +217,7 @@ def _copy(main: Path, _tree: Any, kind: Any, slug: Any, branch: Any, serves: Any
     made.parent.mkdir(exist_ok=True)
     try:
         known = bool(_git(main, "for-each-ref", "--format=x", f"refs/heads/{branch}"))
-        _git(main, "worktree", "add", "-q", "--no-checkout",
-             *([str(made), branch] if known else ["-b", branch, str(made), "HEAD"]))
+        workcopy.add(functools.partial(_git, main), made, branch, known)
         entry = Path(_git(main, "rev-parse", "--absolute-git-dir", cwd=made))
         _git(main, "sparse-checkout", "set", "--no-cone", "--stdin", cwd=made,
              data=f"/*\n!/{state_dir(main).name}/log/\n".encode())

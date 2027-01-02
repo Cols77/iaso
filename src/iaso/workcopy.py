@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -212,8 +214,7 @@ def make(root: Path, kind: str, slug: str, serves: dict[str, Any], *,
             return path
         known = subprocess.run(["git", "rev-parse", "--verify", "-q", branch], cwd=main,
                                capture_output=True).returncode == 0
-        _git(main, "worktree", "add", "--no-checkout",
-             *([str(path), branch] if known else ["-b", branch, str(path)]))
+        add(functools.partial(_git, main), path, branch, known)
         # SR-400: the log's tracked entry files stay out (git still counts them present)
         subprocess.run(["git", "sparse-checkout", "set", "--no-cone", "--stdin"], cwd=path,
                        input=f"/*\n!/{state_dir(main).name}/log/\n", text=True, check=True,
@@ -222,6 +223,13 @@ def make(root: Path, kind: str, slug: str, serves: dict[str, Any], *,
     if not closed:      # a copy that is there keeps the entry it has
         note(main, path, serves)
     return path
+
+
+def add(git: Callable[..., Any], path: Path, branch: str, known: bool) -> None:
+    """Enter a copy at ``path`` in git, its files not written yet; ``known``: the branch exists.
+    ``git`` runs a command in the main checkout."""
+    git("worktree", "add", "-q", "--no-checkout",
+        *([str(path), branch] if known else ["-b", branch, str(path)]))
 
 
 def note(main: Path, path: Path, serves: dict[str, Any]) -> None:

@@ -43,7 +43,7 @@ def _help(root: str | None, session: Any) -> None:
     owner trusted. The hook's own folder is the session's, whose ``.git`` Codex protects; the
     input's ``cwd`` is one the agent chose."""
     from iaso import background, gitfolder
-    from iaso.hosts.claude_code.hookio import safe_session_id
+    from iaso.hosts.neutral import safe_session_id
     from iaso.paths import find_root, holds_records
 
     with contextlib.suppress(Exception):   # the command says what is missing if it still is
