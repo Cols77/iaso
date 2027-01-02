@@ -163,6 +163,11 @@ def ask(core: Any, base: str | None, session: str) -> tuple[dict[str, Any] | Non
          "options": OPTIONS} for n, text in enumerate(found[:CALL_MAX], 1)]}, said
 
 
+def _codes(logged: Mapping[str, Any]) -> list[str] | None:
+    """``one_question.codes_of``; a note the owner typed beside the yes may say it means less."""
+    return None if logged.get("note") else one_question.codes_of(logged, HEAD, TAIL, OPTIONS)
+
+
 NOTHING = ("iaso: that yes approved nothing: a text changed since, the question was not the one "
            "iaso made, a note stands beside the yes, or a judge is set up here and reads the texts "
            "itself. Do what the note says, tell the owner, then run iaso spec ask again")
@@ -179,8 +184,7 @@ def approve(core: Any, made_in: Sequence[tuple[Path, Path]],
     for entry, digest in zip(entries, digests, strict=True):
         if not asked(entry) or entry.get("answer") != YES:
             continue    # another question, a no or a change: the landing stays held
-        codes = one_question.codes_of(entry, HEAD, TAIL, OPTIONS) \
-            if digest and applies(core) else None
+        codes = _codes(entry) if digest and applies(core) else None
         for root, path in made_in if codes else ():
             where = core if root == Path(core.root) else open_core(root)
             by_code = {one_question._code(i, r.hash): i for i, r in where.index().items()}
@@ -199,4 +203,4 @@ def approve(core: Any, made_in: Sequence[tuple[Path, Path]],
 
 def problem(payload: Mapping[str, Any], logged: Mapping[str, Any]) -> str | None:
     """``one_question.problem`` for a yes to this question."""
-    return one_question.covers(payload, one_question.codes_of(logged, HEAD, TAIL, OPTIONS))
+    return one_question.covers(payload, _codes(logged))

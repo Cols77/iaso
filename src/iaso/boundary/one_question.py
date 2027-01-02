@@ -154,17 +154,17 @@ def codes_of(payload: Mapping[str, Any], head: str, tail: str,
     text = str(payload.get("question") or "")
     codes = _ROW.findall(text)
     texts = [line for line in text.splitlines() if line.startswith("  ")]
-    # a preview the agent added, or a note the owner typed, may say that the yes means less
-    ours = (not payload.get("preview") and not payload.get("note")
+    # a preview the agent added could say beside the yes that it means something else
+    ours = (not payload.get("preview")
             and text.startswith(head + "\n- ") and text.endswith("\n" + tail)
             and len(text.splitlines()) == len(codes) + len(texts) + 2)
     return codes if ours and payload.get("answer") == options[0]["label"] \
         and payload.get("options") == options else None
 
 
-NOTHING = ("iaso: that yes approved nothing: a requirement changed since, a note stands beside the "
-           "yes, or the question was not the one iaso made. Do what the note says, tell the "
-           "owner, then run iaso spec ask again and put its question to them unchanged")
+NOTHING = ("iaso: that yes approved nothing: a requirement changed since, or the question was not "
+           "the one iaso made. Tell the owner, then run iaso spec ask again and put its question "
+           "to them unchanged")
 
 
 def approve(core: Any, made_in: Sequence[tuple[Path, Path]],
