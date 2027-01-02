@@ -74,12 +74,16 @@ for (const surface of SURFACES) {
       await ui.unmount()
     })
 
-    test('SR-125: no host.json at all but the repository has its own .venv: the panel tries it', async ($, on) => {
+    test("SR-125: the repository's own .venv is never run: nothing on this machine named it", async ($, on) => {
       const w = unnamed()
       w.files[VENV_PYTHON] = ''
-      const clock = install(on, w)
+      w.files[`${ROOT}/.venv/bin/python`] = ''
+      install(on, w)
       await $.session.start(START)
-      expect(hellos(w).map(a => a[0])).toEqual([VENV_PYTHON])
+      await $.turn.start(TURN)
+      expect(w.runs).toHaveLength(0)
+      expect(w.logs).toHaveLength(1)
+      expect(w.logs[0]).toContain('iaso is not set up on this machine')
     })
 
     test('SR-126 EX-1: no Python for iaso found: one dim line says so and where it looked, once', async ($, on) => {
@@ -92,9 +96,9 @@ for (const surface of SURFACES) {
       await $.turn.start({ ...TURN, turnId: 't-3' })
       expect(w.runs).toHaveLength(0)
       expect(w.logs).toHaveLength(1)
-      expect(w.logs[0]).toContain("iaso's panel is off: no Python for iaso was found")
+      expect(w.logs[0]).toContain('no Python for iaso was found')
       expect(w.logs[0]).toContain('host.json')
-      expect(w.logs[0]).toContain('.venv')
+      expect(w.logs[0]).not.toContain('.venv')
       const ui = await $.ui.mount({ plugin: 'iaso', surface, ...BAND })
       expect(await ui.find({ type: 'Text', text: /^iaso / })).toBeUndefined()
       await ui.unmount()
@@ -181,29 +185,10 @@ for (const surface of SURFACES) {
       expect(w.logs).toEqual(["iaso's panel is off: iaso refused it (this session already has its panel); iaso keeps working in the background."])
     })
 
-    test("SR-125: the repository's .venv tried before host.json, and it has no iaso: once host.json names the interpreter, the panel links", async ($, on) => {
-      const w = unnamed()
-      w.files[VENV_PYTHON] = ''
-      on('process.run', (_$, e) => {
-        w.runs.push({ argv: [...e.argv], stdin: e.init?.stdin ?? '', env: { ...(e.init?.env ?? {}) } })
-        const ok = e.argv[0] === PYTHON
-        const data = { active: true, since: '2026-10-11T12:00:00Z', session: SESSION }
-        return { value: { exitCode: ok ? 0 : 1, stdout: ok ? JSON.stringify(data) : '', stderr: ok ? '' : "ModuleNotFoundError: No module named 'iaso'\n", isStdoutTruncated: false, isStderrTruncated: false } }
-      })
-      install(except(on, ['process.run']), w)
-      await $.session.start(START)
-      expect(hellos(w).map(a => a[0])).toEqual([VENV_PYTHON])
-      w.files[HOST] = JSON.stringify({ python: PYTHON })
-      await $.turn.start(TURN)
-      expect(hellos(w).map(a => a[0])).toEqual([VENV_PYTHON, PYTHON])
-      const ui = await $.ui.mount({ plugin: 'iaso', surface, ...BAND })
-      expect(await ui.find({ type: 'Text', text: /^iaso / })).toBeDefined()
-      await ui.unmount()
-    })
-
     test('SR-160: linked with an older interpreter, then host.json names the plugin environment: the panel runs iaso with the new one', async ($, on) => {
       const w = unnamed()
       w.files[VENV_PYTHON] = ''
+      w.files[HOST] = JSON.stringify({ python: VENV_PYTHON })
       const clock = install(on, w)
       await $.session.start(START)
       expect(hellos(w).map(a => a[0])).toEqual([VENV_PYTHON])
