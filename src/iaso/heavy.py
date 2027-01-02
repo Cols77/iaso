@@ -103,6 +103,13 @@ def _heavy(cwd: Path, what: str) -> Iterator[None]:
         yield
         return
     _check_space(cwd, what)
+    from iaso import gitfolder
+
+    # shortcut: a sandboxed job (Codex) neither takes the lock nor waits for it; a write for it
+    # in ``gitfolder`` is the upgrade if two such jobs ever exhaust a machine
+    if gitfolder.closed(cwd):
+        yield
+        return
     lock = common_dir(Path(cwd)) / "iaso-heavy.lock"
     told = False
     # report-4dab45ee: a job that releases and takes again at once queues behind the waiters

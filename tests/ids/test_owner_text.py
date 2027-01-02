@@ -33,7 +33,7 @@ def test_iaso_colon_prefix_passes() -> None:
     assert bare_cli_verbs("iaso log: not available in this build") == []
 
 
-IDS_CONSTANTS = ("ID_UNRESERVED", "ID_BUSY", "ID_READ_ONLY", "ID_TOO_MANY",
+IDS_CONSTANTS = ("ID_UNRESERVED", "ID_BUSY", "ID_READ_ONLY",
                  "RENUMBERED", "APPROVAL_CARRIED", "APPROVAL_NONE", "COLLISION",
                  "COLLISIONS_HEADER", "NOTHING_TO_FIX",
                  "WOULD_RENUMBER", "FIX_REMAINS", "PREVIEW", "CARRIED", "CARRIED_GLANCE")

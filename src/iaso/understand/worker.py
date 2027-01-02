@@ -1071,8 +1071,11 @@ def run_loop(core: Any, session: str, *, stay: bool = False) -> None:
             return None         # the session has its waiting worker
     children: list[Any] = []
     leave = _Leave(root, session)
+    from iaso import gitfolder
+
     try:
-        _loop(core, session, here, children, leave)
+        with gitfolder.serving(root) if stay else contextlib.nullcontext():
+            _loop(core, session, here, children, leave)
     finally:
         if here is not None:
             here.drop()     # a hook now starts a new worker: no request waits on the reaping

@@ -27,6 +27,7 @@ for calibration (SR-252 EX-4). It returns the log entries: the worker writes the
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -241,7 +242,8 @@ def build(core: Any, session: str, **context: Any) -> Job | None:
     from iaso import questionedit  # SR-541: building waits while the judge reads these
 
     for record in records if core.paths.question_store() is not None else ():
-        questionedit.mark_judging(core.root, str(record["id"]))
+        with contextlib.suppress(OSError):  # a sandbox keeps git's folder read-only: no mark
+            questionedit.mark_judging(core.root, str(record["id"]))
     if recheck := _rechecked(core, ids):
         inputs["recheck"] = recheck
     return files.make_job(kind, session, SCHEMA_ID, inputs)

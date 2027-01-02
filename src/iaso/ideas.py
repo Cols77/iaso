@@ -733,6 +733,10 @@ def put_off(root: Path | str, items: list[dict[str, str]], loop: str,
 def add(root: Path | str, text: str, *, by: str = "agent", why: str = "", loop: str = "",
         said: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Save one idea. The same owner message seen twice (a hook run again) stays one idea."""
+    from iaso import gitfolder
+
+    if by == "agent" and not said and gitfolder.closed(root):
+        return gitfolder.ask(root, "idea", text=text, why=why, loop=loop)
     with change(root) as rows:
         if said:
             key = [said.get(k) for k in ("digest", "session", "at")]

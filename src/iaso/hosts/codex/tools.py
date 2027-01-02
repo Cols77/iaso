@@ -37,16 +37,20 @@ def _answers(data: dict[str, Any]) -> dict[str, str]:
     return selected
 
 
-def _reserve_ids(root: str | None) -> None:
-    """SR-257: the IDs a sandboxed iaso command asked for. The hook's own folder is the
-    session's, whose ``.git`` Codex protects; the input's ``cwd`` is one the agent chose."""
-    from iaso import ids
+def _help(root: str | None, session: Any) -> None:
+    """The session's worker makes the few writes in git's folder the coming iaso command asks
+    for (``gitfolder``): Codex keeps that folder read-only for the command, not for a hook the
+    owner trusted. The hook's own folder is the session's, whose ``.git`` Codex protects; the
+    input's ``cwd`` is one the agent chose."""
+    from iaso import background, gitfolder
+    from iaso.hosts.claude_code.hookio import safe_session_id
     from iaso.paths import find_root, holds_records
 
     with contextlib.suppress(Exception):   # the command says what is missing if it still is
         found = find_root(Path(root or "."))
         if holds_records(found):
-            ids.serve(found)
+            gitfolder.turn_on(found)
+            background.ensure_worker(found, safe_session_id(session))
 
 
 def run(event: str, data: dict[str, Any], *, root: str | None, start: float) -> int:
@@ -63,7 +67,7 @@ def run(event: str, data: dict[str, Any], *, root: str | None, start: float) -> 
             calls = neutral.patch_calls(command)
         code = neutral.run_tool_guard(data, calls, root=root, start=start) if calls else 0
         if tool == "Bash" and "iaso" in command:
-            _reserve_ids(root)
+            _help(root, data.get("session_id"))
         return code
     if data.get("hook_event_name") != "PostToolUse":
         return 0

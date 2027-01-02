@@ -220,9 +220,6 @@ def _keep_pinned_version(core: Core, target: Target, target_hash: str,
     fails the pin."""
     if holder is not None:
         _keep_pinned_version(core, Target(record=holder.id), holder.hash)
-    import json
-    import os
-
     try:
         record = core.index().get(target.record) if target.record else None
         rel = clean_rel_path(record.path if record is not None else target_path(target) or "")
@@ -236,20 +233,40 @@ def _keep_pinned_version(core: Core, target: Target, target_hash: str,
             committed = _git_text(core.root, ["show", f"HEAD:{rel}"])
             if committed is not None and parse_record(committed, rel).hash == target_hash:
                 return
-        blob = (_git_text(core.root, ["hash-object", "-w", "--", rel]) or "").strip()
-        if not blob:
+        from iaso import gitfolder
+
+        if gitfolder.closed(core.root):
+            gitfolder.ask(core.root, "pin", pin=target_hash,
+                          text=(Path(core.root) / rel).read_text(encoding="utf-8"))
             return
-        try:
-            known = json.loads(store.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            known = {}
-        known[target_hash] = blob
-        store.parent.mkdir(parents=True, exist_ok=True)
-        tmp = store.with_name(f"{store.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(known), encoding="utf-8")
-        os.replace(tmp, store)
+        blob = (_git_text(core.root, ["hash-object", "-w", "--", rel]) or "").strip()
+        if blob:
+            keep(core.root, target_hash, blob)
     except Exception:  # noqa: BLE001
         pass
+
+
+def kept(root: Path, pin_hash: str) -> bool:
+    """The version ``pin_hash`` names is kept, and git still has it."""
+    return _kept_text(root, pin_hash) is not None
+
+
+def keep(root: Path, pin_hash: str, blob: str) -> None:
+    """Note that git's ``blob`` is the file version ``pin_hash`` names."""
+    import json
+    import os
+
+    store = _blob_store(root)
+    assert store is not None
+    try:
+        known = json.loads(store.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        known = {}
+    known[pin_hash] = blob
+    store.parent.mkdir(parents=True, exist_ok=True)
+    tmp = store.with_name(f"{store.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(known), encoding="utf-8")
+    os.replace(tmp, store)
 
 
 def _describe(target: Target) -> str:
