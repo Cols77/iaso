@@ -519,3 +519,64 @@ def test_uncovered_topic_still_creates_a_record(calc: Path) -> None:
     run(open_core(calc), _cover_doc("The agent shows the owner the plan each turn"))
     run(open_core(calc), _cover_doc("Backups of the log run nightly"))
     assert len(_live(open_core(calc), "requirement")) == 2
+
+
+def test_an_intent_named_inside_the_intent_is_refused_with_the_form_to_write(
+        calc: Path, capsys) -> None:
+    digest = log_prompt(calc, PROMPT)
+    assert capture(calc, DOC, "--prompt", digest) == 0
+    before = tree_bytes(calc / ".iaso" / "intents"), tree_bytes(calc / ".iaso" / "requirements")
+    more = [{"title": "power raises", "statement": "power(a, b) returns a ** b",
+             "examples": [{"given": "2 and 3", "when": "power runs", "then": "it returns 8"}]}]
+    capsys.readouterr()
+    for intent in ({"id": "INT-001"}, {"id": "INT-001", "quote": "add multiply next to add"}):
+        assert capture(calc, {"intent": intent, "requirements": more}, "--prompt", digest) == 2
+        said = capsys.readouterr().err
+        assert '"intent": "INT-001"' in said and '"updates": [{"id": "INT-001"' in said
+    assert capture(calc, {"intent": {"id": "INT-077"}, "requirements": more}) == 2
+    said = capsys.readouterr().err
+    assert "no intent INT-077" in said and "updates" not in said    # not the same hint
+    assert before == (tree_bytes(calc / ".iaso" / "intents"),
+                      tree_bytes(calc / ".iaso" / "requirements"))
+    assert capture(calc, {"intent": "INT-001", "requirements": more}, "--prompt", digest) == 0
+    links = [lk.target.record for lk in open_core(calc).index()["SR-002"].links]
+    assert links == ["INT-001"]
+
+
+@pytest.mark.parametrize(("part", "named"), [
+    ({"intent": {**DOC["intent"], "wants": ["x"]}}, "intent takes"),
+    ({"requirements": [{**DOC["requirements"][0], "rationale": "x"}]}, "requirements[0] takes"),
+    ({"requirements": [{**DOC["requirements"][0], "id": "SR-009"}]}, "SR-009 exists already"),
+    ({"requirements": [{"title": "t", "examples": [{"given": "a", "then": "b", "expect": "c"}]}]},
+     "requirements[0].examples[0] takes"),
+    ({"requirements": [{**DOC["requirements"][0], "proof": {"plan": "p", "command": "c"}}]},
+     "requirements[0].proof takes"),
+    ({"decisions": [{**DOC["decisions"][0], "reason": "x"}]}, "decisions[0] takes"),
+])
+def test_a_key_iaso_does_not_read_is_named_not_dropped(calc: Path, write_record, capsys,
+                                                       part: dict, named: str) -> None:
+    write_record(calc, SR_009)
+    assert capture(calc, {**DOC, **part}) == 2
+    assert named in capsys.readouterr().err
+    assert set(open_core(calc).index()) == {"SR-009"}
+
+
+def test_a_requirement_added_with_a_change_of_its_intent_starts_current(calc: Path) -> None:
+    """Only the new one: what stood before the change keeps its notice."""
+    digest = log_prompt(calc, PROMPT)
+    assert capture(calc, DOC, "--prompt", digest) == 0
+    assert capture(calc, {
+        "intent": "INT-001",
+        "requirements": [{"title": "power raises", "statement": "power(a, b) returns a ** b",
+                          "examples": [{"given": "2 and 3", "when": "power runs",
+                                        "then": "it returns 8"}]}],
+        "updates": [{"id": "INT-001", "will": ["multiply(a, b) returns a * b",
+                                               "power(a, b) returns a ** b"]},
+                    {"id": "SR-001", "title": "multiply gives the product"}]},
+        "--prompt", digest) == 0
+    core = open_core(calc)
+
+    def to_intent(rid: str) -> list[str]:
+        return [s.state for s in core.link_states([rid]) if s.link.target.record == "INT-001"]
+
+    assert to_intent("SR-002") == ["current"] and to_intent("SR-001") == ["stale"]

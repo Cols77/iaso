@@ -25,6 +25,7 @@ from iaso.capture.records import (
     intent_fields,
     is_short_answer,
     new_record,
+    only,
     owner_next,
     record_fields,
     rewrite,
@@ -43,6 +44,15 @@ UPDATABLE = {"intent": ("readback", "will", "wont", "assumptions", "add_assumpti
              "requirement": ("statement", "title", "examples", "add_examples", "proof",
                              "guards"),
              "decision": ("chosen", "alternatives", "rationale", "title", "recommended")}
+
+# what each part of a capture document takes; ``updates`` has its own list (``UPDATABLE``)
+TAKES = {"intent": ("quote", "readback", "title", "question", "problem", "will", "wont",
+                    "assumptions", "mode", "supersedes"),
+         "requirement": ("title", "statement", "feature", "examples", "proof", "guards",
+                         "implemented_by", "supersedes"),
+         "decision": ("title", "question", "chosen", "alternatives", "recommended", "matters",
+                      "rationale", "quote", "decides", "supersedes"),
+         "example": ("id", "given", "when", "then", "quote", "prompt")}
 
 
 DROPPED = ("iaso: {id} lost {n} of its {key}: `{key}` in an update replaces the whole list. "
@@ -101,6 +111,20 @@ def _said_in(core: Core, quote: str) -> str:
             f"request, give --prompt {digest}")
 
 
+def _known(index: Mapping[str, Any], kind: str, item: Mapping[str, Any], name: str) -> None:
+    """Refuse a key iaso would drop without a word (the lean round, 2027-01-02: ``id`` in
+    ``intent``, meant to add to that intent, was read as a new intent with no quote)."""
+    rid = str(item.get("id") or "")
+    if kind != "example" and rid:
+        if rid not in index or index[rid].kind != kind:
+            raise CaptureError(f"{name}: no {kind} {rid}. A new one takes no id: iaso gives it")
+        add = (f'To add requirements or decisions to it, write "intent": "{rid}", with no quote '
+               "and no readback. " if kind == "intent" else "")
+        raise CaptureError(f'{name}: {rid} exists already. {add}To change {rid} itself, write '
+                           f'"updates": [{{"id": "{rid}", ...}}]')
+    only(TAKES[kind], item, name)
+
+
 def _as_list(value: Any, name: str) -> list[Any]:
     if value is None:
         return []
@@ -114,6 +138,7 @@ def _examples(raw: Any, name: str, start: int = 1) -> list[dict[str, Any]]:
     for n, item in enumerate(_as_list(raw, name), start=start):
         if not isinstance(item, Mapping):
             raise CaptureError(f"{name}[{n - start}] must be a mapping")
+        _known({}, "example", item, f"{name}[{n - start}]")
         out.append(example_entry(str(item.get("id") or f"EX-{n}"), str(item.get("given") or ""),
                                  str(item.get("when") or ""), str(item.get("then") or ""),
                                  item.get("quote")))
@@ -191,6 +216,7 @@ class _Plan:
                 raise CaptureError(f"no intent {raw_intent}")
             self.intent_ref = raw_intent
         elif isinstance(raw_intent, Mapping):
+            _known(index, "intent", raw_intent, "intent")
             self.intent = intent_fields(
                 str(raw_intent.get("quote") or ""), str(raw_intent.get("readback") or ""),
                 will=raw_intent.get("will"), wont=raw_intent.get("wont"),
@@ -223,6 +249,7 @@ class _Plan:
         for n, item in enumerate(_as_list(doc.get("requirements"), "requirements")):
             if not isinstance(item, Mapping):
                 raise CaptureError(f"requirements[{n}] must be a mapping")
+            _known(index, "requirement", item, f"requirements[{n}]")
             title = title_or(item.get("title"), item.get("statement"))
             if not title:
                 raise CaptureError(f"requirements[{n}] needs a title or a statement")
@@ -261,6 +288,7 @@ class _Plan:
         for n, item in enumerate(_as_list(doc.get("decisions"), "decisions")):
             if not isinstance(item, Mapping):
                 raise CaptureError(f"decisions[{n}] must be a mapping")
+            _known(index, "decision", item, f"decisions[{n}]")
             question = " ".join(str(item.get("question") or "").split())
             chosen = " ".join(str(item.get("chosen") or "").split())
             if not question or not chosen:
@@ -665,6 +693,9 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         if before is not None and before.confirmation == "confirmed" and \
                 rewritten.hash != record.hash:
             again.append(record_id)
+    if plan.intent_ref in updated:  # written from the text this same capture gave the intent
+        for rid in sr_ids:
+            repin_own_target(core, rid, plan.intent_ref)
     # one cascade (SR-242): the judge job queued below asks judge and takes the fast track
     from iaso.understand import premise
     from iaso.understand.lineage import bind_links
@@ -773,7 +804,7 @@ def repin_own_target(core: Core, source: str, target: str) -> None:
     for state in core.link_states([source]):
         if state.link.target.record == target and state.state == "stale" \
                 and state.moved == "target":
-            repin(core, state.link.id, note="iaso capture: the escalated set's anchor")
+            repin(core, state.link.id, note="iaso capture: both were written by it")
 
 
 def load_document(text: str) -> Mapping[str, Any]:
