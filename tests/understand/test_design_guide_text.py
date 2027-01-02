@@ -68,9 +68,11 @@ SKETCH = " ".join(GUIDE.split())
 
 @pytest.mark.sr("SR-630")
 def test_ex1_ex3_ex5_the_problem_is_asked_first_on_every_loop_with_no_limit():
-    for words in ("Else, on small and clear loops too, the first questions are about the problem",
+    for words in ("Else, on small and clear loops too, the first questions are about the "
+                  "problem",
                   "Told that the owner is not asked: ask none of this",
-                  "Told to ask in one call: ask once", "who it is for", "what hurts today", "what success looks like",
+                  "Told to ask in one call: ask once",
+                  "who it is for", "what hurts today", "what success looks like",
                   "what is out of scope", "They are topics, not a number of questions",
                   "never fill it yourself"):
         assert words in EXPLORING, words
