@@ -1765,8 +1765,9 @@ def cmd_status(core: Any, args: argparse.Namespace) -> int:
         _say_open(data)
         if data.get("presentation"):
             print("  " + presentation_command(data["presentation"]))
-    if not found:
-        print("iaso: no intent loop is open")
+    left = left_in_main(root, _session(args, root))
+    if left or not found:
+        print(left or "iaso: no intent loop is open")
     from iaso.boundary.landing import _level_models
 
     if found and (models := _level_models(root)):  # SR-389, DEC-687: the workflows' levels
@@ -1790,6 +1791,35 @@ def _checkouts(root: Path) -> list[Path]:
     return [root, main] if main.resolve() != root.resolve() else [root]
 
 
+def left_in_main(root: Path, session: str | None) -> str:
+    """What to do about this session's open loop that is still in main's checkout while the work
+    goes on in the work copy ``root``, or "" (benchmark numer-t, 2027-01-01: a second request went
+    on in the first one's work copy, which said that no loop was open and locked no code)."""
+    main = _checkouts(root)[1:]
+    if not session or not main or not (found := _live(main[0], session)):
+        return ""
+    digest = _short(found[-1])
+    said = (f"iaso: this session's intent loop {digest} is open in main's checkout, at "
+            f"{found[-1].get('step') or 'clarify'}, and not in this work copy: its gates and "
+            "locks do not count here. ")
+    if here := _live(root, session):    # two requests stay apart
+        return said + (f"This work copy is for {here[-1].get('intent') or _short(here[-1])}: "
+                       "give the other request a work copy of its own (iaso workcopy) and run "
+                       f"iaso intent adopt --digest {digest} there")
+    return said + ("If you do its work here, run iaso intent adopt --digest "
+                   f"{digest} here before you change code; else do that in its own work copy")
+
+
+def _live(root: Path, session: str) -> list[dict[str, Any]]:
+    """This session's loops in ``root`` that are neither built nor handed over."""
+    return [d for _, d in loops(root, session)
+            if not d.get("handed_to") and not _passed(d, "build")]
+
+
+def _short(data: Mapping[str, Any]) -> str:
+    return str(data["digest"]).removeprefix("sha256:")[:12]
+
+
 def _matching(root: Path, args: argparse.Namespace) -> list[tuple[Path, Path, dict[str, Any]]]:
     """The open loops of every checkout that --from-session, --intent and --digest name
     exactly (a drop never takes an unclaimed loop for the intent named)."""
@@ -1805,6 +1835,7 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
     """SR-302: take over an open loop of another session: copy it into this session, mark the
     old copy handed over and open the old session's gate. With none here or in main, the loop
     may be in any other work copy, once its session is known to be gone."""
+    from iaso import stages
     from iaso.api import open_core
     from iaso.understand.loops import checkouts
 
@@ -1872,6 +1903,11 @@ def cmd_adopt(core: Any, args: argparse.Namespace) -> int:
             living.carry(old_root, root, data["preview_loop"])
         comments.hand_over(root, data["preview_loop"], old_session, session)
     touch(root)
+    for other in _live(root, session) if stages.active(root) else ():
+        if other["digest"] != data["digest"]:
+            print(f"iaso: this work copy was at work on {other.get('intent') or _short(other)}, "
+                  "which is still open: its stage gives way to the loop taken over now. Give "
+                  "each request a work copy of its own (iaso workcopy)", file=sys.stderr)
     _carry_stage(root, data.get("intent") or args.intent or "", data)
     held = gate.state(old_root, old_session)
     if held.state == "closed":
