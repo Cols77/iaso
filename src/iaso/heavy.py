@@ -18,6 +18,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 HEAVY_WAIT_S = float(os.environ.get("IASO_HEAVY_WAIT_S") or 1.0)
+LEFT_S = 3600.0     # a sandboxed job takes an older lock for one left behind
 HELD = "IASO_HEAVY_HELD"
 _TURNS = threading.RLock()      # SR-388: threads of one process take turns too
 
@@ -37,6 +38,13 @@ def _holder(lock: Path) -> tuple[str, int | None]:
     pid = lines[1].split() if len(lines) > 1 else []
     return (lines[0] if lines else ""), (int(pid[1]) if len(pid) == 2 and pid[0] == "pid"
                                          and pid[1].isdigit() else None)
+
+
+def _age(lock: Path) -> float:
+    try:
+        return time.time() - lock.stat().st_mtime
+    except OSError:
+        return float("inf")
 
 
 def _dead(pid: int | None) -> bool:
@@ -105,13 +113,19 @@ def _heavy(cwd: Path, what: str) -> Iterator[None]:
     _check_space(cwd, what)
     from iaso import gitfolder
 
-    # shortcut: a sandboxed job (Codex) neither takes the lock nor waits for it; a write for it
-    # in ``gitfolder`` is the upgrade if two such jobs ever exhaust a machine
-    if gitfolder.closed(cwd):
-        yield
-        return
     lock = common_dir(Path(cwd)) / "iaso-heavy.lock"
     told = False
+    if gitfolder.closed(cwd):
+        # shortcut: a sandboxed job (Codex) waits for the running one but holds no other back; a
+        # write for it in ``gitfolder`` is the upgrade if two such jobs ever exhaust a machine
+        while _age(lock) < LEFT_S:      # the sandbox does not show whether its holder runs
+            if not told:
+                print(f"iaso: waiting for {_holder(lock)[0] or 'another heavy job'}",
+                      file=sys.stderr)
+                told = True
+            time.sleep(HEAVY_WAIT_S)
+        yield
+        return
     # report-4dab45ee: a job that releases and takes again at once queues behind the waiters
     ticket = lock.with_name("iaso-heavy.queue") / f"{time.time_ns():020d}-{os.getpid()}"
     try:

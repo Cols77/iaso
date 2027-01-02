@@ -309,6 +309,31 @@ def test_a_model_is_not_waited_for_in_a_sandbox_without_a_network(
     assert asked
 
 
+def test_a_heavy_job_in_the_sandbox_waits_for_the_running_one(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from iaso import heavy
+
+    lock = repo / ".git" / "iaso-heavy.lock"
+    lock.write_text("the full run\npid 1\n", "utf-8")
+    waits: list[float] = []
+
+    def over(seconds: float) -> None:
+        waits.append(seconds)
+        if len(waits) == 2:
+            lock.unlink()
+
+    monkeypatch.delenv(heavy.HELD, raising=False)
+    monkeypatch.setattr(heavy.time, "sleep", over)
+    with _sandbox(monkeypatch):
+        with heavy.heavy(repo, "mine"):
+            assert len(waits) == 2
+        lock.write_text("left behind\npid 1\n", "utf-8")
+        os.utime(lock, (1, 1))
+        with heavy.heavy(repo, "mine"):
+            assert len(waits) == 2
+    assert capsys.readouterr().err.count("waiting for the full run") == 1
+
+
 def test_nothing_is_served_where_no_codex_hook_ran(tmp_path: Path) -> None:
     root = make_repo(tmp_path / "plain")
     ask(root, {"what": "ids", "data": {"counts": {"requirement": 1}, "high": {}}})

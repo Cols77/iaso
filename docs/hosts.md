@@ -54,8 +54,8 @@ a trusted hash per hook, so the owner trusts iaso's hooks once in Codex before t
 
 With Codex, install iaso outside the project (`uv tool install`, or a venv elsewhere). The agent
 may write everything in the project, so an iaso in the project's own `.venv`, or one started with
-`uv run` there, runs outside the sandbox with code the agent can change. `iaso heavy` and the
-heavy commands neither take nor wait for the one-job lock in Codex's sandbox.
+`uv run` there, runs outside the sandbox with code the agent can change. In Codex's sandbox `iaso heavy`
+and the heavy commands wait for a job that holds the one-job lock, but do not take it.
 
 The Claude status band uses Claude Code's module API (`atom`, `read`, `update`, and
 `Register`). Codex uses text and commands for IASO status. A Codex status band
