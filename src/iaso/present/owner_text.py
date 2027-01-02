@@ -404,6 +404,9 @@ STEP_CHECKING = "checking your request"
 STEP_JUDGING = "judging {n} records"
 # SR-614: the owner's words became too long for the judge: a shorter version they confirm
 SHORT_HEADER = "Too long"
+# the longest question iaso makes. shortcut: Claude Code refuses one of about 2,000 characters
+# (since 2.1.355; 2,167 was refused, 1,678 opened) and no host says its limit; one number for all
+ASKABLE = 1800
 SHORT_QUESTION = ("What you said before is now too long to check in one go ({size:,} characters "
                   "with what goes with it; {limit:,} fit). Here it is in short:\n\n{short}\n\n"
                   "Is this short version right? If not, type your own version in the text box, or "

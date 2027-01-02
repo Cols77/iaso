@@ -11,6 +11,8 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
+from iaso.present.owner_text import ASKABLE
+
 BY = ("tests", "probe", "evaluator", "owner")
 WHEN = ("before planning", "at build", "before landing", "after landing")
 RUNS_ON = ("this-machine", "cloud-vm", "docker", "unavailable")
@@ -192,10 +194,6 @@ def answered(core: Any, asked: str, *, session: str = "",
              and session in ("", e.payload.get("session")) and str(e.at) >= since
              and question_key(str(e.payload.get("question") or "")) in asked_as(checkout)]
     return sorted(found, key=lambda row: row[0])[-1] if found else None   # a tie: the later
-
-
-ASKABLE = 1800      # shortcut: a host's question window refuses about 2,000 characters, and none
-#                     says its limit; one number for all until a host is seen to take less
 
 
 def show(core: Any, intent: str, data: dict[str, Any], ask: str = "") -> list[str]:
