@@ -189,14 +189,43 @@ def test_a_link_added_to_an_approved_record_replaces_nothing(
     open_core(root).add_link("DEC-002", "derives_from", Target(record="INT-002"))
     open_core(root).add_link("DEC-003", "supersedes", Target(record="DEC-002"))
 
-    def waiting() -> list[str]:
-        return [m for s in merge_report(open_core(root), sha, run_full=False).unapproved_sets
+    def waiting(base: str = sha) -> list[str]:
+        return [m for s in merge_report(open_core(root), base, run_full=False).unapproved_sets
                 for m in s["waiting"]]
 
     # what is missing is named: an older approval's record, or the new decision itself
-    assert waiting() == (["DEC-002"] if noted else ["DEC-003"])
+    missing = ["DEC-002"] if noted else ["DEC-003"]
+    assert waiting() == missing
+    old = root / ".iaso/decisions/DEC-003.md"
+    old.rename(old.with_name("DEC-003-moved.md"))       # another file name hides nothing
+    assert waiting() == missing
+    old.with_name("DEC-003-moved.md").rename(old)
+    first = commit(root, "the link alone, one landing earlier")
+    later = root / ".iaso/decisions/DEC-002.md"
+    later.write_text(later.read_text().replace("Option 2", "Option 5"))
+    assert waiting(first) == missing
     approvals.approve(open_core(root), ["DEC-003"])
-    assert waiting() == []
+    assert waiting() == waiting(first) == []
+
+
+@pytest.mark.sr("SR-747")
+def test_an_older_approval_covers_a_link_the_record_had_by_then(base, monkeypatch) -> None:
+    root, _ = base
+    _escalated(root)
+    for n in (2, 3):
+        write(root, f".iaso/decisions/DEC-00{n}.md",
+              f"---\nid: DEC-00{n}\ntitle: Choice {n}\nquestion: Which choice?\n"
+              f"chosen: Option {n}.\nmatters: true\n---\n")
+    open_core(root).add_link("DEC-002", "derives_from", Target(record="INT-002"))
+    open_core(root).add_link("DEC-003", "supersedes", Target(record="DEC-002"))
+    with monkeypatch.context() as older:
+        older.setattr(approvals, "record_links", lambda record: None)
+        approvals.approve(open_core(root), ["DEC-003"])
+    git(root, "add", "-f", ".iaso")
+    sha = commit(root, "approved with its link")
+    later = root / ".iaso/decisions/DEC-002.md"
+    later.write_text(later.read_text().replace("Option 2", "Option 5"))
+    assert merge_report(open_core(root), sha, run_full=False).unapproved_sets == ()
 
 
 @pytest.mark.sr("SR-747")
@@ -248,6 +277,9 @@ def test_what_iaso_does_not_read_in_a_record_is_named_with_its_line() -> None:
     assert unread.unread("---\n# a\nid: SR-004\n# b\n---\n") == [
         (2, unread.COMMENT), (4, unread.COMMENT)]
     assert unread.unread("---\nid: &a SR-004\ntitle: *a\n---\n") == [(2, unread.NAME)]
+    for hidden in ("<<: {title: agreed}", 'agreed: !!null "the owner agreed"'):
+        assert unread.unread(f"---\nid: SR-004\n{hidden}\ntitle: a << b\n---\n") == [
+            (3, unread.NAME)], hidden
     assert unread.unread(SR3) == []
 
 

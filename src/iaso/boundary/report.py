@@ -17,6 +17,7 @@ source holds a merge into the default branch from a branch no loop closed (SR-20
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -176,8 +177,6 @@ def _unapproved_sets(core: Any, base: str, paths: Sequence[str]) -> list[dict[st
     from iaso.capture.spec import escalated_sets, members
     from iaso.ids.collision import same_record
     from iaso.merge import GitError, _git
-    from iaso.model import RecordError, parse_record
-    from iaso.trace import record_links
 
     index = core.index()
     changed = set(paths)
@@ -192,30 +191,22 @@ def _unapproved_sets(core: Any, base: str, paths: Sequence[str]) -> list[dict[st
             return True     # not there before: added
         return not same_record(before, (Path(core.root) / path).read_text(encoding="utf-8"))
 
-    def said(record: Any, link: Any) -> bool:
-        """Whether that link counts: it stood at ``base``, or an approval notes it. Else an agent
-        could add to an approved record that it replaces another, and free that one."""
-        if record.path not in changed:
-            return True
-        try:
-            before = parse_record(_git(core, "show", f"{base}:{record.path}"), record.path)
-        except (GitError, OSError, RecordError):
-            return True     # new: it counts once it is approved
-        name = f"{link.kind} {link.target.record}"
-        return name in record_links(before) or _set_confirmed(core, [record.id], name)
-
-    by: dict[str, list[str]] = {}
-    unsaid: dict[str, list[str]] = {}
+    replacers: dict[str, list[str]] = {}
     for record in index.values():
         for link in record.links:
             if link.kind == "supersedes" and link.target.record:
-                (by if said(record, link) else unsaid).setdefault(
-                    link.target.record, []).append(record.id)
+                replacers.setdefault(link.target.record, []).append(record.id)
+
+    def unsaid(record_id: str) -> list[str]:
+        """The approved records whose approval is from before they said they replace this one:
+        else an agent could add that to an approved record, and free this one."""
+        return [r for r in replacers.get(record_id, ()) if _set_confirmed(core, [r])
+                and not _approved_with(core, index[r], f"supersedes {record_id}")]
 
     def approved(record_id: str, seen: tuple[str, ...] = ()) -> bool:
         if _set_confirmed(core, [record_id]):
             return True
-        later = by.get(record_id)
+        later = [r for r in replacers.get(record_id, ()) if r not in unsaid(record_id)]
         return bool(later) and record_id not in seen and all(
             approved(r, (*seen, record_id)) for r in later)
 
@@ -227,17 +218,51 @@ def _unapproved_sets(core: Any, base: str, paths: Sequence[str]) -> list[dict[st
         # what the landing waits for is a new reading of the record that now says it replaces m
         waiting = list(dict.fromkeys(
             i for m in current if (whole or reworded(m)) and not approved(m)
-            for i in [r for r in unsaid.get(m, ()) if approved(r)] or [m]))
+            for i in unsaid(m) or [m]))
         if waiting:
             out.append({"set": anchor, "title": index[anchor].title, "waiting": waiting})
     return out
 
 
-def _set_confirmed(core: Any, members: Sequence[str], noting: str = "") -> bool:
+def _approved_with(core: Any, record: Any, link: str) -> bool:
+    """Whether a valid approval of ``record`` as it is covers ``link``: it notes it, or, for one
+    from before approvals noted links, the record had it in the commit that saved the approval."""
+    from iaso.confirm import added_links, checked, pinned_through_renumbers
+
+    return any(
+        link not in added_links(core, record, item) if isinstance(item.get("links"), list)
+        else link in _links_when_saved(core, entry, record.id)
+        for entry, problem, items in pinned_through_renumbers(core, checked(core, ()))
+        if problem is None and entry.kind == "approval"
+        for item in items if (item.get("id"), item.get("hash")) == (record.id, record.hash))
+
+
+def _links_when_saved(core: Any, entry: Any, record_id: str) -> list[str]:
+    """shortcut: a record that got another number since has none here: it is read once more."""
+    from iaso.merge import GitError, _git
+    from iaso.model import RecordError, parse_record
+    from iaso.paths import state_dir
+    from iaso.trace import record_links
+
+    folder = state_dir(Path(core.root)).name
+    try:
+        # by its time, since an archive drops its name; the first commit that had it, since taking
+        # it out and adding it again proves nothing
+        saved = _git(core, "log", "--ignore-missing", "HEAD", "MERGE_HEAD",
+                     "--diff-filter=A", "--format=%H", "--",
+                     f"{folder}/log/approval/{re.sub('[-:]', '', entry.at)[:15]}*").split()[-1:]
+        found = _git(core, "grep", "-l", f"^id: {record_id}$", *saved, "--",
+                     f"{folder}/*.md").split() if saved else []
+        return [link for path in found
+                for link in record_links(parse_record(_git(core, "show", path), path))]
+    except (GitError, OSError, RecordError):
+        return []
+
+
+def _set_confirmed(core: Any, members: Sequence[str]) -> bool:
     """Whether a valid approval, not revoked since, pins every member's current hash (an
     approval a renumber carried pins the renumbered member: R17) and notes each link to another
-    record it has now. ``noting``: a link it must note, which one from before they were noted
-    does not."""
+    record it has now."""
     from iaso.confirm import added_links, checked, pinned_through_renumbers
 
     index = core.index()
@@ -251,8 +276,7 @@ def _set_confirmed(core: Any, members: Sequence[str], noting: str = "") -> bool:
             continue
         pinned = {str(r.get("id")): str(r.get("hash")) for r in items
                   if entry.kind != "approval" or not (r.get("id") in want and added_links(
-                      core, index[str(r["id"])], r)) and (
-                          not noting or isinstance(r.get("links"), list))}
+                      core, index[str(r["id"])], r))}
         if entry.kind == "approval" and all(pinned.get(m) == h for m, h in want.items()):
             confirmed = True
         elif entry.kind == "revocation" and any(pinned.get(m) == h for m, h in want.items()):

@@ -17,7 +17,8 @@ COMMENT = ("a comment, which iaso does not read: write its words as a field or i
 TWICE = "{key} is written twice and only the last counts: keep one, with all it should say"
 DERIVED = ("a derived block, which iaso does not read: take out its two marker lines, and its "
            "words count as text")
-NAME = "a name or instruction for the file format, which iaso does not read: take it out"
+NAME = ("a name, a type or << for the file format, which iaso does not read as words: take it "
+        "out and write the value itself")
 
 _PIN = re.compile(r"^ +(?:from|to): sha256:[0-9a-f]{64}$", re.M)
 
@@ -41,7 +42,9 @@ def unread(text: str) -> list[tuple[int, str]]:
         gap = front[end:token.start_mark.index]
         found += [(front.count("\n", 0, end + m.start()), COMMENT) for m in re.finditer("#", gap)]
         end = max(end, token.end_mark.index)
-        if isinstance(token, (yaml.DirectiveToken, yaml.AnchorToken)):
+        # a tag can empty a value (!!null "words"), an anchor or a << key can hide one
+        if isinstance(token, (yaml.DirectiveToken, yaml.AnchorToken, yaml.TagToken)) \
+                or isinstance(token, yaml.ScalarToken) and token.plain and token.value == "<<":
             found.append((token.start_mark.line, NAME))
         elif isinstance(token, yaml.ScalarToken) and token.style in ("|", ">") and \
                 "#" in front[token.start_mark.index:].partition("\n")[0]:
