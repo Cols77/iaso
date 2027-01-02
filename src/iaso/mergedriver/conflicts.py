@@ -667,6 +667,15 @@ def _facts(conflict: IntentConflict) -> str:
                           for name, value in combined.items())
 
 
+def read_by_owner(conflict: IntentConflict, shown: list[Any]) -> bool:
+    """What was shown holds iaso's own account of both versions, its labels and no preview: the
+    filed question says what to ask, and an agent can write it, so it proves none of this."""
+    own = question_of(conflict)
+    return (shown[0] == own["question"] or shown[0].endswith("\n\n" + _facts(conflict))) \
+        and [o[0] for o in shown[3]] == [str(o["label"]) for o in own["options"]] \
+        and not any(o[2] for o in shown[3])
+
+
 def _worded(conflict: IntentConflict, question: str | None, header: str | None,
             options: str | None) -> dict[str, Any]:
     """DEC-685, SR-267: the conflict's question in the agent's plain words. The labels stay
