@@ -285,9 +285,10 @@ def run_pre_commit(core: Any) -> int:
         _git(root, "hash-object", "-t", "tree", os.devnull) or "").strip()   # no commit yet
     from iaso import levels
 
-    held = {} if levels.off("merge.owner-words", root) else owner_entries(root, first, tree)
+    held = {} if levels.off("merge.owner-words", root) else owner_entries(
+        root, first, tree, pending=False)
     for sha, _ in incoming_heads(root) if held else ():
-        added = owner_entries(root, sha, tree)
+        added = owner_entries(root, sha, tree, pending=False)
         held = {path: line for path, line in held.items() if path in added}
     said = NL.join(held.values())
     if not levels.stop("merge.owner-words", said, root, about="commit"):
@@ -914,6 +915,11 @@ NOT_SAID = ("  {kind} entry {path} says it is the owner's, and {host}'s own reco
             "made it up; " + PUT_BACK + ", then ask the owner again")
 
 
+NOT_YET = ("  {kind} entry {path} says it is the owner's, and rests on an answer or message of "
+           "less than a minute ago that the coding agent's own record of the conversation does "
+           "not show yet; nothing has to be changed: run this again in a minute")
+
+
 BY_PROGRAM = ("  {kind} entry {path} says it is the owner's, and {host}'s own record of that "
               "conversation says a program sent the answer or message it rests on, such as a "
               "prompt an agent scheduled or a session started with no window; " + PUT_BACK
@@ -994,7 +1000,8 @@ def _changed_entries(root: Path, base: str, tip: str, changes: str
 
 
 def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str] | None = None,
-                  landed: Sequence[str] = (), copy: bool = True) -> dict[str, str]:
+                  landed: Sequence[str] = (), copy: bool = True, pending: bool = True
+                  ) -> dict[str, str]:
     """SR-539: the log entries ``base..tip`` adds or changes that claim to be the owner's word
     (``ownerstore.claims_owner``) and that neither the owner store nor the remote's default
     branch holds, and those of the owner's it takes away, whose earlier word would count again
@@ -1006,7 +1013,9 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
     no proof is no exception here: ``ownerstore.archive_old`` takes it out of the default branch
     at the landing, or at the first push, so it holds none (EX-4). An approval of the judge's
     needs its receipt too (SR-710): a script can log the answer it cites as well. So does what
-    settles a proof (``ownerstore.proves``, SR-721): the evaluator's yes and the owner's."""
+    settles a proof (``ownerstore.proves``, SR-721): the evaluator's yes and the owner's.
+    ``pending``: one the host's record does not show yet is held too, at a merge and a push; a
+    commit, which iaso makes right after a click, goes on (SR-746)."""
     from iaso import hostrecord, ownerstore, signing
 
     root = Path(root)
@@ -1043,9 +1052,11 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
                                           again=again.format(record=record))
             if signer := signing.signer(signing.beside(root, path.removeprefix(".iaso/log/"), tip)):
                 out[path] += SIGNED_BY.format(signer=signer)
-        elif entry and _host_doubts(root, entry):      # SR-745
+        elif entry and _host_doubts(root, entry) and (       # SR-745
+                pending or hostrecord.doubt(root, entry)[0] != hostrecord.PENDING):
             state, host = hostrecord.doubt(root, entry)
-            said = {hostrecord.PROGRAM: BY_PROGRAM, hostrecord.UNKNOWN: IN_NO_RECORD}
+            said = {hostrecord.PROGRAM: BY_PROGRAM, hostrecord.UNKNOWN: IN_NO_RECORD,
+                    hostrecord.PENDING: NOT_YET}
             out[path] = said.get(state, NOT_SAID).format(
                 kind=entry.get("kind"), path=path, host=host, base=_against(base))
     for start in (base,) if starts is None else starts:
@@ -1213,7 +1224,7 @@ def put_back(root: Path, base: str = "") -> int:
         print(f"iaso: nothing was changed: {stop}")
         return 1
     tree = git(root, "write-tree").strip()
-    held = list(owner_entries(root, fork, tree))
+    held = list(owner_entries(root, fork, tree, pending=False))
     if "" in held:
         print("iaso: nothing was changed: git could not compare this branch; try again")
         return 1

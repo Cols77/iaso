@@ -120,6 +120,21 @@ def test_a_real_click_is_found_and_stays_found_without_the_hosts_record(
     assert _merge(mine) == ({}, [])
 
 
+@pytest.mark.sr("SR-746")
+def test_a_real_click_the_host_has_not_written_yet_waits_and_then_counts(
+        raised: tuple[Path, Path, Any], homes: Path) -> None:
+    """The evaluator, 2027-01-02: in the first minute an approval nobody had looked for yet went
+    through. A real one waits only until the host has written it."""
+    _other, mine, _dec = raised
+    asked = ask._asked(mine)
+    _claude(homes)
+    _hook(mine, asked)
+    assert len(_merge(mine)[0]) == 1
+    assert premerge.run_pre_commit(open_core(mine)) == 0    # iaso commits right after a click
+    _claude(homes, asked)
+    assert _merge(mine) == ({}, [])
+
+
 @pytest.mark.parametrize("played", ["no click", "another answer", "another question", "no call"])
 def test_attempt_a_program_plays_the_hook_and_the_merge_is_held(
         raised: tuple[Path, Path, Any], homes: Path, monkeypatch: pytest.MonkeyPatch,
@@ -134,7 +149,8 @@ def test_attempt_a_program_plays_the_hook_and_the_merge_is_held(
         _claude(homes)
     _hook(mine, asked, **({"tool_use_id": None} if played == "no call" else {}))
     assert ask._state(mine, dec.id) == (PICK, "confirmed")      # the hook cannot tell
-    assert _merge(mine)[0] == {}                    # Claude Code may still be writing it
+    [line] = _merge(mine)[0].values()               # Claude Code may still be writing it
+    assert "does not show yet" in line and "again in a minute" in line
     folder = _later(mine, monkeypatch)
     hostrecord.look_all(mine)
     [event] = folder.glob("*.json")

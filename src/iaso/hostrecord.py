@@ -32,6 +32,8 @@ FOUND, MISSING, NO_RECORD = "found", "not found", "no record"
 PROGRAM, UNMARKED = "sent by a program", "found, sender not marked"
 # no host has a record of the conversation at all, though each that ran here keeps them
 UNKNOWN = "no such conversation"
+# the host may still be writing what it would be held for: the worker and the merge look again
+PENDING = "not there yet"
 STAND_IN = "stand-in"       # in the owner's store of a scratch repository: a scripted owner speaks
 CLAUDE, CODEX = "Claude Code", "Codex"
 HOLDS = (CLAUDE,)           # a host's real click was seen to be in its record; Codex only hints
@@ -314,7 +316,8 @@ def stand_in(root: Path | str) -> None:
 
 def _settle(path: Path) -> tuple[str, str]:
     """What the host's record says of the event in ``path``: as kept, else as it is now. Only the
-    outcome stays once it is found; "" while the host may still be writing it."""
+    outcome stays once it is found. While the host may still be writing it, ``PENDING`` where its
+    record would be held for the lack of it, else ""."""
     from iaso.understand.files import read_json, write_json_atomic
 
     event = read_json(path)
@@ -328,7 +331,7 @@ def _settle(path: Path) -> tuple[str, str]:
     elif state in (PROGRAM, UNMARKED):
         kept = {"seen": state, "host": host}
     elif time.time() - float(event.get("at") or 0) < SETTLES_S:
-        return "", ""
+        return (PENDING, host) if held(state, host) else ("", "")
     elif state == NO_RECORD and event.get("seen"):     # looked for while there was one
         return str(event["seen"]), str(event.get("host") or "")
     else:
@@ -359,9 +362,9 @@ def _said(root: Path | str, name: str) -> tuple[str, str]:
 
 
 def held(state: str, host: str) -> bool:
-    """The merge waits: a host that is known to keep the owner's clicks has not this one, one says
-    itself that a program sent it, or none knows the conversation."""
-    return state in (PROGRAM, UNKNOWN) or state == MISSING and host in HOLDS
+    """The merge waits: a host that is known to keep the owner's clicks has not this one, or not
+    yet, one says itself that a program sent it, or none knows the conversation."""
+    return state in (PROGRAM, UNKNOWN, PENDING) or state == MISSING and host in HOLDS
 
 
 def doubt(root: Path | str, entry: Mapping[str, Any]) -> tuple[str, str]:
@@ -387,7 +390,7 @@ def doubt(root: Path | str, entry: Mapping[str, Any]) -> tuple[str, str]:
                 messagelog.events(root, str(one.get("digest") or ""))
         seen = [s for s in (_said(root, n) for n in names) if s[0]]
         if seen and all(s[0] != FOUND for s in seen):
-            worst = next((s for state in (PROGRAM, UNKNOWN, MISSING) for s in seen
+            worst = next((s for state in (PROGRAM, UNKNOWN, MISSING, PENDING) for s in seen
                           if s[0] == state), None)
             if worst is not None and held(*worst):
                 return worst
