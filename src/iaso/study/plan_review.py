@@ -205,13 +205,22 @@ def ended(loop_path: Path, agent: str, transcript: bytes) -> None:
 
 
 def read_by(loop_path: Path, revision: str) -> str | None:
-    """The subagent seen reading ``revision``, "" when none was; None where the host tells iaso
-    nothing of its subagents. It stops a shortcut, an answer the loop's agent wrote itself, and not
-    an agent that forges this file too."""
+    """The subagent seen reading ``revision``, "" when none was; None where iaso can't see one: the
+    host tells it nothing of its subagents, or its hooks don't run in this session (an older plugin
+    is still loaded), as the turn its prompt hook writes says. It stops a shortcut, an answer the
+    loop's agent wrote itself, and not an agent that forges this file too."""
     held = files.read_json(_readers(loop_path))
     if isinstance(held, Mapping) and held.get(revision):
         return str(held[revision])
-    return "" if os.environ.get("CLAUDE_CODE_SESSION_ID") else None
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if not session:
+        return None
+    from iaso.awareness.gitfiles import worktrees
+
+    here = loop_path.parents[4]
+    turns = (files.read_json(files.session_dir(root, session) / "turn.json")
+             for root in (here, *(tree.path for tree in worktrees(here))))
+    return "" if any(isinstance(t, dict) and t.get("sees_subagents") for t in turns) else None
 
 
 def found(loop_path: Path, revision: str, findings: list[dict[str, str]],

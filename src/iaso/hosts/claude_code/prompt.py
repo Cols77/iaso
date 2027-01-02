@@ -123,7 +123,9 @@ def log_prompt(ctx: HookContext, text: str, origin: str = "") -> str:
     asked = previous.get("asked") if isinstance(previous, dict) else None
     # turn_id: what makes a per_turn line new (iaso.present.delta), even when two turns
     # start within one clock tick
+    # sees_subagents: the hooks of this version run here, so the plan gate can ask for a reviewer
     write_json_atomic(turn_path, {"turn_start": time.time(), "turn_id": os.urandom(8).hex(),
+                                  "sees_subagents": True,
                                   "prompt_digest": digest,
                                   "asked": asked if isinstance(asked, dict) else {}})
     return digest
