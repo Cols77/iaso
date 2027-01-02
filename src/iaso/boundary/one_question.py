@@ -58,10 +58,18 @@ def _gap(verdict: Mapping[str, Any]) -> str | None:
     return "; ".join(f"{how}: {', '.join(guards)}" for how, guards in found.items())
 
 
+def of_others(index: Mapping[str, Any], record: Any) -> list[str]:
+    """What the record says it replaces or settles: the yes covers it too (SR-747)."""
+    said = {"supersedes": "replaces", "decides": "settles"}
+    return [f"{said[link.kind]} " + (" ".join(index[to].title.split()) if to in index else to)
+            for link in record.links if link.kind in said and (to := link.target.record)]
+
+
 def _sort(core: Any, ids: Iterable[str]) -> tuple[list[str], list[str], list[tuple[str, str]]]:
     """``ids`` as the question's rows, those the judge has not read as they are now, and those
     left out, each with why."""
     from iaso.awareness.answer import early_decisions
+    from iaso.confirm import added_links
     from iaso.query import superseded_ids
 
     index = core.index()
@@ -83,13 +91,14 @@ def _sort(core: Any, ids: Iterable[str]) -> tuple[list[str], list[str], list[tup
             out.append((title, "a newer one replaced it"))
         elif i in clash:
             out.append((title, "it waits on a choice between two versions"))
-        elif verdict is None:
+        elif verdict is None or added_links(core, record, verdict):
             unread.append(i)
         elif (gap := _gap(verdict)) is None:
             out.append((title, "the judge did not find that it matches the owner's words"))
         else:
             text = " ".join(str(record.fields.get("statement") or "").split())
-            rows.append(f"- {title} [{_code(i, record.hash)}]" + (f": {gap}" if gap else "")
+            beside = "; ".join([*of_others(index, record), *([gap] if gap else [])])
+            rows.append(f"- {title} [{_code(i, record.hash)}]" + (f": {beside}" if beside else "")
                         + (f"\n  {text}" if text else ""))
     return rows, unread, out
 

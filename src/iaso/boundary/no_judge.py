@@ -76,13 +76,11 @@ def _in_full(core: Any, record_id: str) -> str:
     lines = [line for key, value in record.fields.items() if key not in {*UNHASHED, "id", "title"}
              for line in _field(str(key), value)]
     lines += record.body.splitlines()
-    later = [f"replaces {index[i].title if i in index else i}" for link in record.links
-             if link.kind == "supersedes" and (i := link.target.record)]
-    if record.kind == "requirement":
-        later.append("checked by: " + str((record.fields.get("proof") or {}).get("plan")
-                                          or "no proof is named"))
-    # not in the hash, so the yes does not hold them
-    lines += [f"{line} (this line may change later without your yes)" for line in later]
+    lines += one_question.of_others(index, record)
+    if record.kind == "requirement":    # a proof plan may change later: the yes does not hold it
+        lines.append("checked by: " + str((record.fields.get("proof") or {}).get("plan")
+                                          or "no proof is named")
+                     + " (this line may change later without your yes)")
     if _unseen(" ".join([record.title, *lines, *map(str, _texts(record.fields))])):
         return ""
     return "\n".join([f"- {' '.join(record.title.split())} ({record_id}) "
