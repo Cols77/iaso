@@ -176,6 +176,8 @@ def _unapproved_sets(core: Any, base: str, paths: Sequence[str]) -> list[dict[st
     from iaso.capture.spec import escalated_sets, members
     from iaso.ids.collision import same_record
     from iaso.merge import GitError, _git
+    from iaso.model import RecordError, parse_record
+    from iaso.trace import record_links
 
     index = core.index()
     changed = set(paths)
@@ -190,11 +192,25 @@ def _unapproved_sets(core: Any, base: str, paths: Sequence[str]) -> list[dict[st
             return True     # not there before: added
         return not same_record(before, (Path(core.root) / path).read_text(encoding="utf-8"))
 
+    def said(record: Any, link: Any) -> bool:
+        """Whether that link counts: it stood at ``base``, or an approval notes it. Else an agent
+        could add to an approved record that it replaces another, and free that one."""
+        if record.path not in changed:
+            return True
+        try:
+            before = parse_record(_git(core, "show", f"{base}:{record.path}"), record.path)
+        except (GitError, OSError, RecordError):
+            return True     # new: it counts once it is approved
+        name = f"{link.kind} {link.target.record}"
+        return name in record_links(before) or _set_confirmed(core, [record.id], name)
+
     by: dict[str, list[str]] = {}
+    unsaid: dict[str, list[str]] = {}
     for record in index.values():
         for link in record.links:
             if link.kind == "supersedes" and link.target.record:
-                by.setdefault(link.target.record, []).append(record.id)
+                (by if said(record, link) else unsaid).setdefault(
+                    link.target.record, []).append(record.id)
 
     def approved(record_id: str, seen: tuple[str, ...] = ()) -> bool:
         if _set_confirmed(core, [record_id]):
@@ -208,16 +224,21 @@ def _unapproved_sets(core: Any, base: str, paths: Sequence[str]) -> list[dict[st
         current = list(dict.fromkeys([*members(core, anchor), *linked_members]))
         # each member on its own approval: the judge approves them one by one (SR-248 EX-10)
         whole = reworded(anchor)
-        waiting = [m for m in current if (whole or reworded(m)) and not approved(m)]
+        # what the landing waits for is a new reading of the record that now says it replaces m
+        waiting = list(dict.fromkeys(
+            i for m in current if (whole or reworded(m)) and not approved(m)
+            for i in [r for r in unsaid.get(m, ()) if approved(r)] or [m]))
         if waiting:
             out.append({"set": anchor, "title": index[anchor].title, "waiting": waiting})
     return out
 
 
-def _set_confirmed(core: Any, members: Sequence[str]) -> bool:
+def _set_confirmed(core: Any, members: Sequence[str], noting: str = "") -> bool:
     """Whether a valid approval, not revoked since, pins every member's current hash (an
-    approval a renumber carried pins the renumbered member: R17)."""
-    from iaso.confirm import checked, pinned_through_renumbers
+    approval a renumber carried pins the renumbered member: R17) and notes each link to another
+    record it has now. ``noting``: a link it must note, which one from before they were noted
+    does not."""
+    from iaso.confirm import added_links, checked, pinned_through_renumbers
 
     index = core.index()
     want = {m: index[m].hash for m in members if m in index}
@@ -228,7 +249,10 @@ def _set_confirmed(core: Any, members: Sequence[str]) -> bool:
     for entry, problem, items in pinned_through_renumbers(core, pairs):
         if problem is not None:
             continue
-        pinned = {str(r.get("id")): str(r.get("hash")) for r in items}
+        pinned = {str(r.get("id")): str(r.get("hash")) for r in items
+                  if entry.kind != "approval" or not (r.get("id") in want and added_links(
+                      core, index[str(r["id"])], r)) and (
+                          not noting or isinstance(r.get("links"), list))}
         if entry.kind == "approval" and all(pinned.get(m) == h for m, h in want.items()):
             confirmed = True
         elif entry.kind == "revocation" and any(pinned.get(m) == h for m, h in want.items()):
@@ -365,6 +389,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     changes and trailers, the commits it brought (their proofs) and the log entries it
     changed; when every commit of the range landed that way, full verification is not
     pending: nothing pushed awaits the suite."""
+    from iaso import unread
     from iaso.boundary.fidelity import decider_scores, fidelity_rows, repinned_unjudged
     from iaso.boundary.fullrun import full_run, record_merge_evidence
     from iaso.boundary.gates import claims_gate, link_rows, stale_fix
@@ -426,7 +451,8 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
 
     problems, base_digests = log_integrity(
         core, base, only=None if coverage is None else set(paths))
-    integrity = list(problems) + _validation_errors(core)
+    integrity = list(problems) + _validation_errors(core) + [
+        f"{VALIDATE_HOLD}{line}" for line in unread.added(core, fork, paths)]
     loose = [f"{UNTRACED_HOLD}{p}: no requirement owns it and no intent loop closed "
              "this branch; record a requirement linked implemented_by it"
              for p in untraced] if (into_default or preview) and _untraced_holds(

@@ -39,11 +39,13 @@ from typing import Any
 
 from iaso import guards, levels
 from iaso.approvals import approval_items
+from iaso.confirm import added_links
 from iaso.contracts import Applied, Job
 from iaso.guards import NORMAL_GUARDS
 from iaso.judgment.verdict import BY
 from iaso.paths import state_dir
 from iaso.present import owner_text
+from iaso.trace import record_links
 from iaso.understand import backlog, evidence, files, premise
 from iaso.understand import verdict as verdict_cascade
 from iaso.understand import words as wording
@@ -175,11 +177,20 @@ def entry_for(core: Any, record: Any, statuses: Mapping[str, Any],
     if unclear := premise.unclear_on(core, record, given.get("answers") or ()):
         given["unclear"] = unclear
     return {"id": record.id, "hash": record.hash, "kind": record.kind,
-            "text": text,
+            "text": text + _said_of_others(record, index), "links": record_links(record),
             "assumptions": _items(record.fields.get("assumptions")),
             "guards": list(NORMAL_GUARDS),     # SR-496: the list a new path is read against
             "premise": given,
             "related": _related(core, record, index, statuses)}
+
+
+def _said_of_others(record: Any, index: Mapping[str, Any]) -> str:
+    """What the record says it replaces or settles, which its own text does not show."""
+    said = {"supersedes": "It replaces", "decides": "It settles"}
+    return "".join(
+        f"\n{said[link.kind]} {link.target.record}: "
+        f"{_clip(record_text(index[link.target.record]), 300)}" for link in record.links
+        if link.kind in said and link.target.record in index)
 
 
 def left_to_iaso(core: Any) -> list[Mapping[str, Any]]:
@@ -1974,6 +1985,7 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
         record = index.get(item["id"])
         payload = {"job": job.id, "id": item["id"], "hash": item["hash"], "verdict": verdict,
                    "beyond": beyond, "contradicts": contradicts,
+                   **({"links": item["links"]} if "links" in item else {}),
                    "score": confidence if verdict == "supported" else 0,
                    "model": str(raw.get("model") or model), "premise_digest": digest}
         payload.update({k: bool(raw[k]) for k in ("clear", "answer_corrects") if k in raw})
@@ -2001,7 +2013,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                 payload.update(premise="quote-only", premise_reason=reason)   # SR-248 EX-6
         if raw.get("by") in BY:  # SR-182: who answered; a verdict with none names nobody
             payload.update(by=raw["by"], judge=str(raw.get("judge") or ""))
-        current = record is not None and record.hash == item["hash"]
+        current = record is not None and record.hash == item["hash"] \
+            and not added_links(core, record, item)
         cited = [str(a["digest"]) for a in given.get("answers") or ()
                  if isinstance(a, Mapping) and a.get("digest")]   # the answers it was shown
         if cited:                       # judged after a question round, on these answers

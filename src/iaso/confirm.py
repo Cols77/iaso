@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 from iaso.contracts import LogEntry, Record, RecordStatus
 from iaso.log import entry_digest
 from iaso.normalize import sha256_text
+from iaso.trace import record_links
 
 if TYPE_CHECKING:
     from iaso.api import Core
@@ -521,6 +522,30 @@ def changed_tests(states: Iterable[Any], pinned: Mapping[str, set[str]]) -> tupl
     return tuple(out)
 
 
+def added_links(core: Any, record: Record, item: Mapping[str, Any]) -> list[str]:
+    """SR-747: the links to other records ``record`` got since ``item`` (an approval's or a
+    verdict's, which notes them) was written. None for one from before they were noted: the merge
+    check compares those with the base (``report._unapproved_sets``)."""
+    noted = item.get("links")
+    if not isinstance(noted, list):
+        return []
+    added = set(record_links(record)) - set(map(str, noted))
+    if added and any(e.kind == "renumber" for e in confirm_events(core)):
+        from iaso.ids.aliases import _mapping, entries
+
+        for entry in entries(core):     # the same link, to a record that got another number
+            new = _mapping(entry.payload)
+            noted = [*noted, *(f"{kind} {new[to]}" for kind, _, to in (
+                str(n).partition(" ") for n in noted) if to in new)]
+        added -= set(map(str, noted))
+    return sorted(added)
+
+
+def _item_of(payload: Mapping[str, Any], ids: Collection[str]) -> Mapping[str, Any]:
+    return next((r for r in payload.get("records") or ()
+                 if isinstance(r, Mapping) and r.get("id") in ids), {})
+
+
 def confirmation_of(record: Record,
                     approvals: Sequence[tuple[str, str]]) -> tuple[str, str | None]:
     if not approvals:
@@ -563,6 +588,9 @@ def statuses(core: Core, ids: Iterable[str] | None = None) -> dict[str, RecordSt
         record = index[record_id]
         confirmation, by = confirmation_of(record, approvals.get(record_id, []))
         latest = standing.get(record_id)
+        if confirmation == "confirmed" and latest and added_links(core, record, _item_of(
+                latest[-1][2].payload, (record_id, carried.get(record_id, record_id)))):
+            confirmation = "unconfirmed-edit"
         self_recorded = bool(confirmation != "proposed" and latest
                              and is_self_recorded(latest[-1][2].payload))
         record_states = tuple(by_record.get(record_id, ()))

@@ -68,6 +68,12 @@ def owning_ends(record: Any) -> list[str]:
     return sorted({e for e in (owning_end(link) for link in record.links) if e})
 
 
+def record_links(record: Any) -> list[str]:
+    """What ``record`` says of other records, as an approval notes it ("supersedes SR-011")."""
+    return sorted({f"{link.kind} {link.target.record}" for link in record.links
+                   if link.target.record})
+
+
 def owned_paths(core: Any) -> set[str]:
     """Every path a requirement's ``implemented_by`` or ``verified_by`` end names."""
     out: set[str] = set()
