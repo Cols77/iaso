@@ -114,7 +114,8 @@ def test_an_example_in_the_owners_words_is_asked_about(core, second) -> None:
     rewrite(now, now.index()["SR-001"], {"examples": [{**_example(core), "quote": "a thing"}]})
     before = _example(core)
     line = _check(core, Refuses())
-    assert "in the owner's words" in line and _example(core) == before
+    assert "in the owner's words" in line and "ask nothing of your own about it" in line
+    assert _example(core) == before
     (asked,) = questions.open_(core.root)
     assert "a thing that is ready" in asked["question"] and "in your words" in asked["question"]
     assert "no program can meet it" in asked["options"][0]["description"]

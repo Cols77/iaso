@@ -110,8 +110,10 @@ def correct(core: Any, said: Mapping[str, str]) -> str:
             [("Yes, change it", "the example gets the new wording and is checked again."),
              ("No, keep it", "the example stays as it is and the work has to meet it.")],
             why="as it reads, no program can meet it")
-        return (f"{at}. It is in the owner's words, so iaso asks them about: {now}. After their "
-                "yes, write that wording with iaso capture and run the check again")
+        return (f"{at}. It is in the owner's words: iaso puts its question to them when your turn "
+                "ends, so change nothing and ask nothing of your own about it. After their yes, "
+                f"write this wording into that one example (updates in iaso capture): {now}. "
+                "Then run the check again")
     example.update({k: said[k] for k in PARTS}, by="evaluator")
     rewrite(core, record, {"examples": examples})
     return (f"{at}. iaso corrected that example, leave its wording: {now}. Run the check again; "
