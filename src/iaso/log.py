@@ -74,6 +74,7 @@ SHARED_KINDS = frozenset({
     "rejection",          # DEC-598: the owner's "no", with only the digests of their words
     "proof-confirmed",    # DEC-116: the owner's yes to a proof (the outcome, not their words)
     "proof-verified", "proof-not-verified", "proof-overruled",  # SR-397: outcomes only
+    "example-settled",    # SR-727: a yes of the owner that was used (no words of theirs)
     "proof-unchecked",    # SR-472: could not check, so a guided check may be offered
     # SR-341: a sandbox limit shown real, and the owner's yes to landing it unseen
     "proof-limit-confirmed", "proof-sandbox-allowed",
