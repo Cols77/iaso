@@ -90,6 +90,7 @@ PRESETS: dict[str, dict[str, str]] = {
     "trial": {**_HINTS_ONLY, "merge.contradiction": OFF},
     "off": {"*": OFF},
 }
+PRESETS["clarify"] = {**PRESETS["landing"], "ask.problem": BLOCK}
 # the names of a settings text that are no check: how it is made, not how one bites
 SETTINGS = ("preset", "models", "snapshot", "recipe")
 # what one loop's levels never relax: a merge concerns every session, and the owner's word is
@@ -553,8 +554,11 @@ def notice(root: Path | str) -> str:
     return ("iaso: checks only warn here (iaso levels lists them): when the request and something "
             "the owner decided earlier can't both hold as they are written, and the request "
             "doesn't say which counts, ask the owner one question before you build; don't choose "
-            "or make the exception yourself. Otherwise ask nothing iaso does not print as a "
-            "question: decide yourself and note the choice in one line of your reply")
+            "or make the exception yourself. "
+            + ("Beside the opening questions about the problem, ask"
+               if level("ask.problem", root) == BLOCK else "Otherwise ask")
+            + " nothing iaso does not print as a question: decide yourself and note the choice in "
+            "one line of your reply")
 
 
 def asked(lines: Iterable[str], models: str = "") -> dict[str, str]:

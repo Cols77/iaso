@@ -183,7 +183,7 @@ def test_every_host_tells_the_agent_to_decide_by_itself_where_nothing_asks(
         on_codex: Path, real_plugin, capsys: pytest.CaptureFixture[str], host: str,
         asked: str) -> None:
     """The line Claude Code prints at session start: the hosts share that handler."""
-    machine(f"ask.judge: {asked}")
+    machine(f"ask.judge: {asked}", "ask.problem: warn")     # opening questions: test_profile
     if host == "codex":
         out = _installed_hook(on_codex, "SessionStart", "", {}, source="startup")
         said = out.get("hookSpecificOutput", {}).get("additionalContext", "")

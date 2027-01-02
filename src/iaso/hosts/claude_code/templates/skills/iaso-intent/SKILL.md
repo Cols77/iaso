@@ -30,9 +30,9 @@ that it proves; never a bare `python app.py`.
 
 Open: `{iaso} intent open --wait` on the owner's words. It first gives one question, how
 strictly iaso checks this loop; recommend an answer from the models you plan to use, with
-`--profile <trial|landing|full, or a recipe of theirs> --why <reason>`, ask it alone and as
-printed, then open again. A step their recipe skips is not done, and is reported as skipped,
-never as passed.
+`--profile <trial|landing|clarify|full, or a recipe of theirs> --why <reason>`, ask it alone
+and as printed, then open again. A step their recipe skips is not done, and is reported as
+skipped, never as passed.
 It drafts the candidates (what will be done, what won't, assumptions labelled) and says which
 check it ran; act on that answer as iaso-clarify does (ready, ask, a choice question, couldn't
 check, waiting).
@@ -58,12 +58,13 @@ Stage A, clarify and integrate, until `{iaso} intent gate clarify` passes:
   says (its references/exploring.md); a labelled assumption is recorded with
   `{iaso} decide --question Q --chosen <it> --alt B --recommend <it>`; what the owner's answer
   settled, with `--answer <source>` too, else the judge never sees that answer.
-- The problem comes first, one question per question-tool call, even when the request repeats
-  an earlier record (ask that after): who it is for, the situation, what hurts, what success
-  looks like, what is out of scope, all five before any detail. Write down only what the owner
-  said; the gate names a topic left out or filled in by you. Where `{iaso} intent open` says
-  the owner is not asked, work them out from their words instead and write down what you
-  assumed.
+- The problem comes first: who it is for, the situation, what hurts, what success looks like,
+  what is out of scope. `{iaso} intent open` said how, and `{iaso} intent status` says it
+  again. The owner is not asked: work all five out from their words and write down what you
+  assumed. To ask in one call: ask once, only what their words leave open. Neither: ask all
+  five before any detail, one question per question-tool call, even when the request repeats
+  an earlier record (ask that after); write down only what the owner said, as the gate names
+  a topic left out or filled in by you.
 - The project's words: read the titles in `.iaso/concepts/`. A project word of the request that
   has no note there, or is meant otherwise than its note says: ask which meaning holds, and
   right after the answer write or correct `.iaso/concepts/<word>.md` (the format is under

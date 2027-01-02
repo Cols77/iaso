@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import subprocess
@@ -54,13 +55,45 @@ def test_the_loop_asks_once_with_the_recommended_one_first(
     (question,) = asked["questions"]
     assert WORDS[:40] in question["question"]
     assert [o["label"] for o in question["options"]] == [
-        "Stop only at the merge (Recommended)", "Every check stops", "Hints only"]
+        "Stop only at the merge (Recommended)", "Every check stops", "Hints only",
+        "Quick questions and stop at the merge"]
     assert "Recommended: Opus builds it." in question["options"][0]["description"]
     assert incomplete_question(asked) == ""
     worker.run_once(open_core(repo), SESSION)
     assert _run(repo, "open", "--wait", "--timeout", "5") == 0      # answered or not
     out = capsys.readouterr().out
     assert "How strictly" not in out and "intent loop open" in out
+
+
+@pytest.mark.sr("SR-630")
+def test_quick_questions_are_asked_once_and_then_only_the_merge_stops(
+        opened: tuple, hook_input: Any, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    from iaso.hosts.claude_code import pretool
+    from iaso.understand import cmd_clarify
+
+    repo, path, asked = opened
+    option = {"label": "Yes", "description": "It does."}
+    two = {"questions": [{"question": q, "options": [option, {**option, "label": "No"}]}
+                         for q in ("Who is it for?", "What hurts?")]}
+    ready = cmd_clarify.Outcome("ready", files.read_json(path)["digest"], [cmd_clarify.READY])
+    for label, told, notice in (
+            ("Quick questions and stop at the merge", "in ONE question-tool call", "Beside the"),
+            ("Stop only at the merge", "The owner is not asked", "Otherwise ask nothing")):
+        _answer(repo, hook_input, asked, label)
+        monkeypatch.setattr(levels, "LOOP_SESSION", SESSION)
+        got = " ".join(cmd_intent.ready_in_loop(repo, SESSION, ready).lines)
+        assert told in got and "one question per call" not in got
+        assert notice in levels.notice(repo)
+        capsys.readouterr()
+        assert cmd_intent.cmd_status(open_core(repo), argparse.Namespace(
+            session=SESSION, as_json=False)) == 0
+        assert told in capsys.readouterr().out      # an agent that goes on with the loop hears it
+        denied = str(pretool.decide(str(repo), SESSION, "AskUserQuestion", two))
+        assert "one per call" not in denied
+        assert levels.stop("gate.sketch", "no sketch", repo) == ""
+        assert profile.PROFILES[files.read_json(path)["levels"]["preset"]][0] == label
+    assert levels.PRESETS["clarify"]["merge.*"] == levels.BLOCK
 
 
 def test_nobody_there_means_no_question(

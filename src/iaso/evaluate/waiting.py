@@ -26,12 +26,14 @@ from iaso.paths import state_dir
 from iaso.progress import elapsed_text
 from iaso.understand import files
 
-LIMIT_S = 100.0     # a host's shell tool ends a command after two minutes by default
+LIMIT_S = 60.0      # a host's shell tool ends a call after two minutes by default, and agents put
+#                     another command (a commit) in the same call
 BEAT_S = 5.0
 SILENT_S = 30.0     # not touched for so long while it was watched: ended
 POLL_S = 0.5
 OLD_S = 86400.0     # an answer nobody read for a day is not worth giving
-RUNNING = ("iaso: still running: the check of {ids}. Run the same command again: it goes on with "
+RUNNING = ("iaso: still running: the check of {ids}. Run the same command again, alone in its "
+           "call, not in the background and not in a loop: it waits by itself, goes on with "
            "this check and starts no other")
 DIED = ("iaso: the check of {ids} ended without a verdict (it was stopped or it crashed{why}). "
         "Run the same command again: it starts a new one")

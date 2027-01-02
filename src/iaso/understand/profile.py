@@ -24,6 +24,11 @@ PROFILES = {
     "landing": ("Stop only at the merge", "The agent works on hints alone and iaso asks you "
                 "nothing: the agent works out the problem itself. The merge still stops on failing "
                 "tests, missing proof or requirements nobody approved."),
+    "clarify": ("Quick questions and stop at the merge", "The agent first asks you, once "
+                "and together, what your request leaves open about the problem: who it is for, "
+                "what hurts, what success looks like. After that it works on hints alone. The "
+                "merge still stops on failing tests, missing proof or requirements nobody "
+                "approved."),
     "full": ("Every check stops", "Edits, each step and the merge stop until their checks pass, "
              "and iaso's judge asks you what it doubts. The agent first asks you about the "
              "problem: who it is for, what hurts, what success looks like. The strictest and the "
