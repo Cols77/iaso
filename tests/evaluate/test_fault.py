@@ -70,8 +70,9 @@ def test_an_example_no_code_can_meet_is_corrected_once_by_iaso(core, second) -> 
     assert owed["id"] == "SR-001"
     # the same example again: the code is at fault, and this is the builder's first try
     line = _check(core, Refuses(given="nothing at all"))
-    assert "at fault: the code (the evaluator held SR-001 EX-1 at fault, but it was " \
-        "corrected once already); fix it" in line and _example(core)["given"] == FAULT["given"]
+    assert "at fault: the code (the evaluator held SR-001 EX-1 at fault, but that was " \
+        "said once already" in line and "; fix it" in line
+    assert _example(core)["given"] == FAULT["given"]
     assert len(second.asked) == 1
     assert "still not verified after the retry" in _check(core, Refuses())
 
@@ -116,6 +117,9 @@ def test_an_example_in_the_owners_words_is_asked_about(core, second) -> None:
     assert "in the owner's words" in line and _example(core) == before
     (asked,) = questions.open_(core.root)
     assert "a thing that is ready" in asked["question"] and "in your words" in asked["question"]
+    assert "no program can meet it" in asked["options"][0]["description"]
+    assert "said once already" in _check(core, Refuses())       # checked again before the answer
+    assert _example(core) == before and len(questions.open_(core.root)) == 1
 
 
 def test_the_fault_comes_back_from_the_cloud_and_an_older_machine_names_none() -> None:

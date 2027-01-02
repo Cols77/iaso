@@ -54,7 +54,8 @@ def found(core: Any, verdict: Any, members: Collection[str]) -> tuple[dict[str, 
     record = core.index().get(said["requirement"])
     if record is None or all(e.id != said["example"] for e in record.examples):
         return {}, ""
-    against = "it was corrected once already" if any(
+    against = ("that was said once already, so its wording stands unless the owner changes "
+               "it") if any(
         e.kind == NOT_VERIFIED and e.payload.get("example") == name(said)
         for e in core.events()) else _against(core, record, said, verdict.summary)
     return ({}, f"the evaluator held {name(said)} at fault, but {against}") if against \
@@ -107,7 +108,8 @@ def correct(core: Any, said: Mapping[str, str]) -> str:
             f"{example['given']}; when {example['when']}; then {example['then']}. May it "
             f"become: {now}? The reason: {said['why']}", record.id, "Example",
             [("Yes, change it", "the example gets the new wording and is checked again."),
-             ("No, keep it", "the example stays as it is and the work has to meet it.")])
+             ("No, keep it", "the example stays as it is and the work has to meet it.")],
+            why="as it reads, no program can meet it")
         return (f"{at}. It is in the owner's words, so iaso asks them about: {now}. After their "
                 "yes, write that wording with iaso capture and run the check again")
     example.update({k: said[k] for k in PARTS}, by="evaluator")
