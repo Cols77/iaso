@@ -199,6 +199,41 @@ def _serves(ctx: HookContext, root: Path, rel: str, core: object) -> list[str]:
     return out
 
 
+def _shell_root(root: Path, data: Mapping[str, Any]) -> Path | None:
+    """The adopted checkout a shell command runs in, its leading ``cd`` followed."""
+    command = str((data.get("tool_input") or {}).get("command") or "")
+    moved = re.match(r"\s*cd\s+(?:--\s+)?(\"[^\"$]+\"|'[^']+'|[^\s;&|$]+)\s*(?:&&|;|\n)", command)
+    return _iaso_root(Path(str(data.get("cwd") or root)) / Path(
+        moved.group(1).strip("\"'") if moved else ".").expanduser())
+
+
+def loop_elsewhere(root: Path, session: str, data: Mapping[str, Any]) -> list[str]:
+    """Said once per session and work copy, before a call there: the session's loop is still open
+    in main's checkout (``cmd_intent.left_in_main``). A hint: the work may be another request's."""
+    from iaso import stale
+    from iaso.awareness import gitfiles
+    from iaso.hosts.claude_code.hookio import safe_session_id
+
+    told = data.get("tool_input") or {}
+    path = str(told.get("file_path") or told.get("notebook_path") or "")
+    top = _iaso_root((Path(str(data.get("cwd") or root)) / path).parent) if path \
+        else _shell_root(root, data)
+    if top is None or not (top / ".git").is_file() or data.get("agent_id") \
+            or "intent adopt" in str(told.get("command") or ""):
+        return []
+    common, sid = gitfiles.common_dir(top), safe_session_id(session)
+    if common is None or not any(
+            stale.session_path(common.parent, sid).glob("intent/*.json")):
+        return []       # the usual case, before anything slow is loaded
+    from iaso.understand.cmd_intent import left_in_main
+
+    said = left_in_main(top, sid)
+    if not said or stale.was_told(common.parent, sid, f"loop:{top}", said):
+        return []
+    stale.mark_told(common.parent, sid, {f"loop:{top}": said})
+    return [said]
+
+
 def after_shell(root: Path, session: str, data: Mapping[str, Any]) -> list[str]:
     """SR-374 EX-3 for files a shell command wrote, which no hook after an edit sees: said
     before the next shell command that starts iaso anyway (one that may write, or git), so it
@@ -210,11 +245,7 @@ def after_shell(root: Path, session: str, data: Mapping[str, Any]) -> list[str]:
     from iaso.hosts.claude_code.hookio import safe_session_id
     from iaso.mergedriver.driver import git_operation
 
-    command = str((data.get("tool_input") or {}).get("command") or "")
-    moved = re.match(r"\s*cd\s+(?:--\s+)?(\"[^\"$]+\"|'[^']+'|[^\s;&|$]+)\s*(?:&&|;|\n)", command)
-    here = Path(str(data.get("cwd") or root)) / Path(
-        moved.group(1).strip("\"'") if moved else ".").expanduser()
-    top = _iaso_root(here)
+    top = _shell_root(root, data)
     if top is None:
         return []
 
