@@ -161,7 +161,7 @@ def run_manim(scene: Path, media: Path) -> Path:
     """Render the scene with Manim Community (no LaTeX, no OpenGL); the mp4 it made."""
     if importlib.util.find_spec("manim") is None:    # SR-380: Manim is the optional extra
         raise RuntimeError("video studies need Manim: install iaso[video]")
-    done = subprocess.run([sys.executable, "-m", "manim", "-ql", "--disable_caching",
+    done = subprocess.run([sys.executable, "-P", "-m", "manim", "-ql", "--disable_caching",
                            "--media_dir", str(media), str(scene)],
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
                           # Manim imports the scene from .iaso/studies/: no __pycache__ there

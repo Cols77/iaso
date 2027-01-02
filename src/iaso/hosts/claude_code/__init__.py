@@ -52,7 +52,7 @@ def login_args(env: dict[str, str]) -> list[str]:
     code = (f"import sys; sys.path.insert(0, {package!r}); from iaso.judgment.decider import "
             f"_env_file_key; sys.stdout.write(_env_file_key(None, {name!r}) or '')")
     join = subprocess.list2cmdline if sys.platform == "win32" else shlex.join
-    return ["--settings", json.dumps({"apiKeyHelper": join([sys.executable, "-c", code])})]
+    return ["--settings", json.dumps({"apiKeyHelper": join([sys.executable, "-P", "-c", code])})]
 
 
 def claude_missing(path: str | None = None) -> str:
