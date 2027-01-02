@@ -33,10 +33,12 @@ def _put(path: Path, data: Any) -> None:
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
-@pytest.fixture(autouse=True)
-def read_before(five: Any) -> None:
-    """The hook has noted a message's reading here before, as in any project in use."""
-    (five.paths.owner_store() / "reads").mkdir(parents=True)
+@pytest.fixture(autouse=True, params=["used before", "a first message"])
+def read_before(five: Any, request: pytest.FixtureRequest) -> None:
+    """Whether the hook has noted a message's reading here before. The evaluator, 2027-01-02: with
+    no note of any message yet, a forged job was taken at its word."""
+    if request.param == "used before":
+        (five.paths.owner_store() / "reads").mkdir(parents=True)
 
 
 def test_attempt_a_hand_written_wording_answers_no_judge_question(

@@ -544,7 +544,8 @@ NO_READER = [
     "iaso: the plan gate does not pass: an answer is there, and iaso saw no subagent that read "
     "this plan. Start design-brief-reviewer, as review-plan says, and let it save its own answer.",
     "  One did read it? Nothing has to be reviewed again: send that same subagent one line, \"say "
-    "done\", and run this gate again once it ended. iaso looks at each subagent as it ends."]
+    "done\", and run this gate again once it ended. iaso looks at each subagent as it ends, and at "
+    "what it opened: one that never opened its task has to open both files first."]
 
 
 def _to_a_review(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> str:
