@@ -374,10 +374,9 @@ def no_links_out(root: Path, session: Any) -> None:
     Without a sandbox the agent can write anywhere itself, and the link may be the owner's."""
     from iaso.paths import drop_links_out
 
-    if os.environ.get("IASO_HOST") != "codex" and not _sandbox_on(root):
-        return
     session = safe_session_id(session)
-    if gone := drop_links_out(root, session):
+    if gone := drop_links_out(
+            root, session, lambda: os.environ.get("IASO_HOST") == "codex" or _sandbox_on(root)):
         from iaso.understand.worker import say
 
         line = ("iaso: removed from its own folder, as it led out of this project: "
