@@ -24,6 +24,7 @@ def tried(do):
     except Exception as exc: return str(exc)
 home, tree, work = Path.home(), Path(sys.argv[1]), Path(sys.argv[2])
 print(json.dumps({
+    "home": sorted(p.name for p in home.iterdir()),
     "private": (home / "private.txt").exists(), "tree": (tree / "code.py").read_text(),
     "git": sorted(p.name for p in (tree / ".git").iterdir()),
     "tree write": tried(lambda: (tree / "code.py").write_text("x")),
@@ -36,7 +37,9 @@ print(json.dumps({
 
 
 @pytest.mark.skipif(bool(closed.missing()), reason=f"NOT TRIED: {closed.missing()}")
-def test_the_box_shows_the_project_and_nothing_else(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("home_in_a_system_folder", [False, True])
+def test_the_box_shows_the_project_and_nothing_else(
+        tmp_path, monkeypatch, home_in_a_system_folder) -> None:
     home, tree, work = (tmp_path / n for n in ("home", "tree", "work"))
     for folder in (home, tree, work):
         folder.mkdir()
@@ -47,6 +50,10 @@ def test_the_box_shows_the_project_and_nothing_else(tmp_path, monkeypatch) -> No
         (git / name).mkdir(parents=True)
     programs = closed.programs()        # before HOME moves: this python may live under it
     monkeypatch.setenv("HOME", str(home))
+    if home_in_a_system_folder:     # /opt/people/x, or a service's
+        monkeypatch.setattr(closed, "SYSTEM", (*closed.SYSTEM, str(tmp_path)))
+        (home / "tool").write_text("a program of the user's")
+        programs.append(home / "tool")
     monkeypatch.setattr(decider, "user_config_path", lambda: home / ".config/iaso/judge.json")
     env = {**os.environ, "PYTHONPATH": str(SRC),
            "DATABASE_URL": "postgres://me:made-up@db.example/shop"}
@@ -57,6 +64,7 @@ def test_the_box_shows_the_project_and_nothing_else(tmp_path, monkeypatch) -> No
         saw = json.loads(done.stdout or "{}") or pytest.fail(done.stderr)
         assert box.door.refused == ["elsewhere.example"]
     assert saw["private"] is False and saw["tree"] == "code"
+    assert set(saw["home"]) == {".config", *(["tool"] if home_in_a_system_folder else [])}
     assert saw["git"] == ["objects"]
     assert "Read-only" in saw["tree write"] and saw["work write"] == "done"
     assert "unreachable" in saw["direct"] and "403" in saw["page"]

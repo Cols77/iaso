@@ -108,6 +108,10 @@ def hosts(env: Mapping[str, str], *urls: str) -> set[str]:
             "auth.openai.com"} | {h for u in named if u and (h := urlsplit(u).hostname)}
 
 
+def _in(path: Path | str, *folders: Path | str) -> bool:
+    return os.path.normpath(path).startswith(tuple(f"{f}/" for f in folders))
+
+
 class Door:
     """A CONNECT proxy on a socket file that opens only to ``allowed``, port 443."""
 
@@ -184,8 +188,8 @@ class Box:
                        (("--ro-bind", read), ("--bind", write)) for p in paths
                        if os.path.exists(p)
                        # there already, and a linked folder in it takes no mount (uv's in /opt)
-                       and not (flag == "--ro-bind" and os.path.normpath(p).startswith(
-                           tuple(f"{s}/" for s in SYSTEM)))}
+                       and not (flag == "--ro-bind" and _in(p, *SYSTEM)
+                                and not _in(p, Path.home()))}
         if git:
             self.mounts |= {str(git / n): "--ro-bind" for n in GIT if (git / n).exists()}
             self.mounts[str(git)] = "--tmpfs"
@@ -211,12 +215,13 @@ class Box:
         env["NO_PROXY"] = env["no_proxy"] = "localhost,127.0.0.1"
         env.pop("TMPDIR", None)     # the box has a /tmp of its own
         home = str(Path.home())
-        out = ["bwrap", *CLOSING, "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", home]
+        out = ["bwrap", *CLOSING, "--tmpfs", "/tmp", "--tmpfs", "/run"]
         for path in SYSTEM:
             if os.path.islink(path):
                 out += ["--symlink", os.readlink(path), path]
             elif os.path.exists(path):
                 out += ["--ro-bind", path, path]
+        out += ["--tmpfs", home]    # after the system: a home may lie in one of its folders
         for path, flag in sorted(self.mounts.items()):    # a folder before what is in it
             if flag == "--tmpfs":
                 out += [flag, path]

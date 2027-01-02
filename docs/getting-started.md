@@ -108,7 +108,8 @@ Two places block `bubblewrap` until you allow it:
 
 - **A Docker container** needs three options, and not `--privileged`. On the machine, save the
   profile above as `/etc/apparmor.d/iaso-box` with `profile iaso-box flags=(unconfined) {` as its
-  third line, load it the same way, and make Docker's own filter allow what `bubblewrap` needs:
+  third line, load it the same way, and make Docker's own filter allow what `bubblewrap` needs (this
+  uses `jq`):
 
   ```sh
   curl -fsS https://raw.githubusercontent.com/moby/profiles/main/seccomp/default.json | jq '.syscalls += [{
