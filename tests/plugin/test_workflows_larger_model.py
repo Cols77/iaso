@@ -14,7 +14,7 @@ FAIL = {"resolved": False, "finding": "still stale"}
 ROUNDS = ["haiku", *["sonnet", "sonnet"] * 3]      # the facts, then three times fix and check
 
 
-def test_debug_cases_failed_rounds_ask_instead_of_running_on_opus() -> None:
+def test_debug_cases_failed_round_asks_instead_of_running_on_opus() -> None:
     ran = run("debug-cases", {"cases": [CASE], "worktree": "/w"},
               {"fix c1": [{"resolved": True, "finding": "x"}], "verify c1": [FAIL]})
     assert [c["model"] for c in ran["calls"]] == ROUNDS
