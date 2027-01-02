@@ -447,7 +447,9 @@ CLOSED_BRIEF = """
 You work closed off: the home folder is empty, nothing outside the project and your workspace \
 is there, and the network reaches only the models you and your cases run on. A proof that needs \
 anything else (a web page, a package to download, the owner's own files) is "could not check", \
-with "limit": true and what was out of reach in the summary.
+with "limit": true and what was out of reach in the summary. When iaso says in a case that none \
+of its judges answered and the proof needs one, the verdict is "could not check", with "limit": \
+true and "iaso's judge isn't reachable in the box" in the summary, never "not verified".
 """
 
 
@@ -791,7 +793,6 @@ def record(core: Any, members: dict[str, list[str]], given: dict[str, str],
     core = open_core(core.root)   # the records as they are now, not as read before the runs
     rows = []
     for v in verdicts:
-        limited = []
         # SR-727: settled before the verdict is logged, which says which example it was
         said, against = fault.found(core, v, [i for i in members[v.name] if (
             r := core.index().get(i)) is not None and r.hash == given[i]])
@@ -806,8 +807,6 @@ def record(core: Any, members: dict[str, list[str]], given: dict[str, str],
             limit = verdict == "could not check" and bool(getattr(v, "limit", False)) and same
             got = proof.record_verdict(core, sr_id, verdict, summary, str(v.report), limit,
                                        fault.name(said), said)
-            if limit:
-                limited.append(sr_id)
             rows.append({"id": sr_id, "verdict": verdict, "summary": summary,
                          "report": str(v.report), "retry_left": got.get("retry_left", False),
                          "limit": limit, "check": _relative(core.root, getattr(v, "check", "")),
@@ -817,11 +816,6 @@ def record(core: Any, members: dict[str, list[str]], given: dict[str, str],
         for row in rows[-len(members[v.name]):]:
             row.update(fault=done, against=against, code=v.fault.get("code", ""),
                        remarks=v.remarks)
-        if limited:   # DEC-620: the limit is filed as a defect, once per evaluator run
-            from iaso import debug
-
-            debug.flag(core.root, "The proof evaluator could not check "
-                       f"{', '.join(limited)} from its own sandbox limit: {v.summary}")
     return rows
 
 
@@ -851,14 +845,15 @@ def lines(rows: list[dict[str, Any]]) -> list[str]:
                        f"plain line what was not shown ({why}); {code}; the loop stays "
                        "open and nothing is merged")
         else:   # SR-472: the owner checks it by hand
-            filed = "; the evaluator's own sandbox limit is filed as a defect" \
+            # only told and asked, never filed against iaso (owner, 2026-12-07)
+            limit = " (the evaluator's own closed-off place kept it from that, not the code)" \
                 if r.get("limit") else ""
             run_it = (f"offer the guided check it wrote: iaso proof {i} --guided "
                       f"{shlex.quote(r['check'])} --expect {shlex.quote(r['expect'])} "
                       f"--failure {shlex.quote(r['failure'])}") if r.get("check") else (
                 f"it left no script: write one in the repository that checks it with one "
                 f"command, then iaso proof {i} --guided SCRIPT --expect ... --failure ...")
-            out.append(f"iaso: {i} could not be checked: {why}{filed}. The merge waits; "
+            out.append(f"iaso: {i} could not be checked: {why}{limit}. The merge waits; "
                        f"{run_it}, then iaso proof {i} --ask and ask the owner")
     if noted:
         out += [REMARKS, *(f"  - {remark}" for remark in noted)]

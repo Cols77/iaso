@@ -158,6 +158,25 @@ def test_evaluator_timeout_is_not_reported_as_a_sandbox_limit(core, monkeypatch)
     assert "The merge waits" in proofcheck.lines(rows)[0]
 
 
+@pytest.mark.sr("SR-397")
+def test_sr397_ex12_the_evaluators_own_limit_is_told_and_asked_and_filed_nowhere(
+        core, monkeypatch) -> None:
+    def fake(message, **kwargs):
+        (kwargs["scratch"] / "verdict.json").write_text(json.dumps({
+            "verdict": "could not check", "limit": True,
+            "summary": "iaso's judge isn't reachable in the box"}), encoding="utf-8")
+        return {"text": "done", "session_id": "s", "capped": False, "error": ""}
+
+    filed = []
+    monkeypatch.setattr("iaso.debug.flag", lambda root, detail: filed.append(detail))
+    rows = go(core, ["SR-001"], fake)
+    line = proofcheck.lines(rows)[0]
+    assert filed == [] and rows[0]["limit"] is True and "defect" not in line
+    assert "iaso's judge isn't reachable in the box (the evaluator's own closed-off place" in line
+    assert "The merge waits" in line and "iaso proof SR-001 --ask" in line
+    assert "judge isn't reachable in the box" in proofcheck.CLOSED_BRIEF
+
+
 def test_sr397_ex7_fresh_session_with_only_the_subject_outside_the_repo(core) -> None:
     fake = Fake()
     go(core, ["SR-001"], fake)
