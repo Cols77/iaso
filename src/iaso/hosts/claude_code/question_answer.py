@@ -1289,8 +1289,7 @@ def _apply_conflicts(core, session: str, entries: list[dict], key_of,
             try:
                 where = core if root == Path(core.root) else open_core(root)
                 conflict = conflicts.find(where, ic)
-                labels = [o["label"] for o in conflicts.question_of(conflict)["options"]]
-                if q.get("shown") == shown and [o[0] for o in shown[3]] == labels \
+                if q.get("shown") == shown and conflicts.read_by_owner(conflict, shown) \
                         and q.get("version") == conflicts.version_of(conflict):
                     good[(root, ic)] = (where, q.get("version"))
                 else:

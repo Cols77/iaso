@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from pathlib import Path
 
 import pytest
@@ -47,3 +48,29 @@ def test_an_unrelated_question_leaves_the_conflict_open(repo: Path, hook_input) 
     conflicted(repo)
     _ask(repo, hook_input, "Run the slow tests now?", "feat-x's")
     assert len(conflicts.open_conflicts(open_core(repo))) == 1
+
+
+@pytest.mark.parametrize("how", ["another question", "a preview"])
+def test_attempt_a_hand_written_question_file_settles_no_conflict(
+        repo: Path, hook_input, how: str) -> None:
+    """The file says what to ask; the owner must have read both versions in iaso's words."""
+    from iaso.understand.judge import question_key
+
+    ic = conflicted(repo)
+    asked = {"questions": conflicts.ask(open_core(repo), ic, "s")["questions"]}
+    [q] = asked["questions"]
+    if how == "another question":
+        q["question"] = "Shall I tidy the notes?"
+    else:
+        q["options"][0]["preview"] = "Only the tests are run again."
+    [path] = (repo / ".iaso/session").glob(f"*/{conflicts.QUESTIONS_FILE}")
+    filed = json.loads(path.read_text("utf-8"))
+    filed[0].update(key=question_key(q["question"]), shown=conflicts.shown_as(q))
+    path.write_text(json.dumps(filed), encoding="utf-8")
+    out = io.StringIO()
+    question_answer.main(stdin=io.StringIO(hook_input(
+        "PostToolUse", tool_name="AskUserQuestion", tool_input=asked, tool_response={
+            **asked, "answers": {q["question"]: "Keep feat-x's version"}})),
+        stdout=out, root=repo)
+    assert len(conflicts.open_conflicts(open_core(repo))) == 1
+    assert "what was shown" in out.getvalue()
