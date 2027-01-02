@@ -13,6 +13,22 @@ def say(guard: str) -> str:
     """A guard in the owner's words."""
     return guard.replace("-", " ")
 
+
+# shortcut: a word near each guard, not its meaning; read it with a model when one is missed
+_SAID = {"clarify-gate": r"clarif|\bgate", "records-per-change": r"\b(per|each|every)[ -]change",
+         "untraced-line": r"untraced|unlinked|no requirement", "judge": r"\bjudg",
+         "proofs": r"\bproofs?\b|shown working", "merge-hold": r"\bmerg|\bland"}
+
+
+def stated(guard: str, text: str) -> bool:
+    """Whether a requirement saying ``text`` speaks of ``guard``; any name but the six of a normal
+    session is the requirement's own. 2027-01-02: the judge asked for an attempt at a guard the
+    requirement never spoke of, another one at each reading, so it could not be finished."""
+    import re
+
+    return guard not in _SAID or bool(re.search(_SAID[guard], text, re.I))
+
+
 # SR-500: the paths outside a normal session, self-fix first; each one's requirement holds its
 # guard table (the ``guards`` field: guard -> "kept" | "replaced by X" | "dropped, why")
 OUTSIDE_PATHS = {"self-fix": "SR-501", "landing-job": "SR-502", "intent-build": "SR-503",
