@@ -121,8 +121,11 @@ def test_iaso_fetches_the_answer_and_saves_it_itself(
 
 @pytest.mark.sr("SR-705")
 def test_a_branch_of_iaso_itself_is_checked_by_its_own_version(
-        copy: Path, machine: Path, capsys) -> None:
+        copy: Path, machine: Path, capsys, monkeypatch: pytest.MonkeyPatch) -> None:
     """report-24015f1e: main's iaso was sent, so a branch that changes iaso was never tried."""
+    from iaso import selfdebug
+
+    monkeypatch.setattr(selfdebug, "_known", lambda: [copy])
     (copy / "pyproject.toml").write_text('[project]\nname = "iaso"\n', encoding="utf-8")
     own = copy / "src/iaso"
     own.mkdir(parents=True)

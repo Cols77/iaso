@@ -120,10 +120,28 @@ def current(root: Path) -> Worktree | None:
     return Worktree(Path(root), gitdir, branch, head, main=gitdir == common)
 
 
+def _still_there(path: Path, entry: Path, folders: dict[str, str]) -> bool:
+    """Whether the folder git has on file for the worktree ``entry`` is that worktree now. Any
+    program of the project can delete one below it and leave a link, or a ``.git`` that names
+    another repository, in its place: iaso's hooks and worker would then work there.
+    ``folders``: the real path of each folder that holds some, as most copies share one."""
+    said = _read(path / ".git")
+    if not said or not said.startswith("gitdir:"):
+        return False
+    named = os.path.normpath(path / said.removeprefix("gitdir:").strip())
+    if named != str(entry) and os.path.realpath(named) != os.path.realpath(entry):
+        return False
+    # git keeps the real path, so a link anywhere in it was put there since
+    above = os.path.dirname(path)
+    if above not in folders:
+        folders[above] = os.path.realpath(above)
+    return os.name == "nt" or (folders[above] == above and not os.path.islink(path))
+
+
 def worktrees(root: Path) -> list[Worktree]:
     """Every checkout of the repository ``root`` belongs to, ``root``'s own included: the
     main worktree (the common directory's parent, unless the repository is bare) and each
-    ``worktrees/*`` entry whose directory still exists (SR-079 EX-4)."""
+    ``worktrees/*`` entry whose directory still exists (SR-079 EX-4) and is still that one."""
     common = common_dir(root)
     if common is None:
         return []
@@ -135,17 +153,24 @@ def worktrees(root: Path) -> list[Worktree]:
         entries = sorted(p for p in (common / "worktrees").iterdir() if p.is_dir())
     except OSError:
         entries = []
+    folders: dict[str, str] = {}
     for entry in entries:
         pointer = _read(entry / "gitdir")
         if not pointer:
             continue
         path = Path(pointer)
         path = path.parent if path.name == ".git" else path
-        if not (path / ".git").exists():
-            continue  # a removed worktree whose entry git has not pruned yet
+        if not _still_there(path, entry, folders):
+            continue  # removed and not pruned yet, or something else stands in its place
         branch, head = _head(entry, common)
         out.append(Worktree(path, entry, branch, head))
     return out
+
+
+def beside(of: Path, path: Path | str) -> bool:
+    """Whether ``path`` is the checkout ``of`` or one that git's own list names beside it."""
+    return Path(path).resolve() in {Path(of).resolve(),
+                                    *(tree.path.resolve() for tree in worktrees(of))}
 
 
 def branch_tips(common: Path) -> dict[str, str]:

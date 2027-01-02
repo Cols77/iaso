@@ -356,6 +356,35 @@ class _Writer:
             return True
 
 
+def _sandbox_on(root: Path) -> bool:
+    """Whether a settings file of Claude Code's turns its sandbox on; one of the project's that
+    turns it off counts for nothing, since the agent may have written it."""
+    from iaso.hosts.claude_code.plugin_refresh import settings_files
+
+    for path in settings_files(root):
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            said = path.read_text(encoding="utf-8")
+            if '"sandbox"' in said and json.loads(said)["sandbox"].get("enabled") is True:
+                return True
+    return False
+
+
+def no_links_out(root: Path, session: Any) -> None:
+    """Before iaso writes outside a host's sandbox: ``paths.drop_links_out``, said once each.
+    Without a sandbox the agent can write anywhere itself, and the link may be the owner's."""
+    from iaso.paths import drop_links_out
+
+    session = safe_session_id(session)
+    if gone := drop_links_out(
+            root, session, lambda: os.environ.get("IASO_HOST") == "codex" or _sandbox_on(root)):
+        from iaso.understand.worker import say
+
+        line = ("iaso: removed from its own folder, as it led out of this project: "
+                + "; ".join(gone) + ". What it led to is unchanged. If you made it, make it again")
+        log_error(root, "links", line)
+        say(root, session, line)
+
+
 def run_hook(name: str, handler: Callable[[HookContext], HookOutput | None], *,
              stdin: TextIO | None = None, stdout: TextIO | None = None,
              root: Path | str | None = None, budget_ms: float | Callable[[Path], float] = 800,
@@ -396,6 +425,7 @@ def run_hook(name: str, handler: Callable[[HookContext], HookOutput | None], *,
         found = find_hook_root(data, root)
         if found is None:
             return 0  # repository not adopted by iaso: nothing to do
+        no_links_out(found, data.get("session_id"))
         budget = budget_ms(found) if callable(budget_ms) else budget_ms
         graced: list[bool] = []
         if watchdog:

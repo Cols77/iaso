@@ -1,12 +1,12 @@
 """report-b9061526, report-7127f6e6: a capture that conflicts with another branch, in a shell
-that cannot write ``.git`` (Codex's sandbox). Iaso's Codex hook reserves IDs between commands
-(``ids.serve``) and the turn's end runs outside the sandbox: nothing is written twice, the
+that cannot write ``.git`` (Codex's sandbox). The session's worker reserves its IDs
+(``gitfolder``) and the turn's end runs outside the sandbox: nothing is written twice, the
 question is asked, and one decision holds it."""
 
 from __future__ import annotations
 
 import json
-import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -22,35 +22,27 @@ from awareness.test_claim_check import (
     early_asks,
 )
 from awareness.test_conflict_ask import _owner_picks, _run
-from iaso import ids
+from iaso import gitfolder
 from iaso.api import open_core
 from iaso.awareness import inflight
 
-pytestmark = [
-    pytest.mark.sr("SR-259"),
-    pytest.mark.skipif(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0,
-                       reason="needs a user whom file modes stop")]
-AGAIN = "run the same command again"
+pytestmark = pytest.mark.sr("SR-259")
+AGAIN = "run the same command"
 
 
 class Sandbox:
-    """``mine``'s shell as Codex runs it: iaso's hook first, then the command, .git read-only."""
+    """``mine``'s shell as Codex runs it: git's folder read-only, iaso's worker outside."""
 
-    def __init__(self, main: Path, mine: Path) -> None:
-        self.main, self.mine = main, mine
-
-    def _writable(self, on: bool) -> None:
-        for path in [self.main / ".git", *(self.main / ".git").rglob("*")]:
-            mode = path.stat().st_mode
-            path.chmod(mode | 0o200 if on else mode & ~0o222)
+    def __init__(self, main: Path, mine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.main, self.mine, self.patch = main, mine, monkeypatch
+        gitfolder.turn_on(main)
 
     def run(self, *args: str) -> tuple[int, str, str]:
-        ids.serve(self.main)
-        self._writable(False)
-        try:
+        me, closed = threading.get_ident(), gitfolder.closed
+        with gitfolder.serving(self.main), self.patch.context() as patch:
+            patch.setattr(gitfolder, "closed",
+                          lambda root: threading.get_ident() == me or closed(root))
             return _run(self.mine, *args)
-        finally:
-            self._writable(True)
 
     def capture(self, doc: dict[str, Any]) -> tuple[int, str]:
         path = self.mine.parent / "doc.json"
@@ -68,7 +60,7 @@ def shell(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Sandbox:
     monkeypatch.setenv("IASO_SESSION_ID", "s1")
     _other, mine = _lanes(tmp_path)
     _start_turn(mine)
-    return Sandbox(tmp_path / "main", mine)
+    return Sandbox(tmp_path / "main", mine, monkeypatch)
 
 
 def _raised(root: Path) -> list[dict[str, Any]]:
@@ -87,9 +79,6 @@ def test_a_known_conflict_has_its_decisions_id_before_the_first_record(
         shell: Sandbox, hook_input: Any) -> None:
     before = shell.records()
     code, said = shell.capture(DOC)
-    assert code == 2 and AGAIN in said, said
-    assert shell.records() == before
-    code, said = shell.capture(DOC)                       # the same command again
     assert code == 0 and AGAIN not in said, said
     assert "ask the owner now, in this turn" in said, said
     new = sorted(set(shell.records()) - set(before))
@@ -110,7 +99,6 @@ def test_a_known_conflict_has_its_decisions_id_before_the_first_record(
 def test_an_answer_given_in_the_same_turn_is_not_asked_again(
         shell: Sandbox, hook_input: Any) -> None:
     update = {"intent": "INT-001", "updates": [{"id": "SR-005", "statement": OURS}]}
-    assert shell.capture(update)[0] == 2
     assert shell.capture(update)[0] == 0
     [question] = json.loads(shell.run("conflict", "ask", "SR-005")[1])["questions"]
     assert "your answer is recorded" in _owner_picks(shell.mine, question, "both, combined")
@@ -124,10 +112,10 @@ def test_an_answer_given_in_the_same_turn_is_not_asked_again(
         (dec.id, "confirmed", "both, combined")]
 
 
-def test_a_conflict_judged_after_the_write_never_asks_for_the_capture_again(
+def test_a_conflict_judged_after_the_write_is_asked_at_once(
         shell: Sandbox, hook_input: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """Whether a new requirement contradicts feat-x is judged once it is written: the capture
-    says so, and the command it names raises the decision."""
+    itself raises the decision, as in a shell that can write git."""
     import iaso.judgment as judgment
     from iaso.contracts import Judgment
 
@@ -144,18 +132,15 @@ def test_a_conflict_judged_after_the_write_never_asks_for_the_capture_again(
         {"title": "relay names", "statement": "A relay never pins a group by its title.",
          "feature": "FEAT-002"}]}
     before = shell.records()
-    assert shell.capture(doc)[0] == 2
-    assert shell.records() == before
     code, said = shell.capture(doc)
-    [new] = set(shell.records()) - set(before)
+    [dec, new] = sorted(set(shell.records()) - set(before))
     assert code == 0 and AGAIN not in said, said
-    assert "do not run this capture again" in said and f"`iaso conflict ask {new}`" in said, said
+    assert "ask the owner now, in this turn" in said, said
 
     code, out, err = shell.run("conflict", "ask", new)
     assert code == 0, err
     assert "never pins a group" in json.loads(out)["questions"][0]["question"]
     _turn(shell.mine, hook_input)
-    [dec] = _decisions(shell.mine)
-    assert set(shell.records()) - set(before) == {new, dec.id}
-    assert [c["dec"] for c in _raised(shell.mine)] == [dec.id]
-    assert open_core(shell.mine).status([dec.id])[dec.id].confirmation == "proposed"
+    assert [d.id for d in _decisions(shell.mine)] == [dec]
+    assert [c["dec"] for c in _raised(shell.mine)] == [dec]
+    assert open_core(shell.mine).status([dec])[dec].confirmation == "proposed"

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -190,6 +192,9 @@ def make(root: Path, kind: str, slug: str, serves: dict[str, Any], *,
             on = _git(path, "branch", "--show-current", check=False).strip() or "no branch"
             raise Refused(f"{path.name} is the work copy of another open session ({has}), on "
                           f"{on}: choose another name")
+    from iaso import gitfolder
+
+    closed = gitfolder.closed(main)
     if not path.exists():
         free = shutil.disk_usage(main).free / 1e9 if free_gb is None else free_gb
         if free < selfdebug.FLOOR_GB:
@@ -201,18 +206,35 @@ def make(root: Path, kind: str, slug: str, serves: dict[str, Any], *,
                              "iaso debug prune" if gone
                              else "no unused copy could be removed automatically"))
         branch = branch or f"{kind}/{slug}"
+        if closed:
+            entry = gitfolder.ask(root, "copy", kind=kind, slug=slug, branch=branch, serves=serves)
+            path.mkdir(parents=True)
+            (path / ".git").write_text(f"gitdir: {entry}\n", encoding="utf-8")
+            _git(path, "checkout-index", "-a")
+            return path
         known = subprocess.run(["git", "rev-parse", "--verify", "-q", branch], cwd=main,
                                capture_output=True).returncode == 0
-        _git(main, "worktree", "add", "--no-checkout",
-             *([str(path), branch] if known else ["-b", branch, str(path)]))
+        add(functools.partial(_git, main), path, branch, known)
         # SR-400: the log's tracked entry files stay out (git still counts them present)
         subprocess.run(["git", "sparse-checkout", "set", "--no-cone", "--stdin"], cwd=path,
                        input=f"/*\n!/{state_dir(main).name}/log/\n", text=True, check=True,
                        capture_output=True)
         _git(path, "checkout", "-q")
-    with _ledger_file(main).open("a", encoding="utf-8") as out:
-        out.write(json.dumps({"path": str(path), "serves": serves}) + "\n")
+    if not closed:      # a copy that is there keeps the entry it has
+        note(main, path, serves)
     return path
+
+
+def add(git: Callable[..., Any], path: Path, branch: str, known: bool) -> None:
+    """Enter a copy at ``path`` in git, its files not written yet; ``known``: the branch exists.
+    ``git`` runs a command in the main checkout."""
+    git("worktree", "add", "-q", "--no-checkout",
+        *([str(path), branch] if known else ["-b", branch, str(path)]))
+
+
+def note(main: Path, path: Path, serves: dict[str, Any]) -> None:
+    """Enter in the ledger who the copy serves."""
+    _write(main, [{"path": str(path), "serves": serves}])
 
 
 def run(command: str, argv: list[str]) -> int:
@@ -243,9 +265,11 @@ def run(command: str, argv: list[str]) -> int:
             if named := (os.environ.get(name) or "").strip():
                 serves["session"] = _safe_session(named)
                 break
+    from iaso import gitfolder
+
     try:
         print(make(Path.cwd(), args.kind, args.slug, serves, branch=args.branch))
-    except Refused as exc:
+    except (Refused, gitfolder.Closed) as exc:
         print(f"iaso: workcopy: {exc}", file=sys.stderr)
         return 1
     return 0

@@ -305,7 +305,9 @@ def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
     now = key_of(core, str(item.get("node")), item.get("failed_in"), head)
     if now != list(inputs.get("key") or []):
         return None
-    return {**inputs, "state": state_of(core, item), "context": context_of(core, item, head)}
+    # only what ``build`` writes: whatever else a job file holds would reach the model as fact
+    kept = {k: inputs[k] for k in ("item", "head", "deleted", "key", "start") if k in inputs}
+    return {**kept, "state": state_of(core, item), "context": context_of(core, item, head)}
 
 
 def describe(job: Job) -> str:

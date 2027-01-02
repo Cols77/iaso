@@ -161,6 +161,7 @@ def hook_main(argv: list[str], start: float | None = None) -> int:
         return 0 if rest else 2
     kind = EVENTS.get(rest[0])
     host = str(opts.get("--host") or "claude-code")
+    os.environ["IASO_HOST"] = host      # the session's worker, which the hook starts, knows it too
     fmt = str(opts.get("--format") or "claude")
     codex_tool = (host == "codex" and fmt == "claude" and not opts.get("--notify")
                   and rest[0] in ("pre-tool", "question-answer"))

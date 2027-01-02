@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso import background, proclist, timebox
+from iaso.awareness import gitfiles
 from iaso.cli import commit_records
 from iaso.contracts import Applied, DispatchError, Job, JobError, JobResult, NoModel, is_infra
 from iaso.understand import agents, dispatch, files, jobs, ledger
@@ -393,6 +394,14 @@ def _asked(root: Path, session: str) -> list[Path]:
         return []
 
 
+def _checkout(root: Path, named: Any) -> str:
+    """``named`` as the request says it, when it is a checkout of this repository. Any program can
+    write the request, one in a host's sandbox too, and this worker is outside it."""
+    if not gitfiles.beside(root, str(named)):
+        raise ValueError(f"{named} is no checkout of this repository")
+    return str(named)
+
+
 def do_asked(root: Path, session: str, children: list[Any]) -> None:
     """Do what the session's hooks left for its worker (``background.ask``): a commit of the
     records a hook wrote is made here; a process (the session start's queueing of waiting
@@ -410,7 +419,8 @@ def do_asked(root: Path, session: str, children: list[Any]) -> None:
             if what == "commit":
                 from iaso import log
 
-                lines = log.commit_asked(str(raw["key"]), dict(raw.get("records") or {}),
+                where = _checkout(root, raw["key"])
+                lines = log.commit_asked(where, dict(raw.get("records") or {}),
                                          [str(n) for n in raw.get("written") or []])
                 tries = int(raw.get("tries") or 0) + 1
                 if log.busy_index(lines) and tries < COMMIT_TRIES:
@@ -420,7 +430,7 @@ def do_asked(root: Path, session: str, children: list[Any]) -> None:
                 from iaso.hosts.claude_code.hookio import log_error
 
                 for line in lines:  # nobody reads the worker's output
-                    log_error(Path(str(raw["key"])), "records-commit", line)
+                    log_error(Path(where), "records-commit", line)
             elif what == "backlog":
                 from iaso.understand import backlog
 
@@ -430,7 +440,7 @@ def do_asked(root: Path, session: str, children: list[Any]) -> None:
             elif what == "map":
                 from iaso.verify.api import map_build_argv
 
-                where = str(raw.get("map_root") or root)
+                where = _checkout(root, raw.get("map_root") or root)
                 children.append(background.launch(
                     map_build_argv(where), root=where, session=session, kind="map",
                     job="map", drop=("IASO_WORKER", "IASO_JOB")))
@@ -1071,8 +1081,11 @@ def run_loop(core: Any, session: str, *, stay: bool = False) -> None:
             return None         # the session has its waiting worker
     children: list[Any] = []
     leave = _Leave(root, session)
+    from iaso import gitfolder
+
     try:
-        _loop(core, session, here, children, leave)
+        with gitfolder.serving(root) if stay else contextlib.nullcontext():
+            _loop(core, session, here, children, leave)
     finally:
         if here is not None:
             here.drop()     # a hook now starts a new worker: no request waits on the reaping
@@ -1098,11 +1111,13 @@ def _reopened(core: Any) -> Any:
 def _loop(core: Any, session: str, here: _Present | None, children: list[Any],
           leave: _Leave | None = None) -> None:
     root = Path(core.root)
+    from iaso.hosts.claude_code.hookio import no_links_out
     from iaso.understand.summary import AFTER_STOP, after_stop
 
     idle_looks = 0
     leave = leave or _Leave(root, session)
     while True:
+        no_links_out(root, session)
         signs = _signs(root, session)       # before the look: work that comes during it shows
         do_asked(root, session, children)
         token = acquire(root, session)

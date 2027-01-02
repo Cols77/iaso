@@ -459,7 +459,11 @@ def update(root: Path, mutate: Callable[[dict[str, Any]], dict[str, Any] | None]
     retry (jittered), at most ``retries`` times or ``retry_s`` seconds of waiting between
     tries (``InflightBusy``).
     ``mutate`` returning None or an equal register writes nothing."""
+    from iaso import gitfolder
+
     root = Path(root)
+    if gitfolder.closed(root):      # a sandboxed command: the turn's end, outside it, claims
+        raise InflightBusy(f"git cannot write {REF} here")
     waited = 0.0  # only the backoff counts: slow git under load must not end the tries
     for attempt in range(max(int(retries), 1)):
         code, out = _git(root, "rev-parse", "-q", "--verify", REF)
