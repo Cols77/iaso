@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import textwrap
 import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
@@ -245,14 +246,22 @@ def _side_text(conflict: IntentConflict, side: str) -> str:
                       for n, v in conflict.fields.items())
 
 
-def _differing(conflict: IntentConflict) -> tuple[str, dict[str, list[str]]]:
+def _differing(conflict: IntentConflict,
+               short: bool = False) -> tuple[str, dict[str, list[str]]]:
     """SR-470 EX-1 (DEC-648): both versions in one text, the shared words once and the differing
-    words side by side, marked ``[main: x | feat: y]``; and what each side alone says."""
+    words side by side, marked ``[main: x | feat: y]``; and what each side alone says. ``short``
+    leaves out the middle of a long shared stretch and says how much; never a differing word."""
     import difflib
 
     ours, theirs = conflict.labels
     own: dict[str, list[str]] = {"ours": [], "theirs": []}
     shown = []
+
+    def shared(words: list[str]) -> list[str]:
+        cut = len(words) - 24
+        return words if not short or cut < 6 else [
+            *words[:12], f"(… {cut} words both versions share …)", *words[-12:]]
+
     for name, v in conflict.fields.items():
         a, b = (show_value(name, v.get(s)).split() for s in ("ours", "theirs"))
         spans: list[list[int]] = []  # changed word ranges; spans 2 or fewer shared words apart join
@@ -265,13 +274,13 @@ def _differing(conflict: IntentConflict) -> tuple[str, dict[str, list[str]]]:
                 spans.append([i1, i2, j1, j2])
         out, at = [], 0
         for i1, i2, j1, j2 in spans:
-            out.extend(a[at:i1])
+            out.extend(shared(a[at:i1]))
             at = i2
             x, y = " ".join(a[i1:i2]), " ".join(b[j1:j2])
             own["ours"] += [x] * bool(x)
             own["theirs"] += [y] * bool(y)
             out.append(f"[{ours}: {x or '(nothing)'} | {theirs}: {y or '(nothing)'}]")
-        text = " ".join(out + a[at:])
+        text = " ".join(out + shared(a[at:]))
         shown.append(text if len(conflict.fields) == 1 else f"{field_name(name)}: {text}")
     return "\n".join(shown), own
 
@@ -602,7 +611,17 @@ def _asked(conflict: IntentConflict) -> tuple[dict[str, Any], dict[str, str | No
     from iaso.understand import conflict_items
 
     ours, theirs = conflict.labels
+
+    def words(said: str) -> str:
+        # SR-267: a question names the requirement by its title, never its id
+        return (f'"{conflict.title}": '
+                f"{owner_text.CONFLICT_ISSUE.format(ours=ours, theirs=theirs)}. "
+                f"Which version holds? Words in [brackets] differ; the rest is shared."
+                f"\n\n{said}")
+
     said, own = _differing(conflict)
+    if len(words(said)) > owner_text.ASKABLE - 500:    # room for the agent's own words
+        said, own = _differing(conflict, short=True)
     suggested = conflict.suggested or {}
     options, takes = [], {}
     for choice in conflict_items.item(conflict)["choices"]:
@@ -616,17 +635,14 @@ def _asked(conflict: IntentConflict) -> tuple[dict[str, Any], dict[str, str | No
         what = str(choice.get("consequence"))
         if take in own:  # DEC-649: what it does and what it gives up
             gone = "; ".join(own["theirs" if take == "ours" else "ours"]) or "nothing of its own"
+            gone = textwrap.shorten(gone, 300, placeholder=" … (the rest stands in the question)")
             what = f"{what}. Gives up: {gone}"
         else:
             what = f"{what}. Gives up the quick answer: you must word it yourself"
         options.append({"label": label, "description": what + why})
         takes[label] = take
-    # SR-267: a question names the requirement by its title, never its id
-    return {"question": f'"{conflict.title}": '
-                        f"{owner_text.CONFLICT_ISSUE.format(ours=ours, theirs=theirs)}. "
-                        f"Which version holds? Words in [brackets] differ; the rest is shared."
-                        f"\n\n{said}",
-            "header": "Conflict", "multiSelect": False, "options": options}, takes
+    return {"question": words(said), "header": "Conflict", "multiSelect": False,
+            "options": options}, takes
 
 
 def question_of(conflict: IntentConflict) -> dict[str, Any]:
@@ -668,11 +684,14 @@ def _facts(conflict: IntentConflict) -> str:
 
 
 def read_by_owner(conflict: IntentConflict, shown: list[Any]) -> bool:
-    """What was shown holds iaso's own account of both versions, its labels and no preview: the
-    filed question says what to ask, and an agent can write it, so it proves none of this."""
+    """What was shown holds iaso's own account of both versions, its labels, what each option
+    does in iaso's words, and no preview: the filed question says what to ask, and an agent can
+    write it, so it proves none of this."""
     own = question_of(conflict)
     return (shown[0] == own["question"] or shown[0].endswith("\n\n" + _facts(conflict))) \
         and [o[0] for o in shown[3]] == [str(o["label"]) for o in own["options"]] \
+        and all(o[1] == mine["description"] or o[1].endswith(". " + mine["description"])
+                for o, mine in zip(shown[3], own["options"], strict=True)) \
         and not any(o[2] for o in shown[3])
 
 
@@ -702,7 +721,12 @@ def _worded(conflict: IntentConflict, question: str | None, header: str | None,
         raise ConflictError("iaso: put the question in the owner's terms, with no record id")
     asked = own["question"] if not (question or header or options) else "\n\n".join(
         filter(None, [question, _facts(conflict)]))
-    return {**own, "question": asked, "header": header or own["header"], "options": given}
+    return {**own, "question": asked, "header": header or own["header"],
+            # SR-744: what each option does stands under the agent's words, in iaso's own
+            "options": [mine if o["description"] in ("", mine["description"]) else
+                        {**mine, "description": f"{o['description'].rstrip('. ')}. "
+                                                f"{mine['description']}"}
+                        for o, mine in zip(given, own["options"], strict=True)]}
 
 
 def ask(core: Any, ref: str, session: str, *, question: str | None = None,
@@ -716,6 +740,14 @@ def ask(core: Any, ref: str, session: str, *, question: str | None = None,
 
     conflict = find(core, ref)
     worded = _worded(conflict, question, header, options)
+    size = len(worded["question"])
+    if size > owner_text.ASKABLE:       # a host refuses it, or the owner sees a part
+        raise ConflictError(
+            f"iaso: that question is too long to be shown whole ({size:,} characters; "
+            f"{owner_text.ASKABLE:,} fit) and was not filed. " + (
+                "Say it in fewer words of your own, or leave --question out" if question else
+                "Undo what the branch changed without need, or tell the owner that they can "
+                f"choose in their own terminal: iaso conflict choose {conflict.ic}"))
     key = question_key(worded["question"])
     for path in (state_dir(Path(core.root)) / "session").glob(f"*/{QUESTIONS_FILE}"):
         for q in pending(core.root, path.parent.name):

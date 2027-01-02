@@ -16,8 +16,10 @@ from mergedriver.mdhelpers import (
     THEIRS_STATEMENT,
     conflicted,
     events,
+    ex,
     make_repo,
     parse,
+    record,
     run_git,
 )
 
@@ -193,6 +195,9 @@ def test_the_agents_plain_wording_filed_first_applies_the_pick(held, hook_input)
     asked = conflicts.ask(open_core(feat), "IC-001", "worktree-session",
                           question="Which wording of the relay should hold?",
                           options=json.dumps(options))
+    own = conflicts.question_of(conflicts.find(open_core(feat), "IC-001"))["options"]
+    assert [o["description"] for o in asked["questions"][0]["options"]] == [
+        f"in plain words. {o['description']}" for o in own]      # SR-744: iaso's account stays
     _answer(root, hook_input, asked, "Keep feat-x's version")
     assert open_conflicts(open_core(feat)) == ()
 
@@ -269,3 +274,64 @@ def test_a_mapping_field_is_shown_in_words() -> None:
     """report-10c942cb: IC-027's proof plan reached the owner as a Python dict."""
     shown = conflicts.show_value("proof", {"plan": "tests pass", "evaluator": True})
     assert shown == "plan: tests pass; evaluator: yes"
+
+
+def _long(feat: Path, ours: str, theirs: str, shared: int) -> dict:
+    """SR-005 in conflict on one word, or many, before a long text both versions share."""
+    rest = " ".join(f"shared{n}" for n in range(shared))
+    conflicted(feat, **{side: record(statement=f"The relay {words} {rest}.", examples=[ex(1)])
+                        for side, words in (("ours", ours), ("theirs", theirs),
+                                            ("base", "waits"))})
+    return conflicts.question_of(conflicts.find(open_core(feat), "IC-001"))
+
+
+@pytest.mark.sr("SR-744")
+def test_a_long_shared_text_is_shortened_in_sight_and_the_pick_still_counts(
+        held, hook_input) -> None:
+    """The host refuses a question of about 2,000 characters: iaso shortens what both versions
+    share and says so, never a word they differ in."""
+    from iaso.present import owner_text
+
+    root, feat, _ = held
+    asked = _long(feat, "stops", "goes on", 400)["question"]
+    assert "[main: stops | feat-x: goes on]" in asked and "shared399." in asked
+    assert "words both versions share" in asked and "shared200" not in asked
+    asked = _worded(feat)
+    assert len(asked["questions"][0]["question"]) <= owner_text.ASKABLE
+    _answer(root, hook_input, asked, "Keep feat-x's version")
+    assert open_conflicts(open_core(feat)) == ()
+
+
+@pytest.mark.sr("SR-744")
+def test_a_question_too_long_to_be_shown_whole_is_not_filed(held) -> None:
+    root, feat, _ = held
+    ours, theirs = (" ".join(f"{side}{n}" for n in range(150)) for side in ("left", "right"))
+    own = _long(feat, ours, theirs, 3)
+    assert "left149" in own["question"]         # every differing word stays
+    assert all(len(o["description"]) < 500 for o in own["options"])
+    assert "the rest stands in the question" in own["options"][0]["description"]
+    for file in (feat / ".iaso/session").glob(f"*/{conflicts.QUESTIONS_FILE}"):
+        file.unlink()
+    with pytest.raises(conflicts.ConflictError, match="too long to be shown whole"):
+        conflicts.ask(open_core(feat), "IC-001", "worktree-session")
+    assert conflicts.pending(feat, "worktree-session") == []
+
+
+@pytest.mark.sr("SR-744")
+def test_a_question_filed_before_iaso_said_what_each_option_does_is_asked_again(
+        held, hook_input) -> None:
+    root, feat, _ = held
+    asked = _worded(feat)
+    [file] = (feat / ".iaso/session").glob(f"*/{conflicts.QUESTIONS_FILE}")
+    filed = json.loads(file.read_text("utf-8"))
+    for shown, option in zip(filed[0]["shown"][3], asked["questions"][0]["options"],
+                             strict=True):
+        shown[1] = option["description"] = "in plain words"
+    file.write_text(json.dumps(filed), encoding="utf-8")
+    one = asked["questions"][0]
+    said = _said(root, hook_input, one["question"], one["options"], "Keep feat-x's version",
+                 one["header"])
+    assert len(open_conflicts(open_core(feat))) == 1
+    assert "Nothing was decided" in said and "iaso conflict ask IC-001" in said
+    _answer(root, hook_input, _worded(feat), "Keep feat-x's version")
+    assert open_conflicts(open_core(feat)) == ()

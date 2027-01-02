@@ -1215,8 +1215,9 @@ def _say_untied(core: Any, session: str, entries: list[dict], digests: list[str]
                         f"iaso capture --prompt {entry['request']} --file -"))
 
 
-NOT_APPLIED = ("iaso: your answer on {ic} was not applied ({why}): the conflict stays open; "
-               "its question is closed, ask it again with iaso conflict ask {ic}")
+NOT_APPLIED = ('iaso: your answer on "{title}" was not applied ({why}). Nothing was decided: the '
+               "conflict stays open and still waits for your choice. Next, the agent asks it "
+               "again as it stands now: iaso conflict ask {ic}")
 WITHOUT_VERSIONS = ("iaso: no answer was applied to {ic}: the question was asked without the two "
                     "versions iaso puts under your words; the conflict stays open, ask it again "
                     "exactly as iaso conflict ask printed it, the versions included")
@@ -1270,7 +1271,8 @@ def _apply_conflicts(core, session: str, entries: list[dict], key_of,
     chosen: dict[tuple[Path, str], list[tuple[dict, Any, Any]]] = {}
 
     def refuse(root: Path, ic: str, why: str) -> None:
-        refused.setdefault((root, ic), NOT_APPLIED.format(ic=ic, why=why))
+        refused.setdefault((root, ic), NOT_APPLIED.format(
+            ic=ic, title=named.get(ic) or ic, why=why))
 
     for entry in entries:
         asked = str(entry["question"])
@@ -1299,8 +1301,8 @@ def _apply_conflicts(core, session: str, entries: list[dict], key_of,
                         and q.get("version") == conflicts.version_of(conflict):
                     good[(root, ic)] = (where, q.get("version"))
                 else:
-                    refuse(root, ic, "what was shown or the conflict differs from what was "
-                           "filed")
+                    refuse(root, ic, "what was shown is not iaso's own question about it, or "
+                           "the two versions changed since")
             except Exception as exc:  # noqa: BLE001 - another checkout loses no answer
                 unread = True
                 refuse(root, ic, "it cannot be read: " + " ".join(str(exc).split()))

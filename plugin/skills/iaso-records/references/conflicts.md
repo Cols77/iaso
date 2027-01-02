@@ -23,14 +23,14 @@ owner answers; every other branch hears the answer at once.
 before asking: `iaso conflict ask <IC> --question "..." --options '<JSON of {label,
 description}>'` (the labels stay the conflict's own, no record id; without these two it
 files iaso's own wording). Put exactly what it prints to the owner with the question tool,
-the two versions iaso adds under your words included; their pick chooses (or their own typed
-choose). A question that differs from what was filed applies nothing. They may answer in
-chat instead: iaso reads
-their reply against the question and applies it when they clearly pick one version with no
-change asked; otherwise the conflict stays open. Carry nothing yourself: passing on their
-words is refused. If they describe a combination, write it with
-`iaso conflict propose <IC> --file <fields.yaml>` (a YAML mapping of the conflicting
-fields). It is shown as a third version and applies nothing until they choose it.
+the two versions iaso adds under your words, and what each option does, included; their pick
+chooses (or their own typed choose). A question that differs from what was filed applies
+nothing. They may answer in chat instead: iaso reads their reply against the question and
+applies it when they clearly pick one version with no change asked; otherwise the conflict
+stays open. Carry nothing yourself: passing on their words is refused. If they describe a
+combination, write it with `iaso conflict propose <IC> --file <fields.yaml>` (a YAML
+mapping of the conflicting fields). It is shown as a third version and applies nothing until
+they choose it.
 
 A conflict the owner already answered before the work ("already answered by you") is decided
 by that answer when the merge meets it: never ask it again; the merge then only needs
