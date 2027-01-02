@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso import levels
+from iaso.present.owner_text import ASKABLE
 
 HEAD = ("These requirements hold the landing. The judge read each one and found that it matches "
         "your words, but could not approve it by itself; any gap it noted is beside it. Approve "
@@ -95,9 +96,10 @@ def _sort(core: Any, ids: Iterable[str]) -> tuple[list[str], list[str], list[tup
 
 
 def _text(rows: Sequence[str]) -> str:
-    if len(rows) > SHOWN:       # too long to read in one question: the titles alone
-        rows = [row.partition("\n")[0] for row in rows]
-    return "\n".join([HEAD, *rows, TAIL])
+    text = "\n".join([HEAD, *rows, TAIL])
+    if len(rows) > SHOWN or len(text) > ASKABLE:    # too long to read at once: the titles alone
+        text = "\n".join([HEAD, *(row.partition("\n")[0] for row in rows), TAIL])
+    return text
 
 
 def waiting(core: Any, base: str | None) -> list[str]:
@@ -136,6 +138,13 @@ def ask(core: Any, base: str | None, session: str) -> tuple[dict[str, Any] | Non
                              f"({', '.join(unread)}); ask again once it has"]
     if not rows:
         return None, [*said, "iaso: no requirement to ask about"]
+    fit = len(rows)
+    while fit > 1 and len(_text(rows[:fit])) > ASKABLE:
+        fit -= 1
+    if fit < len(rows):
+        said.append(f"iaso: {len(rows) - fit} more do not fit in this question: once it is "
+                    "answered, run iaso spec ask again")
+        rows = rows[:fit]
     # says only in which checkout to look: the hook trusts nothing in it
     files.write_json_atomic(files.session_dir(Path(core.root), session) / ASKED_FILE, {})
     return {"questions": [{"question": _text(rows), "header": "Approve all",
@@ -196,17 +205,20 @@ def approve(core: Any, made_in: Sequence[tuple[Path, Path]],
     return written
 
 
-def log_yes(where: Any, ids: Sequence[str], digest: str, note: str, lines: list[str]) -> None:
+def log_yes(where: Any, ids: Sequence[str], digest: str, note: str, lines: list[str],
+            parts: Sequence[str] = ()) -> None:
+    """``parts``: every answer the approval needs, where one question could not show it all."""
     from iaso.approvals import approval_items
 
     where.log_append("events", "approval", {
         "records": approval_items(where, ids), "by": "owner-answer", "prompt_digest": None,
         "quote": None, "quote_digest": None, "affirmation": None, "stated_set": None,
-        "note": note, "answer": {"digest": digest}})
+        "note": note, "answer": {"digest": digest}, **({"answers": [*parts]} if parts else {})})
     lines.append(f"iaso: the owner approved {', '.join(ids)}, as they are written now")
 
 
-def problem(payload: Mapping[str, Any], logged: Mapping[str, Any]) -> str | None:
+def problem(payload: Mapping[str, Any], logged: Mapping[str, Any],
+            _answers: Mapping[str, Mapping[str, Any]]) -> str | None:
     """Why the logged answer does not carry this approval, or None (``confirm``)."""
     return covers(payload, _codes(logged))
 

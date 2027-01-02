@@ -191,7 +191,7 @@ def owner_answer_problem(payload: Mapping[str, Any], answers: Mapping[str, Mappi
     if used.get(digest, decision) != decision:
         return f"owner-answer approval cites an answer that already confirmed {used[digest]}"
     asked = next((q for q in (one_question, no_judge) if q.asked(logged)), None)
-    problem = asked.problem(payload, logged) if asked \
+    problem = asked.problem(payload, logged, answers) if asked \
         else answer_problem(core, payload, logged)
     if problem is None:
         used[digest] = decision

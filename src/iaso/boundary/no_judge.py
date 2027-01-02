@@ -6,6 +6,7 @@ mistake in a shared path could turn that click into an approval of unread texts.
 from __future__ import annotations
 
 import re
+import textwrap
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ import yaml
 
 from iaso import levels
 from iaso.boundary import one_question
+from iaso.present.owner_text import ASKABLE
 
 HEAD = ("No judge is set up on this machine, so nobody checks these requirements against your "
         "words: you are the only one who reads them. They hold the landing. Approve each one "
@@ -27,7 +29,6 @@ OPTIONS = [
     {"label": "Change it first", "description": "Nothing is approved. Say what should be "
      "different; the agent rewrites it and asks you again."}]
 YES = OPTIONS[0]["label"]
-FULL_MAX = 4000     # shortcut: about one screen; raise it once a host scrolls a question
 CALL_MAX = 4        # the question tool takes so many questions at once
 
 
@@ -114,14 +115,47 @@ def _unseen(text: str) -> bool:
     return bool(_BLANK.search(text)) or not _JOINER.sub("", " ".join(text.split())).isprintable()
 
 
+def _question(rows: Iterable[str]) -> str:
+    return "\n".join([HEAD, *rows, TAIL])
+
+
+_PART = re.compile(r"^- .* \[([0-9a-f]{12})\]: part (\d+) of (\d+)$", re.M)
+
+
+def _part(question: str) -> tuple[str, int, int]:
+    """The code, the number and the count of the part ``question`` shows; a whole one is 1 of 1."""
+    found = _PART.search(question)
+    return (found[1], int(found[2]), int(found[3])) if found else ("", 1, 1)
+
+
+def _in_parts(row: str) -> list[str]:
+    """A text too long for one question, over the questions of one call; [] when it is too long
+    for that too. A line cut in two says so at both ends."""
+    title, *lines = row.split("\n")
+    room = ASKABLE - len(_question([f"{title}: part 1 of {CALL_MAX}", ""]))
+    if room < ASKABLE // 4:     # nearly all of it title
+        return []
+    parts: list[list[str]] = [[]]
+    for line in lines:
+        cut = textwrap.wrap(line.strip(), room - 6, break_on_hyphens=False)
+        for n, piece in enumerate(cut):
+            piece = f"  {'… ' if n else ''}{piece}{' …' if n < len(cut) - 1 else ''}"
+            if parts[-1] and len("\n".join([*parts[-1], piece])) > room:
+                parts.append([])
+            parts[-1].append(piece)
+    return [_question([f"{title}: part {n} of {len(parts)}", *part])
+            for n, part in enumerate(parts, 1)] if len(parts) <= CALL_MAX else []
+
+
 def texts(core: Any, ids: Iterable[str]) -> tuple[list[str], list[tuple[str, str]]]:
-    """The questions, each of a few records in full, and the records no question can show, with
-    why. Left out as in the other question: what was replaced, waits on a choice, or a judge once
-    found wrong."""
+    """The questions, each of a few records in full or of one part of a long one, and the records
+    no question can show, with why. Left out as in the other question: what was replaced, waits on
+    a choice, or a judge once found wrong."""
     ids = list(ids)
     rows, unread, _ = one_question._sort(core, ids)
     read = "\n".join(rows)
-    parts: list[list[str]] = []
+    whole: list[list[str]] = []
+    parts: list[str] = []
     unshown = []
     for i in ids:
         if i not in unread and one_question._code(i, core.index()[i].hash) not in read:
@@ -129,15 +163,18 @@ def texts(core: Any, ids: Iterable[str]) -> tuple[list[str], list[tuple[str, str
         row = _in_full(core, i)
         if not row:
             unshown.append((i, "its text holds characters that cannot be seen. Remove them"))
-        elif len(row) > FULL_MAX:
-            unshown.append((i, f"its text is over {FULL_MAX} characters, too long to show in one "
-                               "question. Say it in less, or split it"))
-        elif parts and len(parts[-1]) < one_question.SHOWN \
-                and len("\n".join([*parts[-1], row])) <= FULL_MAX:
-            parts[-1].append(row)
+        elif len(_question([row])) > ASKABLE:
+            cut = _in_parts(row)
+            parts += cut
+            if not cut:
+                unshown.append((i, f"its text is too long to show even in {CALL_MAX} questions. "
+                                   "Say it in less, or split it"))
+        elif whole and len(whole[-1]) < one_question.SHOWN \
+                and len(_question([*whole[-1], row])) <= ASKABLE:
+            whole[-1].append(row)
         else:
-            parts.append([row])
-    return ["\n".join([HEAD, *part, TAIL]) for part in parts], unshown
+            whole.append([row])
+    return [*map(_question, whole), *parts], unshown
 
 
 def ask(core: Any, base: str | None, session: str) -> tuple[dict[str, Any] | None, list[str]]:
@@ -153,14 +190,17 @@ def ask(core: Any, base: str | None, session: str) -> tuple[dict[str, Any] | Non
         (core.index()[i].title, why) for i, why in unshown])
     if not found:
         return None, [*said, "iaso: no requirement to ask about"]
-    if len(found) > CALL_MAX:
-        said.append(f"iaso: {len(found) - CALL_MAX} more questions like these follow: once these "
+    fit = CALL_MAX
+    while fit < len(found) and _part(found[fit])[1] > 1:     # a text's parts stay in one call
+        fit -= 1
+    if len(found) > fit:
+        said.append(f"iaso: {len(found) - fit} more questions like these follow: once these "
                     "are answered, run iaso spec ask again")
     files.write_json_atomic(
         files.session_dir(Path(core.root), session) / one_question.ASKED_FILE, {})
     return {"questions": [
         {"question": text, "header": f"Approve {n}/{len(found)}", "multiSelect": False,
-         "options": OPTIONS} for n, text in enumerate(found[:CALL_MAX], 1)]}, said
+         "options": OPTIONS} for n, text in enumerate(found[:fit], 1)]}, said
 
 
 def _codes(logged: Mapping[str, Any]) -> list[str] | None:
@@ -169,8 +209,9 @@ def _codes(logged: Mapping[str, Any]) -> list[str] | None:
 
 
 NOTHING = ("iaso: that yes approved nothing: a text changed since, the question was not the one "
-           "iaso made, a note stands beside the yes, or a judge is set up here and reads the texts "
-           "itself. Do what the note says, tell the owner, then run iaso spec ask again")
+           "iaso made, a part of it got no yes, a note stands beside the yes, or a judge is set up "
+           "here and reads the texts itself. Do what the note says, tell the owner, then run iaso "
+           "spec ask again")
 
 
 def approve(core: Any, made_in: Sequence[tuple[Path, Path]],
@@ -181,18 +222,21 @@ def approve(core: Any, made_in: Sequence[tuple[Path, Path]],
     from iaso.api import open_core
 
     written = []
-    for entry, digest in zip(entries, digests, strict=True):
-        if not asked(entry) or entry.get("answer") != YES:
-            continue    # another question, a no or a change: the landing stays held
-        codes = _codes(entry) if digest and applies(core) else None
+    for group in _groups([(e, d) for e, d in zip(entries, digests, strict=True) if asked(e)]):
+        if not any(entry.get("answer") == YES for entry, _ in group):
+            continue    # a no or a change: the landing stays held
+        codes = _codes(group[0][0])
+        if not applies(core) or not all(d and _codes(e) == codes for e, d in group):
+            codes = None
         for root, path in made_in if codes else ():
             where = core if root == Path(core.root) else open_core(root)
             by_code = {one_question._code(i, r.hash): i for i, r in where.index().items()}
-            ids = [by_code[c] for c in codes if c in by_code]
-            if texts(where, ids)[0] != [entry["question"]]:
+            ids = [by_code[c] for c in codes or () if c in by_code]
+            if texts(where, ids)[0] != [entry["question"] for entry, _ in group]:
                 continue
-            one_question.log_yes(where, ids, digest, "the owner's yes to the texts themselves, "
-                                 "where no judge is set up", lines)
+            one_question.log_yes(where, ids, group[0][1], "the owner's yes to the texts "
+                                 "themselves, where no judge is set up", lines,
+                                 [d for _, d in group] if len(group) > 1 else ())
             path.unlink(missing_ok=True)
             written.append(where)
             break
@@ -201,6 +245,28 @@ def approve(core: Any, made_in: Sequence[tuple[Path, Path]],
     return written
 
 
-def problem(payload: Mapping[str, Any], logged: Mapping[str, Any]) -> str | None:
-    """``one_question.problem`` for a yes to this question."""
-    return one_question.covers(payload, _codes(logged))
+def _groups(asked_: Sequence[tuple[Mapping[str, Any], str]]
+            ) -> Iterable[list[tuple[Mapping[str, Any], str]]]:
+    """The answers of one call as they belong together: the parts of one text in the order they
+    were shown, every other question alone."""
+    group: list[tuple[Mapping[str, Any], str]] = []
+    for row in asked_:
+        code, n, _ = _part(str(row[0]["question"]))
+        if group and not (code and n > 1 and _part(str(group[0][0]["question"]))[0] == code):
+            yield group
+            group = []
+        group.append(row)
+    if group:
+        yield group
+
+
+def problem(payload: Mapping[str, Any], logged: Mapping[str, Any],
+            answers: Mapping[str, Mapping[str, Any]]) -> str | None:
+    """``one_question.problem`` for a yes to this question: to every part, where it has some."""
+    cited = [logged] if _part(str(logged["question"]))[2] == 1 else [
+        answers.get(str(d)) or {} for d in payload.get("answers") or ()]
+    parts = [_part(str(a.get("question") or "")) for a in cited]
+    whole = parts and parts == [(parts[0][0], n, len(parts)) for n in range(1, len(parts) + 1)]
+    codes = [_codes(a) for a in cited]
+    return one_question.covers(
+        payload, codes[0] if whole and all(c == codes[0] for c in codes) else None)

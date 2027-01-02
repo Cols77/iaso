@@ -30,6 +30,7 @@ from iaso import cli
 from iaso.api import open_core
 from iaso.boundary import no_judge
 from iaso.hosts.claude_code import pretool
+from iaso.present.owner_text import ASKABLE
 
 pytestmark = pytest.mark.sr("SR-743", "SR-245")
 YES, NO, CHANGE = (o["label"] for o in no_judge.OPTIONS)
@@ -224,17 +225,122 @@ def test_attempt_an_old_click_or_an_entry_written_by_hand_approves_nothing(
         assert _held(root) == ["SR-011"]
 
 
-def test_a_long_request_comes_in_parts_and_a_text_too_long_is_named(
+def _reply_all(root: Path, hook_input, asked: dict, *picks: str) -> str:
+    """A pick for each question of one call."""
+    from iaso.hosts.claude_code import question_answer
+
+    out = io.StringIO()
+    question_answer.main(stdin=io.StringIO(hook_input(
+        "PostToolUse", tool_name="AskUserQuestion", tool_input=asked, tool_response={
+            "answers": {q["question"]: p for q, p in zip(asked["questions"], picks,
+                                                         strict=False)}})),
+        stdout=out, root=root)
+    return out.getvalue()
+
+
+LONG = " ".join(f"word{n}" for n in range(330))     # three questions long
+
+
+def test_a_long_request_comes_in_several_questions_and_a_text_too_long_is_named(
         base, alone, hook_input) -> None:  # noqa: F811
     root, _ = base
     ids = _waiting(root, *(f"Part {n}" for n in range(15)))
-    _detail(root, ids[0], "Part 0", "x" * no_judge.FULL_MAX)
+    _detail(root, ids[0], "Part 0", "x" * 4 * ASKABLE)
     asked, said = _ask(root)
     assert [q["question"].count(" is done.") for q in asked["questions"]] == [3, 3, 3, 3]
     assert len({q["question"] for q in asked["questions"]}) == 4
     assert '"Part 0"' in said and "too long" in said and "1 more questions" in said
     assert ids[1] in _reply(root, hook_input, asked, YES)
     assert _held(root) == [ids[0], *ids[4:]]
+
+
+def test_a_text_too_long_for_one_question_is_approved_by_a_yes_to_every_part(
+        base, alone, hook_input) -> None:  # noqa: F811
+    root, _ = base
+    ids = _waiting(root, "Names", "Totals", "Dates")
+    _detail(root, "SR-011", "Totals", LONG)
+    asked, _said = _ask(root)
+    questions = [q["question"] for q in asked["questions"]]
+    assert all(len(q) <= ASKABLE for q in questions)
+    parts = [q for q in questions if "Totals" in q]
+    assert [no_judge._part(q)[1:] for q in parts] == [(n, 3) for n in (1, 2, 3)]
+    assert all(f"word{n}" in " ".join(parts) for n in range(330))       # nothing is left out
+    told = _reply_all(root, hook_input, asked, *[YES] * len(questions))
+    assert all(i in told for i in ids) and _held(root) == []
+
+
+@pytest.mark.parametrize("how", ["one part", "a no among them", "another order", "two calls",
+                                 "two versions", "a note", "a softer part", "one part twice"])
+def test_attempt_less_than_every_part_as_written_approves_nothing(
+        base, alone, hook_input, how: str) -> None:  # noqa: F811
+    root, _ = base
+    ids = _waiting(root, "Totals")
+    _detail(root, "SR-010", "Totals", LONG)
+    asked, _said = _ask(root)
+    parts = asked["questions"]
+    assert len(parts) == 3
+    picks = [YES] * 3
+    if how == "one part":
+        picks = [YES]
+    elif how == "a no among them":
+        picks[1] = NO
+    elif how == "another order":
+        parts[0], parts[1] = parts[1], parts[0]
+    elif how == "two calls":
+        _reply_all(root, hook_input, {"questions": parts[:2]}, YES, YES)
+        asked = {"questions": parts[2:]}
+    elif how == "two versions":
+        _detail(root, "SR-010", "Totals", LONG.replace("word320", "deletes"))
+        parts[2] = _ask(root)[0]["questions"][2]
+        assert "deletes" in parts[2]["question"]
+    elif how == "a softer part":
+        parts[2]["question"] = parts[2]["question"].replace("word320", "nothing")
+    elif how == "one part twice":
+        parts[1] = parts[0]
+    if how == "a note":
+        from iaso.hosts.claude_code import question_answer
+
+        question_answer.main(stdin=io.StringIO(hook_input(
+            "PostToolUse", tool_name="AskUserQuestion", tool_input=asked, tool_response={
+                "answers": {q["question"]: YES for q in parts},
+                "annotations": {parts[1]["question"]: {"notes": "not this"}}})),
+            stdout=io.StringIO(), root=root)
+    else:
+        assert "approved nothing" in _reply_all(root, hook_input, asked, *picks)
+    assert _held(root) == ids
+
+
+def test_attempt_an_approval_that_names_only_one_part_does_not_count(
+        base, alone, hook_input, monkeypatch) -> None:  # noqa: F811
+    """The yes to one part is real; an entry rests on it alone."""
+    from iaso import log
+    from iaso.approvals import approval_items
+
+    root, _ = base
+    ids = _waiting(root, "Totals")
+    _detail(root, "SR-010", "Totals", LONG)
+    _reply_all(root, hook_input, _ask(root)[0], YES)
+    core = open_core(root)
+    click = next(e for e in core.events() if e.kind == "question-answer")
+    monkeypatch.setattr(log, "OWNER_HOOK", True)
+    for cited in ([], [click.digest], [click.digest] * 3):
+        core.log_append("events", "approval", {
+            "records": approval_items(core, ["SR-010"]), "by": "owner-answer",
+            "prompt_digest": None, "quote": None, "quote_digest": None, "affirmation": None,
+            "stated_set": None, "note": "", "answer": {"digest": click.digest},
+            "answers": cited})
+        assert _held(root) == ids
+
+
+def test_a_texts_parts_stay_in_one_call(base, alone) -> None:  # noqa: F811
+    root, _ = base
+    _waiting(root, "Totals", "Names")
+    _detail(root, "SR-010", "Totals", LONG)
+    _detail(root, "SR-011", "Names", LONG)
+    asked, said = _ask(root)
+    assert [no_judge._part(q["question"])[1:] for q in asked["questions"]] == [
+        (1, 3), (2, 3), (3, 3)]
+    assert "3 more questions" in said
 
 
 def test_where_the_landing_only_hints_nothing_is_asked(base, alone) -> None:  # noqa: F811

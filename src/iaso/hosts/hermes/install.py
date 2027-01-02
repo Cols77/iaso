@@ -206,11 +206,12 @@ def bound_root(directory: Path) -> Path | None:
     return Path(value) if isinstance(value, str) and value else None
 
 
-def enabled_in_profile() -> bool:
-    """Whether the profile's ``config.yaml`` lists ``iaso`` under ``plugins.enabled``."""
+def enabled_in_profile(home: Path | None = None) -> bool:
+    """Whether the profile's ``config.yaml`` lists ``iaso`` under ``plugins.enabled``. ``home``: of
+    that profile, whatever ``HERMES_HOME`` says."""
     import yaml
     try:
-        config = yaml.safe_load((hermes_home() / "config.yaml").read_text("utf-8")) or {}
+        config = yaml.safe_load(((home or hermes_home()) / "config.yaml").read_text("utf-8")) or {}
         listed = (config.get("plugins") or {}).get("enabled") or []
         return "iaso" in listed
     except (OSError, yaml.YAMLError, AttributeError, TypeError):
