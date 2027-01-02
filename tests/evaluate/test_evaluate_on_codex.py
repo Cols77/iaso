@@ -352,4 +352,4 @@ def test_a_verdict_followed_by_a_stray_newline_mark_still_counts(tmp_path) -> No
 @pytest.mark.sr("SR-466")
 def test_the_evaluator_names_no_model_for_its_cases() -> None:
     """2027-01-02: it chose the largest one itself, and two cases used up five hours of Codex."""
-    assert "Name no model for a case (--model, --owner-model) unless" in proofcheck.BRIEF
+    assert "Name no model for a case or its owner unless" in proofcheck.BRIEF
