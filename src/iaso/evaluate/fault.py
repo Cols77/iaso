@@ -22,19 +22,22 @@ SCHEMA = {"type": "object", "additionalProperties": False, "required": ["fault",
 
 
 def read(workspace: Path) -> dict[str, str]:
-    """The example the evaluator holds at fault, with its right wording."""
+    """What the evaluator holds at fault: an example, with its right wording, or the code."""
     try:
         said, _ = json.JSONDecoder().raw_decode(
             (workspace / "verdict.json").read_text(encoding="utf-8").strip())
-        return complete(said.get("example_fault"))
+        return complete(said.get("example_fault")) or complete({"code": said.get("code_fault")})
     except (OSError, ValueError, AttributeError):
         return {}
 
 
 def complete(said: Any) -> dict[str, str]:
-    """``said`` when every part of it is there, else empty: the code is at fault."""
+    """``said`` when every part of it is there, or what it says of the ``code``; else empty, as
+    nothing usable was named."""
     if not isinstance(said, Mapping):
         return {}
+    if isinstance(said.get("code"), str) and said["code"].strip():
+        return {"code": " ".join(said["code"].split())}
     kept = {k: str(said.get(k) or "").strip() for k in PARTS}   # as written: its spaces count
     kept |= {k: " ".join(str(said.get(k) or "").split()) for k in ("requirement", "example", "why")}
     return kept if all(kept.values()) else {}
@@ -45,13 +48,12 @@ def name(said: Mapping[str, str]) -> str:
 
 
 def found(core: Any, verdict: Any, members: Collection[str]) -> tuple[dict[str, str], str]:
-    """The fault of a refused proof when it is an example's and may be corrected; empty: the code
-    is at fault, which is also the answer whenever anything is unsure. Then also why the example
-    the evaluator named is not taken to be at fault."""
+    """The fault of a refused proof when it is an example's and may be corrected, else empty. Then
+    also why the example the evaluator named is not taken to be at fault: the code is."""
     from iaso.capture.proof import NOT_VERIFIED
 
     said = verdict.fault
-    if verdict.verdict != "not verified" or not said or said["requirement"] not in members:
+    if verdict.verdict != "not verified" or said.get("requirement") not in members:
         return {}, ""
     record = core.index().get(said["requirement"])
     if record is None or all(e.id != said["example"] for e in record.examples):

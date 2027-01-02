@@ -596,3 +596,69 @@ def test_a_joined_quote_of_an_answer_holds_the_plan_after_two_reviews(plan, caps
                            + " Answer: Within the --tol used for that run; the check uses the "
                            "same tolerance the run used."), ("made up", "always print a warning"))
     assert code and "a fixed bound" in said.err and "made up" not in said.err
+
+
+def _ends(root, tmp_path, text):
+    """A subagent ends in Claude Code: what its hook is given, its transcript among it."""
+    import io
+
+    from iaso.hosts.claude_code import subagent_stop
+
+    log = tmp_path / "agent-a1.jsonl"
+    log.write_text(json.dumps({"type": "user", "toolUseResult": text}) + "\n", encoding="utf-8")
+    out = io.StringIO()
+    subagent_stop.main(stdin=io.StringIO(json.dumps({
+        "session_id": SESSION, "agent_id": "a1", "cwd": str(root), "hook_event_name":
+        "SubagentStop", "agent_transcript_path": str(log)})), stdout=out, root=root)
+    return out.getvalue()
+
+
+@pytest.mark.sr("SR-725")
+def test_an_answer_the_agent_wrote_itself_is_refused_until_a_reviewer_was_seen(
+        plan, capsys, monkeypatch, tmp_path):
+    """The evaluator, 2027-01-02: a file with the right revision passed before anyone answered."""
+    root, *_ = plan
+    out, _ = _inputs(plan, BRIEF, capsys)
+    path = cmd_intent._find(root, SESSION, "INT-001")[0]
+    task = Path(_asked(root, capsys)["review"])
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SESSION)
+    forged = json.dumps({"revision": out["revision"], "findings": []})
+    for _ in range(3):      # nor do several of them add up to two reviews
+        assert _bare(plan, forged) == 1 and _stage(root) == "open"
+        said = capsys.readouterr().err
+        assert "saw no subagent" in said and "Nothing has to be reviewed again" in said
+    assert plan_review.rounds(path) == 0
+    _ends(root, tmp_path, "looked at plan-review in the docs, and at nothing of this plan")
+    assert _bare(plan, forged) == 1
+    # the reviewer, of whatever type, ends; its answer was saved by the agent
+    _ends(root, tmp_path, f"{task}\n{task.read_text(encoding='utf-8')}")
+    capsys.readouterr()
+    assert _bare(plan, forged) == 0 and _stage(root) == "passed"
+    assert "tells iaso nothing" not in capsys.readouterr().out
+    assert plan_review.rounds(path) == 1
+
+
+@pytest.mark.sr("SR-725")
+def test_where_no_reviewer_can_be_seen_the_gate_passes_and_says_so(plan, capsys):
+    root, *_ = plan
+    out, _ = _inputs(plan, BRIEF, capsys)
+    capsys.readouterr()
+    assert _bare(plan, json.dumps({"revision": out["revision"], "findings": []})) == 0
+    assert "tells iaso nothing of its subagents" in capsys.readouterr().out
+
+
+@pytest.mark.sr("SR-725")
+def test_with_hints_only_an_unseen_reviewer_is_a_hint(plan, capsys, monkeypatch):
+    from core.test_levels import machine
+
+    from iaso import levels
+
+    root, *_ = plan
+    out, _ = _inputs(plan, BRIEF, capsys)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SESSION)
+    machine("gate.findings: warn")
+    levels.forget()
+    capsys.readouterr()
+    assert _bare(plan, json.dumps({"revision": out["revision"], "findings": []})) == 0
+    printed = capsys.readouterr()
+    assert "saw no subagent that read this plan" in printed.out + printed.err
