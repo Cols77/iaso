@@ -19,6 +19,7 @@ from hosts_helpers import make_project
 from iaso.api import open_core
 from iaso.cli import main
 from iaso.hosts.common import instruction_block
+from iaso.paths import IasoPaths
 
 pytestmark = pytest.mark.sr("SR-282")
 
@@ -31,7 +32,7 @@ def project(repo: Path, write_record, monkeypatch) -> Path:
 
 
 def _stated(repo: Path) -> dict:
-    return json.loads((repo / ".iaso" / "session" / "stated.json").read_text("utf-8"))
+    return json.loads(IasoPaths(repo).stated.read_text("utf-8"))
 
 
 def _edit_record(repo: Path) -> None:

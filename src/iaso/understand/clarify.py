@@ -322,7 +322,11 @@ def repository(root: Path) -> dict[str, Any]:
 
 
 def context_path(root: Path, session: str, digest: str) -> Path:
-    return files.session_dir(root, session) / "clarify_context" / f"{short(digest)}.json"
+    """With the receipts (SR-746): it holds the reply the owner's message answered."""
+    from iaso.paths import IasoPaths
+
+    return IasoPaths(root).own_session() / files.session_dir(
+        root, session).name / "clarify_context" / f"{short(digest)}.json"
 
 
 def frozen_context(root: Path, session: str, digest: str, transcript: Any = None,

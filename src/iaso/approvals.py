@@ -394,7 +394,9 @@ def _prompt_log(paths: Any) -> tuple[list[Mapping[str, Any]], dict[str, Mapping[
     log changed (report-e8bbe3f7: each lookup parsed the whole 4.5 MB log, 68 times per judge
     job)."""
     key = []
-    for log in paths.prompt_logs:
+    store = paths.owner_store()
+    # with the rows that say which lines are the owner's (SR-745): one can come later
+    for log in (*paths.prompt_logs, *([store / "messages"] if store is not None else ())):
         try:
             st = log.stat()
             key.append((str(log), st.st_mtime_ns, st.st_size))

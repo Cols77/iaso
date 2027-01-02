@@ -10,6 +10,7 @@ import pytest
 
 from iaso import approvals, cli
 from iaso.api import open_core
+from iaso.paths import IasoPaths
 
 pytestmark = pytest.mark.sr("SR-208")
 
@@ -38,7 +39,7 @@ def log_prompt(root: Path, text: str, at: str = "2026-10-06T03:00:00Z",
 
 def state_set(root: Path, ids: list[str], at: str = "2026-10-06T02:59:00Z") -> None:
     index = open_core(root).index()
-    stated = root / ".iaso" / "session" / "stated.json"
+    stated = IasoPaths(root).stated
     stated.parent.mkdir(parents=True, exist_ok=True)
     stated.write_text(json.dumps({"at": at, "session": "s1", "reply_after_prompt": None,
                                   "records": [{"id": i, "hash": index[i].hash} for i in ids]}),
