@@ -340,3 +340,42 @@ def test_nothing_is_served_where_no_codex_hook_ran(tmp_path: Path) -> None:
     with gitfolder.serving(root):
         time.sleep(1.2)
     assert run_git(root, "for-each-ref", "refs/iaso") == ""
+
+
+def test_the_worker_goes_to_no_folder_but_a_checkout_of_this_repository(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso import background
+    from iaso.understand import worker
+
+    other, tree = make_repo(tmp_path / "other"), add_worktree(repo, tmp_path / "side", "side")
+    went: list[str] = []
+    monkeypatch.setattr(background, "ensure_worker", lambda *_a: True)
+    monkeypatch.setattr(background, "launch", lambda argv, root, **_k: went.append(str(root)))
+    monkeypatch.setattr(log, "commit_asked", lambda key, *_a: went.append(key) or [])
+    for folder in (other, tmp_path, repo, tree):
+        background.ask(repo, "s", "map", map_root=str(folder))
+        background.ask(repo, "s", "commit", key=str(folder), records={}, written=[])
+        worker.do_asked(repo, "s", [])
+    assert went == [str(repo), str(repo), str(tree), str(tree)]
+
+
+def test_a_version_that_is_not_kept_is_said_once_when_the_command_ends(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    from iaso.contracts import Target
+
+    monkeypatch.setattr(gitfolder, "START_S", 0.0)
+    monkeypatch.setattr(gitfolder, "_gone", False)
+    monkeypatch.setattr(links, "_NOT_KEPT", {})
+    at_end: list[Any] = []
+    monkeypatch.setattr(links.atexit, "register", at_end.append)
+    for name in ("greet.py", "new.py"):
+        (repo / name).write_text("print('changed')\n", encoding="utf-8")
+    core = open_core(repo)
+    with _sandbox(monkeypatch):
+        for name in ("greet.py", "new.py", "greet.py"):
+            links._keep_pinned_version(core, Target(path=name), PIN)
+    assert len(at_end) == 1 and not capsys.readouterr().err
+    at_end[0]()
+    said = capsys.readouterr().err
+    assert said.count("\n") == 1 and "greet.py, new.py" in said and "Commit it before" in said
+    monkeypatch.setattr(gitfolder, "_gone", False)

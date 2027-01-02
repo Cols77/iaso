@@ -281,6 +281,24 @@ def _close_rechecked(core: Any, job: Job) -> None:
                             "its record changed; the judge no longer asks it")
 
 
+def _beside(core: Any, inputs: Mapping[str, Any]) -> dict[str, Any]:
+    """What iaso itself writes in a job beside its records, and nothing else: the judge's model is
+    shown all of it, and any program of the project can write a job file."""
+    from iaso import questions
+    from iaso.understand import backlog
+
+    out: dict[str, Any] = {}
+    if inputs.get("pass") == backlog.PASS:
+        out = {"pass": backlog.PASS, "total": int(inputs.get("total") or 0)}
+    if recheck := [i for i in inputs.get("recheck") or ()
+                   if isinstance(i, str) and questions.get(core.root, i)]:
+        out["recheck"] = recheck
+    if answered := [a for a in inputs.get("answered") or ()
+                    if isinstance(a, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", a)]:
+        out["answered"] = answered
+    return out
+
+
 def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
     """The inputs rebuilt from the logs, as they stand when the worker runs the job. A bare job
     (the question-answer hook's) names its records by id alone."""
@@ -293,7 +311,7 @@ def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
     records = entries_for(core, ids)
     if not records:
         return None
-    return {**{k: v for k, v in job.inputs.items() if k != "records"}, "records": records}
+    return {**_beside(core, job.inputs), "records": records}
 
 
 def _read_by_a_later_job(core: Any, job: Job) -> bool:

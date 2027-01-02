@@ -65,14 +65,19 @@ def check_now(core: Any, job: Job) -> bool | None:
 
 
 def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
-    """The job's inputs while its wording is still registered; else nothing is left to check."""
+    """The inputs rebuilt from the registered wording, the one an answer would bind to, and the
+    open questions; None once it is no longer registered. What the job file says of it counts
+    for nothing: any program of the project can write one."""
     if core is None:
         return None
     from iaso.understand import judge
 
     key = (job.inputs.get("wording") or {}).get("key")
-    return job.inputs if any(w.get("key") == key
-                             for w in judge.reworded(core.root, job.session)) else None
+    worded = next((w for w in judge.reworded(core.root, job.session) if w.get("key") == key), None)
+    # an answer binds by the key: it has to be the key of the words the judge reads
+    if worded is None or judge.question_key(worded.get("question")) != key:
+        return None
+    return _inputs(core, job.session, worded)
 
 
 def describe(job: Job) -> str:
@@ -80,6 +85,8 @@ def describe(job: Job) -> str:
 
 
 def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
+    if core is not None and recompute(core, job) != job.inputs:
+        return Applied(job=job.id)      # registered anew while the judge read the earlier one
     if core is not None and answer.get("same") is True:
         from iaso.understand import judge
 

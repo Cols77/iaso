@@ -148,6 +148,12 @@ def worktrees(root: Path) -> list[Worktree]:
     return out
 
 
+def beside(of: Path, path: Path | str) -> bool:
+    """Whether ``path`` is the checkout ``of`` or one that git's own list names beside it."""
+    return Path(path).resolve() in {Path(of).resolve(),
+                                    *(tree.path.resolve() for tree in worktrees(of))}
+
+
 def branch_tips(common: Path) -> dict[str, str]:
     """``{branch: tip}`` for every local branch: loose files under ``refs/heads`` (which win)
     and ``packed-refs``."""

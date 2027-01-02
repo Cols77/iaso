@@ -7,6 +7,8 @@ Repinning refreshes pins, logs a ``repin`` event and never confirms anything.
 
 from __future__ import annotations
 
+import atexit
+import sys
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import nullcontext
@@ -211,6 +213,15 @@ def _blob_store(root: Path) -> Path | None:
     return Path(common.strip()) / "iaso" / "pin_blobs.json" if common else None
 
 
+_NOT_KEPT: dict[str, str] = {}      # file -> why git could not be given the version linked to
+
+
+def _say_not_kept() -> None:
+    print(f"iaso: the link is saved, but not the text it was made on: {', '.join(_NOT_KEPT)} "
+          f"({next(iter(_NOT_KEPT.values()))}). Commit it before you change it again, or iaso "
+          "can't show later what changed", file=sys.stderr)
+
+
 def _keep_pinned_version(core: Core, target: Target, target_hash: str,
                          holder: Record | None = None) -> None:
     """SR-166 EX-2: a pin on an uncommitted file version keeps that version as a git blob,
@@ -236,8 +247,13 @@ def _keep_pinned_version(core: Core, target: Target, target_hash: str,
         from iaso import gitfolder
 
         if gitfolder.closed(core.root):
-            gitfolder.ask(core.root, "pin", pin=target_hash,
-                          text=(Path(core.root) / rel).read_text(encoding="utf-8"))
+            try:
+                gitfolder.ask(core.root, "pin", pin=target_hash,
+                              text=(Path(core.root) / rel).read_text(encoding="utf-8"))
+            except gitfolder.Closed as exc:
+                if not _NOT_KEPT:
+                    atexit.register(_say_not_kept)
+                _NOT_KEPT[rel] = str(exc)
             return
         blob = (_git_text(core.root, ["hash-object", "-w", "--", rel]) or "").strip()
         if blob:

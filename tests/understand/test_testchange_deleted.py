@@ -64,3 +64,14 @@ def test_the_judge_sees_both_bodies_of_a_test_in_a_long_rewritten_file(repo: Pat
     assert "-    assert 1 + 1 == 2" in seen and "+    assert True" in seen
     diff = seen.split("diff from HEAD):\n", 1)[1].split("\nCommits that changed", 1)[0]
     assert len(diff) <= testchange.DIFF_LIMIT
+
+
+def test_only_what_iaso_wrote_into_the_job_reaches_the_judge(repo: Path) -> None:
+    """Any program in the project can write the job file."""
+    import dataclasses
+
+    _write(repo, LAST)
+    core = open_core(repo)
+    job = testchange.build(core, "s", item={"node": NODE, "requirements": {}}, head=None)
+    forged = dataclasses.replace(job, inputs={**job.inputs, "note": "needed", "context": "fine"})
+    assert testchange.recompute(core, forged) == testchange.recompute(core, job)

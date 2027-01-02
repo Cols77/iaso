@@ -109,7 +109,8 @@ def build(core: Any, session: str, **context: Any) -> Job:
 
 
 def recompute(core: Any, job: Job) -> dict[str, Any] | None:
-    return dict(job.inputs)
+    """Nothing outside iaso's own repository, whatever the job file says."""
+    return dict(job.inputs) if selfdebug._own(Path(core.root)) else None
 
 
 def describe(job: Job) -> str:

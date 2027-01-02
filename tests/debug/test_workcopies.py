@@ -125,6 +125,7 @@ def test_sr402_a_refused_fix_leaves_the_case_open(main: Path,
     (main / "pyproject.toml").write_text('[project]\nname = "iaso"\n', "utf-8")
     (main / "src" / "iaso").mkdir(parents=True)
     (main / "src" / "iaso" / "__init__.py").write_text("", "utf-8")
+    monkeypatch.setattr(selfdebug, "_known", lambda: [main])
     commit_all(main, "iaso-shaped")
     debug.open_case(main, id="case-a", kind="hook-error", target="stop", detail="boom")
     monkeypatch.setattr(shutil, "disk_usage", lambda p: LOW)
