@@ -520,8 +520,8 @@ def taken_over(core: Any, session: str, data: Mapping[str, Any]) -> None:
     """The session ``session`` takes over a loop started on an idea: the owner's words it opened
     on are put in main's message log for it, once they are found again where they were first
     logged. ``ValueError`` when they are not: nobody's say-so stands in for them."""
+    from iaso import messagelog
     from iaso.approvals import is_owner_entry
-    from iaso.hosts.claude_code.prompt import _append_jsonl
     from iaso.paths import state_dir
     from iaso.words import events_of
     from iaso.workcopy import main_root
@@ -544,7 +544,7 @@ def taken_over(core: Any, session: str, data: Mapping[str, Any]) -> None:
     if not found:
         raise ValueError("the owner's words this loop opened on are not in the log")
     main = main_root(Path(core.root))
-    _append_jsonl(state_dir(main) / "session" / "prompts.jsonl",
+    messagelog.append(main, state_dir(main) / "session" / "prompts.jsonl",
                   {**said, "session": session, "at": _now(), "origin": "owner"})
     turn = state_dir(Path(core.root)) / "session" / session / "turn.json"
     if turn.exists():   # the answers of this turn are to the loop's request, not to the brief
@@ -711,6 +711,10 @@ def put_off(root: Path | str, items: list[dict[str, str]], loop: str,
     """SR-647: each part the loop ``loop`` puts off is an idea. The same part again, from it or
     from an intent it ``replaces``, updates its idea; one only close to another is added and
     names it, for the clean-up to sort out."""
+    from iaso import gitfolder
+
+    if gitfolder.closed(root):
+        return gitfolder.ask(root, "put_off", items=items, loop=loop, replaces=list(replaces))
     out = []
     with change(root) as rows:
         for item in items:
@@ -789,13 +793,13 @@ def typed(root: Path | str, entry: Mapping[str, Any]) -> list[str]:
 
 def _keep_in_main(root: Path | str, entry: Mapping[str, Any]) -> None:
     """The message also goes to main's log: the idea outlives the work copy it was typed in."""
-    from iaso.hosts.claude_code.prompt import _append_jsonl
+    from iaso import messagelog
     from iaso.paths import state_dir
     from iaso.workcopy import main_root
 
     main = main_root(Path(root))
     if main.resolve() != Path(root).resolve():
-        _append_jsonl(state_dir(main) / "session" / "prompts.jsonl", entry)
+        messagelog.append(main, state_dir(main) / "session" / "prompts.jsonl", entry)
 
 
 # ------------------------------------------------------------------------------ the commands
@@ -889,16 +893,25 @@ def _add(root: Path, args: argparse.Namespace) -> list[str]:
         items = [{"idea": args.text, "why": args.why, "priority": args.priority,
                   "reason": args.reason}]
     loop = args.loop if args.loop is not None else _loop_here(root)
+    from iaso import gitfolder
+
+    out = [f"not added, already built by {item['built']}: {item['idea']}"
+           for item in items if item.get("built")]
+    found = [{"text": str(item["idea"]).strip(), "why": str(item["why"]).strip(),
+              "loop": str(item.get("loop") or loop), "priority": str(item["priority"]),
+              "reason": str(item.get("reason") or "").strip()}
+             for item in items if not item.get("built")]
+    return out + (gitfolder.ask(root, "ideas", ideas=found) if gitfolder.closed(root)
+                  else agents_ideas(root, found))
+
+
+def agents_ideas(root: Path | str, found: list[dict[str, str]]) -> list[str]:
+    """Save ideas of the agent's; a line for each."""
     out = []
     with change(root) as rows:
-        for item in items:
-            if item.get("built"):
-                out.append(f"not added, already built by {item['built']}: {item['idea']}")
-                continue
-            near = nearest(rows, str(item["idea"]))
-            row = new(rows, str(item["idea"]).strip(), why=str(item["why"]).strip(),
-                      loop=str(item.get("loop") or loop), priority=str(item["priority"]),
-                      reason=str(item.get("reason") or "").strip(), near=near)
+        for idea in found:
+            near = nearest(rows, idea["text"])
+            row = new(rows, near=near, **idea)
             out += [f"{row['id']} added, marked as the agent's: {row['text']}",
                     *filter(None, [near_line(near)])]
     return out

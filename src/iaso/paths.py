@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 # where the installers put the claude command: npm's global prefix, the native installer,
@@ -28,6 +31,40 @@ def state_dir(root: Path) -> Path:
     """``<root>/.iaso``: the only records folder iaso supports (an old project is converted,
     SR-432)."""
     return Path(root) / ".iaso"
+
+
+def drop_links_out(root: Path, session: str,
+                   confined: Callable[[], bool] = lambda: True) -> list[str]:
+    """Remove each link in iaso's folder that leads out of the project; their names, and where
+    they led. iaso makes none, and any program of the project can: one in a host's sandbox would
+    have a hook or the worker, which run outside it, write in a folder it can't reach itself.
+    shortcut: a link made between this look and a write is still followed; open each folder by
+    handle (``dir_fd``) if that is ever seen. ``.iaso`` itself may be a link: iaso's own folder
+    names stand between its target and every file it writes. ``confined`` says whether the host
+    has a sandbox, and is asked only once such a link is found."""
+    top, home = state_dir(root), Path(root).resolve()
+    gone: list[str] = []
+
+    def look(place: Path) -> None:
+        try:
+            entries = list(os.scandir(place))
+        except OSError:
+            return
+        for entry in entries:
+            if entry.is_symlink():
+                target = Path(entry.path).resolve()
+                if not target.is_relative_to(home) and confined():
+                    try:
+                        os.unlink(entry.path)
+                    except OSError:
+                        continue
+                    gone.append(f"{Path(entry.path).relative_to(root).as_posix()} -> {target}")
+
+    # first the folder above: what is below a link that goes is never looked into. Of the session
+    # folders only this one's, where its hooks and worker write: all of them took 10 ms a hook
+    for place in (top, top / "cache", top / "log", top / "session", top / "session" / session):
+        look(place)
+    return gone
 
 
 def holds_records(candidate: Path) -> bool:
@@ -94,9 +131,24 @@ class IasoPaths:
         self.lock = self.cache / "log.lock"
         self.prompts = self.session / "prompts.jsonl"
         self.status = self.session / "status.json"
-        self.stated = self.session / "stated.json"
         self.escalations = self.session / "escalations.jsonl"
         self.errors = self.session / "errors.log"
+
+    def own_session(self) -> Path:
+        """SR-746: what says what the owner was shown and what their words answer (the last
+        reply's records and text, the checked wordings of a question). It decides what a yes
+        covers, so it lies with the owner's receipts and not in the project, where any program
+        can write; one folder per checkout. The session folder where there is no store.
+        shortcut: a removed checkout's folder stays (some KB); clear it when it grows."""
+        store = self.owner_store()
+        if store is None:
+            return self.session
+        return store / "session" / hashlib.sha256(
+            str(self.root.resolve()).encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+    @property
+    def stated(self) -> Path:
+        return self.own_session() / "stated.json"
 
     @property
     def prompt_logs(self) -> list[Path]:
@@ -114,11 +166,19 @@ class IasoPaths:
         return logs
 
     def prompt_lines(self) -> list[str]:
-        """Every line of the prompt logs, the checkout's own last so its entries win."""
+        """The lines of the prompt logs that iaso's hook wrote (SR-745), the checkout's own last
+        so its entries win: any program of the project can add one."""
+        from iaso import messagelog
+
+        return messagelog.known(self.root, self.logged_lines())
+
+    def logged_lines(self) -> list[str]:
+        """Every line of the prompt logs, whoever wrote it: for display and checks only."""
         lines: list[str] = []
         for log in self.prompt_logs:
             try:
-                lines.extend(log.read_text(encoding="utf-8").splitlines())
+                # not splitlines: a pasted U+2028 stands inside a line
+                lines.extend(filter(None, log.read_text(encoding="utf-8").split("\n")))
             except (OSError, UnicodeDecodeError):
                 pass
         return lines

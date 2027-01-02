@@ -411,3 +411,37 @@ def test_an_empty_answers_keeps_the_premise_digest(world: Path) -> None:
     answered = premise.Premise(messages=found.messages, answers=(
         {"question": ASK, "options": [], "answer": "Every page"},))
     assert answered.digest != found.digest
+
+
+@pytest.mark.sr("SR-609")
+def test_the_wording_judged_is_the_registered_one_whatever_the_job_file_says(
+        world: Path, hook_input, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Any program in the project can write a job file: an answer to one question is never tied
+    to another because the file shows the judge a harmless wording."""
+    import dataclasses
+
+    from iaso.understand import queue, rewordcheck
+
+    queued: list[Any] = []
+    monkeypatch.setattr(rewordcheck, "check_now", lambda core, job: None)   # no judge now
+    monkeypatch.setattr(queue, "enqueue", lambda core, job: queued.append(job))
+    judge_asks(world, (ASK, ["SR-001"]))
+    worded = "Is the blue header fine?"
+    answer(world, hook_input, worded, "Every page")
+    core = open_core(world)
+    judge.reword(core, SESSION, [judge.question_key(ASK)], worded, "Pages",
+                 [{"label": "Every page", "description": ""}, {"label": "No", "description": ""}])
+    (job,) = queued
+    forged = dataclasses.replace(job, inputs={**job.inputs, "wording": {
+        **job.inputs["wording"], "question": ASK}})
+    assert rewordcheck.recompute(core, forged) == job.inputs
+    rewordcheck.apply(core, forged, {"same": True})
+    assert judge.unanswered_anywhere(open_core(world))
+    # nor by registering other words under that question's key
+    path, _project = judge._wordings(world, SESSION)
+    kept = files.read_json(path)
+    files.write_json_atomic(path, [{**kept[0], "question": ASK}])
+    assert rewordcheck.recompute(core, job) is None
+    files.write_json_atomic(path, kept)
+    rewordcheck.apply(core, job, {"same": True})
+    assert judge.unanswered_anywhere(open_core(world)) == []

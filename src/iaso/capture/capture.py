@@ -25,6 +25,7 @@ from iaso.capture.records import (
     intent_fields,
     is_short_answer,
     new_record,
+    only,
     owner_next,
     record_fields,
     rewrite,
@@ -43,6 +44,15 @@ UPDATABLE = {"intent": ("readback", "will", "wont", "assumptions", "add_assumpti
              "requirement": ("statement", "title", "examples", "add_examples", "proof",
                              "guards"),
              "decision": ("chosen", "alternatives", "rationale", "title", "recommended")}
+
+# what each part of a capture document takes; ``updates`` has its own list (``UPDATABLE``)
+TAKES = {"intent": ("quote", "readback", "title", "question", "problem", "will", "wont",
+                    "assumptions", "mode", "supersedes"),
+         "requirement": ("title", "statement", "feature", "examples", "proof", "guards",
+                         "implemented_by", "supersedes"),
+         "decision": ("title", "question", "chosen", "alternatives", "recommended", "matters",
+                      "rationale", "quote", "decides", "supersedes"),
+         "example": ("id", "given", "when", "then", "quote", "prompt")}
 
 
 DROPPED = ("iaso: {id} lost {n} of its {key}: `{key}` in an update replaces the whole list. "
@@ -81,8 +91,38 @@ def check_quote(core: Core, prompt: str, quote: str) -> Mapping[str, Any]:
         raise CaptureError(str(exc)) from exc
     if not quote_in_prompt(normalize_text(quote), normalize_text(str(entry["text"]))):
         raise CaptureError("the quote is not a verbatim part of that prompt; the owner's "
-                           "words are never paraphrased into a quote")
+                           "words are never paraphrased into a quote" + _said_in(core, quote))
     return entry
+
+
+def _said_in(core: Core, quote: str) -> str:
+    """Where the words do stand, when exactly one other message holds them (the lean round,
+    2027-01-02: the agent had named an older request and then tried one wording after another)."""
+    from iaso.approvals import prompt_entries, quote_in_prompt
+    from iaso.normalize import normalize_text
+
+    said = normalize_text(quote)
+    found = {str(e.get("digest")): e for e in prompt_entries(core.paths)
+             if quote_in_prompt(said, normalize_text(str(e.get("text") or "")))}
+    if len(found) != 1:
+        return ""
+    (digest, entry), = found.items()
+    return (f". These words stand in another message, of {entry.get('at')}: if that is the "
+            f"request, give --prompt {digest}")
+
+
+def _known(index: Mapping[str, Any], kind: str, item: Mapping[str, Any], name: str) -> None:
+    """Refuse a key iaso would drop without a word (the lean round, 2027-01-02: ``id`` in
+    ``intent``, meant to add to that intent, was read as a new intent with no quote)."""
+    rid = str(item.get("id") or "")
+    if kind != "example" and rid:
+        if rid not in index or index[rid].kind != kind:
+            raise CaptureError(f"{name}: no {kind} {rid}. A new one takes no id: iaso gives it")
+        add = (f'To add requirements or decisions to it, write "intent": "{rid}", with no quote '
+               "and no readback. " if kind == "intent" else "")
+        raise CaptureError(f'{name}: {rid} exists already. {add}To change {rid} itself, write '
+                           f'"updates": [{{"id": "{rid}", ...}}]')
+    only(TAKES[kind], item, name)
 
 
 def _as_list(value: Any, name: str) -> list[Any]:
@@ -98,6 +138,7 @@ def _examples(raw: Any, name: str, start: int = 1) -> list[dict[str, Any]]:
     for n, item in enumerate(_as_list(raw, name), start=start):
         if not isinstance(item, Mapping):
             raise CaptureError(f"{name}[{n - start}] must be a mapping")
+        _known({}, "example", item, f"{name}[{n - start}]")
         out.append(example_entry(str(item.get("id") or f"EX-{n}"), str(item.get("given") or ""),
                                  str(item.get("when") or ""), str(item.get("then") or ""),
                                  item.get("quote")))
@@ -175,6 +216,7 @@ class _Plan:
                 raise CaptureError(f"no intent {raw_intent}")
             self.intent_ref = raw_intent
         elif isinstance(raw_intent, Mapping):
+            _known(index, "intent", raw_intent, "intent")
             self.intent = intent_fields(
                 str(raw_intent.get("quote") or ""), str(raw_intent.get("readback") or ""),
                 will=raw_intent.get("will"), wont=raw_intent.get("wont"),
@@ -207,6 +249,7 @@ class _Plan:
         for n, item in enumerate(_as_list(doc.get("requirements"), "requirements")):
             if not isinstance(item, Mapping):
                 raise CaptureError(f"requirements[{n}] must be a mapping")
+            _known(index, "requirement", item, f"requirements[{n}]")
             title = title_or(item.get("title"), item.get("statement"))
             if not title:
                 raise CaptureError(f"requirements[{n}] needs a title or a statement")
@@ -245,6 +288,7 @@ class _Plan:
         for n, item in enumerate(_as_list(doc.get("decisions"), "decisions")):
             if not isinstance(item, Mapping):
                 raise CaptureError(f"decisions[{n}] must be a mapping")
+            _known(index, "decision", item, f"decisions[{n}]")
             question = " ".join(str(item.get("question") or "").split())
             chosen = " ".join(str(item.get("chosen") or "").split())
             if not question or not chosen:
@@ -448,16 +492,36 @@ UNCHECKED_NOTE = ("quote not checked (no --prompt): it is kept as the agent's qu
                   "<digest> of the owner's logged prompt")
 
 
-def _check_quotes(core: Core, plan: _Plan, prompt: str | None) -> bool:
+def _answers(intent: Mapping[str, Any]) -> bool:
+    """The intent quotes an answer, which is in no message."""
+    return bool(intent.get("question")) or is_short_answer(intent["quote"])
+
+
+def quoted_request(core: Core, prompt: str | None, quote: str | None,
+                   question: str | None = None) -> str | None:
+    """The request ``quote`` counts for, checked to hold it: ``prompt``, or the open loop's own
+    when none is given. None: no quote, or nothing to check it against."""
+    from iaso.understand.cmd_intent import request_for
+
+    found = request_for(core, prompt) if quote else None
+    if not found or not prompt and _answers({"quote": quote, "question": question}):
+        return None
+    return str(check_quote(core, found, str(quote))["digest"])
+
+
+def _check_quotes(core: Core, plan: _Plan, prompt: str | None, named: bool = True) -> bool:
     """Check every quote the document stores as the owner's words against the logged
     prompt (before anything is written), and pin each example or decision quote to that
     prompt (``prompt`` on it; R8 A: triage counts only verified words). Returns whether
-    a quote was left unchecked: no ``--prompt`` was given."""
+    a quote was left unchecked: no ``--prompt`` was given and no loop is open, or the quote is
+    a short answer and the prompt is the loop's own, not ``named``."""
     examples = [e for item in plan.requirements for e in item["fields"]["examples"]
                 if e.get("quote")]
     added = [e for _, changes in plan.updates for e in changes.get("examples") or []
              if e.get("quote") and not e.get("prompt")]
     decisions = [d["fields"] for d in plan.decisions if d["fields"].get("quote")]
+    if not named and plan.intent is not None and _answers(plan.intent):
+        prompt = None
     if not prompt:
         return plan.intent is not None or bool(examples) or bool(added)
     from iaso.approvals import quote_in_prompt
@@ -471,7 +535,7 @@ def _check_quotes(core: Core, plan: _Plan, prompt: str | None) -> bool:
         if not quote_in_prompt(normalize_text(str(example["quote"])), text):
             raise CaptureError(f"the quote of example {example['id']} is not a verbatim part "
                                "of that prompt; the owner's words are never paraphrased "
-                               "into a quote")
+                               "into a quote" + _said_in(core, str(example["quote"])))
         example["prompt"] = prefix
     for example in added:  # an update keeps earlier examples' quotes as they were
         if quote_in_prompt(normalize_text(str(example["quote"])), text):
@@ -508,6 +572,11 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
     """Write the read-back ``doc`` as proposed records; see the module docstring."""
     plan = _Plan(core, doc)
     from iaso import access, levels, stages
+    from iaso.understand.cmd_intent import request_for
+
+    named = prompt_digest is not None
+    if plan.intent is not None or not doc.get("answer_links"):  # those name the request answered
+        prompt_digest = request_for(core, prompt_digest)
 
     got = stages.active(core.root)   # SR-593/DEC-876: capture writes records at clarify and plan
     allowed = next(r for r in access.ROWS if r.name == "records").stages
@@ -543,7 +612,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             targets.append((plan.intent_ref, str(held.fields.get("prompt") or "") if held
                             else str(prompt_digest or "")))
         require_pick(core, targets)   # SR-396 EX-3: the pick is the owner's, in this loop
-    unchecked = _check_quotes(core, plan, prompt_digest)
+    unchecked = _check_quotes(core, plan, prompt_digest, named)
     if prompt_digest:
         from iaso.approvals import find_prompt
 
@@ -649,6 +718,9 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
         if before is not None and before.confirmation == "confirmed" and \
                 rewritten.hash != record.hash:
             again.append(record_id)
+    if plan.intent_ref in updated:  # written from the text this same capture gave the intent
+        for rid in sr_ids:
+            repin_own_target(core, rid, plan.intent_ref)
     # one cascade (SR-242): the judge job queued below asks judge and takes the fast track
     from iaso.understand import premise
     from iaso.understand.lineage import bind_links
@@ -757,7 +829,7 @@ def repin_own_target(core: Core, source: str, target: str) -> None:
     for state in core.link_states([source]):
         if state.link.target.record == target and state.state == "stale" \
                 and state.moved == "target":
-            repin(core, state.link.id, note="iaso capture: the escalated set's anchor")
+            repin(core, state.link.id, note="iaso capture: both were written by it")
 
 
 def load_document(text: str) -> Mapping[str, Any]:

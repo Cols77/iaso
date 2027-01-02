@@ -47,10 +47,32 @@ a trusted hash per hook, so the owner trusts iaso's hooks once in Codex before t
 | stop | `Stop` hook: `iaso hook stop --host codex --format claude` (block at most once, never while `stop_hook_active`) | yes | `iaso turn end` |
 | stop (owner summary) | `notify` in `.codex/config.toml`: `iaso hook stop --host codex --format text --notify`, Codex appends the turn's JSON; it refreshes the status, never blocks and never rewrites the stated set (`notify` output is not shown to the owner) | yes, unless the project or user configuration already sets `notify` (kept) | `iaso status` |
 | session env | `register(ctx)` calls `ctx.register_session_env` for `IASO_SESSION_ID` and the agent-session marker: each session's tool subprocesses get its own `IASO_SESSION_ID` (the id the hooks pass to iaso) and `hermes`, resolved at spawn, only for sessions a hook has seen inside the project root; a Hermes without it falls back to the process-wide marker below | yes | marker |
-| new record IDs (SR-257) | Codex keeps `.git` read-only for the agent's commands, so a command that needs IDs leaves its request in `.iaso/cache/ids-wanted.json` and says to run it again; the `PreToolUse` hook, which Codex runs outside the sandbox (verified on Codex 0.177.4), reserves them in `refs/iaso/ids` | yes, with trusted hooks | the owner approves that one command outside the sandbox |
+| saving (SR-257) | Codex keeps `.git` read-only for the agent's commands. The `PreToolUse` hook, which Codex runs outside the sandbox (verified on Codex 0.177.4), starts the session's worker, and the worker makes the few writes there that a sandboxed iaso command asks for: it reserves record IDs, keeps the version of a file a link was made on, adds an idea of the agent's or notes a part a loop puts off, and makes git's part of a work copy. A request is a name and plain data in `.iaso/cache/git-writes/`; any other request is refused. The worker also asks the models and commits the records iaso wrote. A file it reads in the project (a request, a job) is never evidence: what a judge is shown is read from iaso's own data, and the folder named must be a checkout of this repository. Records are committed, and intent in flight is shared, by the next hook | yes, with trusted hooks | the owner approves that one command outside the sandbox |
 | main-checkout write guard (SR-384) | `PreToolUse` on Bash and `apply_patch` (verified on Codex 0.173.0). A check that only warns sends its hint as `additionalContext` with the same call (read in Codex 0.177.4) | yes, with trusted hooks | Work in a linked worktree. The existing merge check still covers stray edits. |
 | guided proof answer (DEC-257, SR-472) | `PostToolUse` on synchronous `request_user_input` (verified on Codex 0.173.0) | yes, where the tool is offered | An async reply delivered as a prompt leaves the proof open. |
 | owner-only commands | owner-terminal guard (always); marker `IASO_AGENT_SESSION=codex` through `shell_environment_policy.set` in `.codex/config.toml` | yes, unless a foreign `shell_environment_policy` table exists (kept; status says the marker is missing) | `iaso hosts status codex` names the missing marker |
+
+`iaso hosts install codex` and `iaso hosts install hermes` may write the project's own `.venv`
+interpreter into the host's configuration, when no `iaso` is on the PATH: run them only in a project
+whose code you trust. iaso's own hooks and panel never take a Python from a project.
+
+With Codex, install iaso outside the project (`uv tool install`, or a venv elsewhere). The agent
+may write everything in the project, so an iaso in the project's own `.venv`, or one started with
+`uv run` there, runs outside the sandbox with code the agent can change. In Codex's sandbox `iaso heavy`
+and the heavy commands wait for a job that holds the one-job lock, but do not take it.
+
+Any program in the project can leave a job for the worker in `.iaso/session/<id>/jobs/`. At worst:
+
+| Job | What one made by hand gets done |
+|---|---|
+| judge, tidy, clash, clarify, question, read | one more model call, on the records, questions and messages iaso reads itself |
+| testchange, serves | one more reading; serves can also warn the agent about a commit without cause |
+| rewordcheck | one more check of a registered wording; an answer is bound only to the words the judge read |
+| issues, in iaso's own repository only | GitHub's open issues are read by an agent that can only read |
+| selfdebug, in iaso's own repository only | nothing from a Codex session: the case waits for one in Claude Code. There, a fix for a case nobody had, on a branch; `iaso debug report` starts the same |
+
+A link in `.iaso` that leads out of the project is removed, and said with its old target, where the
+host keeps the agent's commands to the project: in Codex, and in Claude Code with its sandbox on.
 
 The Claude status band uses Claude Code's module API (`atom`, `read`, `update`, and
 `Register`). Codex uses text and commands for IASO status. A Codex status band

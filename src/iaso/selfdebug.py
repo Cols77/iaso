@@ -120,7 +120,29 @@ def picked(core: Any, case: dict[str, Any],
     return (str(hit.payload["answer"]), str(hit.digest)) if hit is not None else ("", "")
 
 
+def _known() -> list[Path | None]:
+    """The checkouts of iaso's that something outside them names, by the rule of the plugin's
+    ``scripts/iaso-hook`` (``is_own``): the plugin is loaded from there, or ``iaso_source`` in
+    this machine's settings names it. The code of a checkout only runs where that held, or
+    where a command of its own was started, so the checkout this iaso runs from counts too."""
+    from iaso import elsewhere
+
+    plugin, source = os.environ.get("IASO_PLUGIN_ROOT"), Path(__file__).resolve().parents[1]
+    return [Path(plugin).parent if plugin else None, elsewhere.source(),
+            source.parent if source.name == "src" else None]
+
+
 def _own(root: Path) -> bool:
+    """Whether ``root`` is a checkout of iaso's repository (``_known``) or a work copy its git
+    lists. What the files in it say is never enough: any project can hold them, and a fix there
+    starts an agent and the project's tests, outside a host's sandbox."""
+    from iaso.awareness import gitfiles
+
+    return looks_own(root) and any(base is not None and gitfiles.beside(base, root)
+                                   for base in _known())
+
+
+def looks_own(root: Path) -> bool:
     try:
         return bool((root / "src" / "iaso" / "__init__.py").exists() and re.search(
             r'^name\s*=\s*"iaso"', (root / "pyproject.toml").read_text("utf-8"), re.M))

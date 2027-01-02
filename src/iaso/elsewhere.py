@@ -40,10 +40,10 @@ def _setting(key: str) -> Any:
 
 def source() -> Path | None:
     """iaso's own checkout on this machine, named once in the owner's settings (DEC-1062)."""
-    from iaso.selfdebug import _own
+    from iaso.selfdebug import looks_own
 
     path = Path(str(_setting("iaso_source") or "")).expanduser()
-    return path if path.is_absolute() and _own(path) else None
+    return path if path.is_absolute() and looks_own(path) else None
 
 
 def posts() -> bool:

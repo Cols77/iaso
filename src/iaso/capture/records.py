@@ -145,6 +145,13 @@ def is_short_answer(quote: Any) -> bool:
     return all(len(w) == 1 for w in words) or " ".join(words) in SHORT_ANSWERS
 
 
+def only(takes: Sequence[str], item: Mapping[str, Any], name: str) -> None:
+    """Refuse a key iaso would drop without a word."""
+    if unknown := set(item) - set(takes):
+        raise CaptureError(f"{name} takes {', '.join(takes)}; not "
+                           + ", ".join(sorted(map(str, unknown))))
+
+
 # SR-630: the problem answers an intent keeps; one left out is the coverage judge's to name
 PROBLEM = ("who", "situation", "hurts", "success", "out_of_scope")
 

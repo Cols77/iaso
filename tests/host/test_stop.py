@@ -15,6 +15,7 @@ from iaso.api import open_core
 from iaso.config import DEFAULT_HOOK_BUDGET_MS
 from iaso.contracts import FullPending, NodeEvidence
 from iaso.hosts.claude_code import stop
+from iaso.paths import IasoPaths
 
 pytestmark = pytest.mark.sr("SR-265")
 
@@ -186,7 +187,7 @@ def test_a_stale_link_is_counted_in_the_status_line(project: Path, hook_input) -
 
 
 def _stated(repo: Path) -> dict[str, bool]:
-    data = json.loads((repo / ".iaso" / "session" / "stated.json").read_text("utf-8"))
+    data = json.loads(IasoPaths(repo).stated.read_text("utf-8"))
     return {r["id"]: r["shown"] for r in data["records"]}
 
 
@@ -256,7 +257,7 @@ def test_writes_stated_set(project: Path, hook_input) -> None:
     edit(project, ".iaso/requirements/SR-002.md", text)
     edit(project, "src/calc.py", "def add(a, b):\n    return b + a\n")
     run_stop(project, hook_input, verify=FakeVerify(), active=True)
-    stated = json.loads((project / ".iaso" / "session" / "stated.json").read_text("utf-8"))
+    stated = json.loads(IasoPaths(project).stated.read_text("utf-8"))
     index = open_core(project).index()
     assert stated["records"] == [{"id": "SR-002", "hash": index["SR-002"].hash,
                                   "shown": False}]    # no card draws it any more
@@ -368,7 +369,7 @@ def test_results_finished_past_the_budget_are_used(project: Path, hook_input,
     assert reason is not None
     assert f"iaso: regression: {NODE2}" in reason   # SR-373: the one next action
     assert "iaso tests run" not in reason
-    stated = json.loads((project / ".iaso" / "session" / "stated.json").read_text("utf-8"))
+    stated = json.loads(IasoPaths(project).stated.read_text("utf-8"))
     assert "SR-001" in {r["id"] for r in stated["records"]}
     status = json.loads((project / ".iaso" / "session" / "status.json").read_text("utf-8"))
     assert status["tests"] == "regression"

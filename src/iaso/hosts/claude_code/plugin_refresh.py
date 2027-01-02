@@ -70,14 +70,18 @@ def _for_project(entries: list[dict[str, Any]], root: Path) -> list[dict[str, An
         + [e for e in entries if not e.get("projectPath")]
 
 
+def settings_files(root: Path) -> list[Path]:
+    """Claude Code's settings files for this project: the user's, then the project's own."""
+    return [_config_dir() / "settings.json",
+            *(Path(p) / ".claude" / name for p in reversed(_projects(root))
+              for name in ("settings.json", "settings.local.json"))]
+
+
 def serves(root: Path) -> bool:
-    """Whether Claude Code's settings turn the iaso plugin on for this project: the user's,
-    then the project's own, the last to name it deciding."""
-    files = [_config_dir() / "settings.json",
-             *(Path(p) / ".claude" / name for p in reversed(_projects(root))
-               for name in ("settings.json", "settings.local.json"))]
+    """Whether Claude Code's settings turn the iaso plugin on for this project, the last file to
+    name it deciding."""
     on = False
-    for file in files:
+    for file in settings_files(root):
         with contextlib.suppress(OSError, ValueError, AttributeError):
             on = json.loads(file.read_text("utf-8")).get("enabledPlugins", {}).get(PLUGIN, on)
     return on is True

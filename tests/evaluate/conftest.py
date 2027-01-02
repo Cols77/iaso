@@ -88,3 +88,21 @@ def reference_game() -> str:
 @pytest.fixture
 def reference_expenses() -> str:
     return EXPENSES
+
+
+@pytest.fixture(autouse=True)
+def open_evaluator(request, monkeypatch):
+    """The stand-in hosts of these tests write outside the evaluator's box, which not every
+    machine can make either. ``test_closed.py`` tests the box itself."""
+    if request.path.name == "test_closed.py":
+        return
+    import contextlib
+    from types import SimpleNamespace
+
+    from iaso.evaluate import closed
+
+    box = SimpleNamespace(door=SimpleNamespace(refused=[]), lend=lambda keys: None,
+                          argv=lambda argv, env: argv)
+    monkeypatch.setattr(closed, "missing", lambda host="": "")
+    monkeypatch.setattr(closed, "box", lambda *a: contextlib.nullcontext(box))
+    monkeypatch.setattr(closed, "claude_pass", lambda env, minutes: "pass")

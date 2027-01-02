@@ -156,11 +156,18 @@ def test_two_iaso_installs_read_the_same_linked_test_venv(tmp_path: Path, record
 
 @pytest.mark.sr("SR-255")
 @pytest.mark.skipif(sys.platform == "win32", reason="the stand-in python is a shell script")
-def test_a_short_recorded_version_is_completed_by_the_test_python(tmp_path: Path) -> None:
-    """SR-255 EX-6: uv records ``3.13``; iaso running in that venv reads ``3.13.5``."""
-    exe = tmp_path / "bin" / "python"
-    exe.parent.mkdir()
-    exe.write_text("#!/bin/sh\necho 3.13.5\n", encoding="utf-8")
+def test_a_short_recorded_version_is_completed_by_the_base_pythons_folder(tmp_path: Path) -> None:
+    """SR-255 EX-6: uv records ``3.13``; iaso running in that venv reads ``3.13.5``. Every hook
+    asks for it, outside any sandbox of the agent's, so the project's python is never started."""
+    exe, ran = tmp_path / "venv/bin/python", tmp_path / "ran"
+    base = tmp_path / "cpython-3.13.5-linux"
+    (base / "bin").mkdir(parents=True)
+    (tmp_path / "cpython-3.13-linux").symlink_to(base)      # as uv names it
+    exe.parent.mkdir(parents=True)
+    exe.write_text(f"#!/bin/sh\ntouch '{ran}'\necho 3.13.9\n", encoding="utf-8")
     exe.chmod(0o755)
-    (tmp_path / "pyvenv.cfg").write_text("home = /py\nversion_info = 3.13\n", encoding="utf-8")
-    assert envid.env_parts(tmp_path, str(exe))["python"].endswith(" 3.13.5")
+    cfg = tmp_path / "venv/pyvenv.cfg"
+    for home, version in ((tmp_path / "cpython-3.13-linux/bin", "3.13.5"), ("/py", "3.13")):
+        cfg.write_text(f"home = {home}\nversion_info = 3.13\n", encoding="utf-8")
+        assert envid.env_parts(tmp_path, str(exe))["python"].endswith(f" {version}")
+    assert not ran.exists()

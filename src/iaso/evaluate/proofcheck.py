@@ -5,6 +5,7 @@ side by side, and records each verdict through ``proof.record_verdict`` (the onl
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -19,11 +20,16 @@ from pathlib import Path
 from typing import Any
 
 from iaso.contracts import OUT_OF_QUOTA
-from iaso.evaluate import fault
+from iaso.evaluate import closed, fault
 from iaso.evaluate import run as runmod
 from iaso.paths import state_dir
 
 VERDICTS = ("verified", "not verified", "could not check")
+# benchmark round lean, 2027-01-02: two remarks repaired after a "verified" cost 28 more minutes
+REMARKS = ("iaso: the evaluator also noticed what follows. It is outside what was asked and the "
+           "landing does not need it: list it for the owner in your final message. Changing the "
+           "code for it now makes the proof stale and costs a new check; do that only for a real "
+           "fault in what was asked, and say so")
 TREE_NOT_HELD = "the evaluator changed the built tree"   # DEC-471
 
 BRIEF = """\
@@ -78,8 +84,15 @@ repository. Judge everything else as strictly as ever.
 Be strict: verified only when you saw what the proof states. End by writing verdict.json in \
 your working folder: {"verdict": "verified" | "not verified" | "could not check", \
 "checked": "<what your case checked, in one or two sentences>", \
-"summary": "<what you saw, or what was not shown, or why you could not check>"}. A "not \
-verified" is the code's fault, and stays so whenever you are unsure. Only when no correct code \
+"summary": "<what you saw, or what was not shown, or why you could not check>"}. Anything else \
+you noticed, outside what the requirements, their examples and the proof ask, goes in "remarks": \
+["<one sentence each>"] and not in the summary. What they do ask and you did not see work is \
+never a remark: then the verdict is not "verified". With "not verified", say what is at fault. \
+When you saw the code do something else than it is asked, or not do it, add "code_fault": "<one \
+sentence: what it does instead, and where>"; that is the answer too when you doubt between the \
+code and an example. When you only did not see it happen, as your case never gave it the chance or \
+had settled beforehand what it was to leave open, run a better case first; where it still does not \
+show and you saw nothing wrong, name no fault. Only when no correct code \
 could meet one example as it is written (its arithmetic is wrong, it contradicts the requirement \
 or another example, or it asks for something impossible), you saw the behaviour the requirement \
 asks for work, and nothing else is wrong, add "example_fault": {"requirement": "<its id>", \
@@ -186,7 +199,8 @@ class Verdict:
     check: str = ""       # SR-472: the guided check's script, in the repository once kept
     expect: str = ""
     failure: str = ""
-    fault: dict[str, str] = field(default_factory=dict)   # SR-727: an example held at fault
+    fault: dict[str, str] = field(default_factory=dict)   # SR-727: an example's, or the ``code``'s
+    remarks: tuple[str, ...] = ()       # beside a "verified": what lies outside what was asked
 
 
 def subject(record: Any) -> str:
@@ -270,6 +284,21 @@ def _read_verdict(workspace: Path) -> tuple[str, str, str, bool]:
     return verdict, summary, checked, limit and verdict == "could not check"
 
 
+def texts(value: Any) -> tuple[str, ...]:
+    """The texts of a list an evaluator wrote, each on one line."""
+    return tuple(" ".join(v.split()) for v in value if isinstance(v, str) and v.strip()) \
+        if isinstance(value, list) else ()
+
+
+def _read_remarks(workspace: Path) -> tuple[str, ...]:
+    try:
+        data, _ = json.JSONDecoder().raw_decode(
+            (workspace / "verdict.json").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return ()
+    return texts(data.get("remarks")) if isinstance(data, dict) else ()
+
+
 def _read_check(workspace: Path) -> tuple[str, str, str]:
     """SR-472: the text of the evaluator's check.sh and what it says working and failure look
     like; empty unless all three are there."""
@@ -333,7 +362,7 @@ def evaluate(root: Path, name: str, subject: str, *, model: str | None = None, m
         from iaso.hosts.hermes import models as hermes_models
 
         if binary is None:
-            why = hermes_host.missing()
+            why = closed.missing("hermes") or hermes_host.missing()
             if why:
                 return Verdict(name, "could not check", why, Path())
             binary = shutil.which("hermes")
@@ -414,10 +443,58 @@ def _uncopied(root: Path) -> str:
     return ", ".join(new[:5]) + (f" and {len(new) - 5} more" if len(new) > 5 else "")
 
 
+CLOSED_BRIEF = """
+You work closed off: the home folder is empty, nothing outside the project and your workspace \
+is there, and the network reaches only the models you and your cases run on. A proof that needs \
+anything else (a web page, a package to download, the owner's own files) is "could not check", \
+with "limit": true and what was out of reach in the summary.
+"""
+
+
+def _closed(root: Path, workspace: Path, env: dict[str, str], binary: str,
+            codex: bool) -> contextlib.AbstractContextManager[closed.Box]:
+    """The box of one run: what it may read and write, and where its door leads."""
+    from iaso.config import load_config
+    from iaso.heavy import common_dir
+
+    config = load_config(root)
+    read = [root, *closed.programs(binary, *runmod.BUILD_TOOLS, str(config.verify.python or ""))]
+    write = [workspace]
+    urls = [str((config.judgment.judge or {}).get("base_url") or "")]
+    if codex:      # its login, and the model provider its own config chooses
+        home = Path(env.get("CODEX_HOME") or Path.home() / ".codex")
+        write.append(home / "auth.json")
+        if provider := runmod.codex_provider(env):
+            read.append(home / "config.toml")
+            urls.append(str(provider.get("base_url") or ""))
+    return closed.box(read, write, closed.hosts(env, *urls), common_dir(root).resolve())
+
+
+def _lend(box: closed.Box, root: Path, env: dict[str, str], minutes: int, codex: bool) -> str:
+    """Give the box the judge's key and Claude's pass; "" or why the run cannot sign in."""
+    from iaso.hosts.claude_code import LOGIN_VARS
+    from iaso.judgment.decider import resolve_key
+
+    key = env[runmod.EVAL_JUDGE_ENV]
+    keys = {key: resolve_key(root, env, key) or ""}
+    if not codex and not any(env.get(n) for n in (*LOGIN_VARS[1:], "ANTHROPIC_AUTH_TOKEN")):
+        keys[closed.TOKEN] = env[closed.TOKEN] = closed.claude_pass(env, minutes)
+        if not keys[closed.TOKEN]:
+            return (f"no Claude sign-in lasts the {minutes} minutes of the run: start claude "
+                    "once, which renews it, then evaluate again")
+    box.lend(keys)
+    return ""
+
+
 def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, claude: Any,
               binary: str, host: str, extra_env: dict[str, str],
               codex: bool = False) -> Verdict:
+    boxed = codex or claude is runmod._claude_call    # the real session, not a stand-in for it
+    if boxed and (why := closed.missing(host)):   # the owner, 2027-01-02: "Don't run it, say why"
+        return Verdict(name, "could not check", why, Path())
     workspace = Path(tempfile.mkdtemp(prefix="iaso-proof-"))
+    box: closed.Box | None = None
+    closing = contextlib.ExitStack()
     try:
         before, uncopied = _fingerprint(root), ""
         from iaso.background import child_env
@@ -458,25 +535,27 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
         from iaso.judgment.decider import credential_env
 
         env[runmod.EVAL_JUDGE_ENV] = credential_env(load_config(root))
+        if boxed:
+            box = closing.enter_context(_closed(root, workspace, env, binary, codex))
+            if why := _lend(box, root, env, minutes, codex):
+                return Verdict(name, "could not check", why, Path())
+            system += CLOSED_BRIEF
         began = time.monotonic()
         if codex:
             chosen = model_of(load_config(root), model, "codex")
             env[runmod.EVALUATOR_SANDBOX] = "1"
-            absent = runmod.sandbox_leftovers(Path(tempfile.gettempdir()))
             got = runmod._codex_call(
                 binary, workspace, message, model=chosen,
                 resume=False, system=system, timeout_s=minutes * 60, env=env,
-                extra=runmod.codex_contained(),
-                answer=workspace.parent / f"{workspace.name}.txt")
-            (workspace.parent / f"{workspace.name}.txt").unlink(missing_ok=True)
-            runmod.remove_leftovers(absent)
+                extra=[], answer=workspace / ".answer.txt", box=box)
         else:
             # an OpenRouter id on Hermes is used as it is; a Claude level maps to its model
             chosen = model if host == "hermes" else model_of(load_config(root), model,
                                                              "claude-code")
             got = claude(binary, workspace, message, model=chosen, session_id=None,
                          system=system, timeout_s=minutes * 60, env=env, max_turns=None,
-                         extra=[], tools=["Read", "Glob", "Grep", "Write", "Edit"])
+                         extra=[], tools=["Read", "Glob", "Grep", "Write", "Edit"],
+                         **({"box": box} if box else {}))
         runmod.record_use(root, f"proof {name}", chosen, time.monotonic() - began, got)
         verdict, summary, checked, limit = _read_verdict(workspace)
         if error := got.get("error"):   # the session itself, not the tree: the evaluator's own
@@ -488,15 +567,23 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
             verdict, summary = "could not check", (
                 f"the evaluator ran out of disk space: {error}" if full and not limit
                 else f"the evaluator's session failed: {error}")
-        elif _fingerprint(root) != before:
+        # nothing in the box can change the tree, so for a run on its own copy a change is
+        # somebody else's work; Codex reads the tree itself and would have judged a mix
+        elif not (box and own_copy) and _fingerprint(root) != before:
             verdict, summary, limit = "could not check", TREE_NOT_HELD, False
         elif uncopied and verdict != "verified":    # it may have failed for lack of them alone
             summary += f" (not in the evaluated copy, because not committed: {uncopied})"
+        refused = [h for h in box.door.refused if not h.endswith(closed.NOISE)] if box else []
+        if refused and verdict != "verified" and not error:   # it may be why
+            summary += (" (the evaluator is closed off from the internet and was refused "
+                        f"{', '.join(refused[:5])})")
         check, expect, failure = _read_check(workspace) if verdict == "could not check" \
             else ("", "", "")
         return Verdict(name, verdict, summary, Path(), checked, limit, check, expect, failure,
-                       fault.read(workspace) if verdict == "not verified" else {})
+                       fault.read(workspace) if verdict == "not verified" else {},
+                       _read_remarks(workspace) if verdict == "verified" else ())
     finally:
+        closing.close()
         from iaso.understand.recover import forget_sessions_under
 
         forget_sessions_under(workspace)   # report-251bc353: nor the host's session folder
@@ -540,7 +627,9 @@ def _report(folder: Path, stamp: str, v: Verdict) -> Verdict:
         else:
             check = str(script)
     _own_write(path, f"# {v.name}: the evaluator's verdict\n\nVerdict: {v.verdict}\n\n"
-                     f"Checked: {v.checked or 'not stated'}\n\nSaw: {summary}\n")
+                     f"Checked: {v.checked or 'not stated'}\n\nSaw: {summary}\n"
+                     + ("\nOutside what was asked:\n" + "".join(f"- {r}\n" for r in v.remarks)
+                        if v.remarks else ""))
     return replace(v, summary=summary, report=path, check=check)
 
 
@@ -726,7 +815,8 @@ def record(core: Any, members: dict[str, list[str]], given: dict[str, str],
                          "failure": getattr(v, "failure", "")})
         done = fault.correct(core, said) if said else ""
         for row in rows[-len(members[v.name]):]:
-            row.update(fault=done, against=against)
+            row.update(fault=done, against=against, code=v.fault.get("code", ""),
+                       remarks=v.remarks)
         if limited:   # DEC-620: the limit is filed as a defect, once per evaluator run
             from iaso import debug
 
@@ -737,18 +827,24 @@ def record(core: Any, members: dict[str, list[str]], given: dict[str, str],
 
 def lines(rows: list[dict[str, Any]]) -> list[str]:
     """SR-397, SR-398: what the agent does next, one line per proof."""
-    out = []
+    out: list[str] = []
+    noted: dict[str, None] = {}     # one evaluator's remarks stand on each row it judged
     for r in rows:
         i, why = r["id"], r["summary"]
-        code = "at fault: the code" + (f" ({r['against']})" if r.get("against") else "")
+        # said as it is: agents told "the code" went on to repair code that works (2027-01-02)
+        named = r.get("against") or r.get("code")
+        code = f"at fault: the code ({named})" if named else (
+            "the evaluator named no fault: see first whether the code, its trial or what stands "
+            "around it kept this from being shown")
         if r["verdict"] == "verified":
             out.append(f"iaso: {i} verified: {why} (evidence: {r['report']}); the proof is "
                        "confirmed: tell the owner this verdict, that it is confirmed (not "
                        "pending their acceptance) and where the evidence is; ask nothing")
+            noted.update(dict.fromkeys(r.get("remarks") or ()))
         elif r["verdict"] == "not verified" and r.get("fault"):   # SR-727
             out.append(f"iaso: {i} not verified: {why}; {r['fault']}")
         elif r["verdict"] == "not verified" and r["retry_left"]:
-            out.append(f"iaso: {i} not verified: {why}; {code}; fix it and run iaso "
+            out.append(f"iaso: {i} not verified: {why}; {code}; repair that and run iaso "
                        f"evaluate proof {i} again; the owner is not asked")
         elif r["verdict"] == "not verified":
             out.append(f"iaso: {i} still not verified after the retry: tell the owner in one "
@@ -764,6 +860,8 @@ def lines(rows: list[dict[str, Any]]) -> list[str]:
                 f"command, then iaso proof {i} --guided SCRIPT --expect ... --failure ...")
             out.append(f"iaso: {i} could not be checked: {why}{filed}. The merge waits; "
                        f"{run_it}, then iaso proof {i} --ask and ask the owner")
+    if noted:
+        out += [REMARKS, *(f"  - {remark}" for remark in noted)]
     return out
 
 

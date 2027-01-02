@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -188,13 +189,40 @@ def answer(loop_path: Path) -> Path:
     return _kept(loop_path).with_suffix(".answer.json")
 
 
-def found(loop_path: Path, revision: str, findings: list[dict[str, str]]) -> None:
+def _readers(loop_path: Path) -> Path:
+    return _kept(loop_path).with_suffix(".readers.json")
+
+
+def ended(loop_path: Path, agent: str, transcript: bytes) -> None:
+    """A subagent ended: when what it read or said names the revision under review, it read this
+    plan. Told by the revision alone, so a reviewer of another type counts, and so does one whose
+    answer the loop's agent saved for it."""
+    revision = str(given(loop_path).get("revision") or "")
+    if revision and revision.encode() in transcript:
+        held = files.read_json(_readers(loop_path))
+        files.write_json_atomic(_readers(loop_path),
+                                {**(held if isinstance(held, dict) else {}), revision: agent})
+
+
+def read_by(loop_path: Path, revision: str) -> str | None:
+    """The subagent seen reading ``revision``, "" when none was; None where the host tells iaso
+    nothing of its subagents. It stops a shortcut, an answer the loop's agent wrote itself, and not
+    an agent that forges this file too."""
+    held = files.read_json(_readers(loop_path))
+    if isinstance(held, Mapping) and held.get(revision):
+        return str(held[revision])
+    return "" if os.environ.get("CLAUDE_CODE_SESSION_ID") else None
+
+
+def found(loop_path: Path, revision: str, findings: list[dict[str, str]],
+          counts: bool = True) -> None:
     """Keep the answer to the review of ``revision``: the next review starts from it. Each task
-    counts once as a review, and the same answer handed in again is no new one."""
+    counts once as a review, and the same answer handed in again is no new one. Not ``counts``:
+    nobody was seen reading it, so it is kept and is no review yet."""
     held = given(loop_path)
     if held.get("revision") == revision:
         answers, key = list(held.get("answers", ())), digest([revision, findings])
-        if not held.get("counted") and key not in answers:
+        if counts and not held.get("counted") and key not in answers:
             held = {**held, "answers": [*answers, key], "counted": True}
         files.write_json_atomic(_kept(loop_path), {**held, "findings": findings})
 
@@ -286,7 +314,7 @@ def untested(index: Mapping[str, Any], ids: Iterable[str], plan: str) -> list[st
 
 def forget(loop_path: Path) -> None:
     """SR-308: the ended loop leaves no working file."""
-    for end in (".json", ".md", ".plan.md", ".answer.json", ".quick.json"):
+    for end in (".json", ".md", ".plan.md", ".answer.json", ".quick.json", ".readers.json"):
         _kept(loop_path).with_suffix(end).unlink(missing_ok=True)
 
 

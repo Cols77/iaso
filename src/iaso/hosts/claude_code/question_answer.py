@@ -209,12 +209,12 @@ def _read_short(entry: dict, found: dict | None) -> bool:
 def _keep(ctx: HookContext, entries: list[dict], questions: list) -> None:
     """Case hook-question-answer-e98405d1: the answers wait in the owner store until they are
     logged (``_settled``); a cut or an error says so, to the owner and the agent."""
-    from iaso import ownerstore
+    from iaso import hostrecord, ownerstore
 
     try:
         path = ownerstore.keep_answer(ctx.root, {
             "root": str(ctx.root), "session": ctx.session_id, "entries": entries,
-            "questions": questions})
+            "questions": questions, "event": hostrecord.EVENT})
     except OSError as exc:
         log_error(ctx.root, ctx.name, f"the answer could not be kept before logging it: {exc}")
         return
@@ -241,7 +241,7 @@ def finish_kept(ctx: HookContext) -> list[str]:
     copy. Only the prompt and question-answer hooks call it: what is logged is the owner's
     word (SR-537). Returns the lines for this session's agent; another's wait for its next
     message (``agent_notes.json``). One that fails stays kept for the next hook."""
-    from iaso import ownerstore
+    from iaso import hostrecord, ownerstore
     from iaso.hosts.claude_code.stop import queue_notes
     from iaso.paths import holds_records
 
@@ -273,7 +273,8 @@ def finish_kept(ctx: HookContext) -> list[str]:
         ctx.keep([*before, owner_text.ANSWER_KEPT])
         limit = min(KEPT_S, time_left_s(ctx)) if tries < KEPT_TRIES - 1 else 0.0
         try:
-            lines = _process(own, entries, limit, given)
+            with hostrecord.heard(held.get("event")):
+                lines = _process(own, entries, limit, given)
         except Exception:  # noqa: BLE001 - it stays kept, and this hook's own work goes on
             import traceback
 
@@ -1036,8 +1037,14 @@ def _tag_waivers(core, session: str, entries: list[dict], key_of) -> None:
     leaves its file; a WAIVE answer is the owner's ``waiver`` of the digest it was asked on,
     logged in the checkout that filed it, where that merge is checked."""
     from iaso.api import open_core
+    from iaso.awareness.answer import _shown, _shown_as
     from iaso.understand import files
-    from iaso.verify.policy import WAIVE, WAIVER_QUESTIONS_FILE
+    from iaso.verify.policy import (
+        WAIVE,
+        WAIVER_OPTIONS,
+        WAIVER_QUESTIONS_FILE,
+        waiver_question,
+    )
 
     for root, path in _pending_files(core, session, WAIVER_QUESTIONS_FILE):
         asked = files.read_json(path)
@@ -1051,11 +1058,14 @@ def _tag_waivers(core, session: str, entries: list[dict], key_of) -> None:
         except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
             continue
         for entry, found in hits:
+            also = [d for d in found.get("also") or () if isinstance(d, str)]
+            if entry.get("preview") or not _shown_as(entry["options"], _shown(WAIVER_OPTIONS)) \
+                    or entry["question"] != waiver_question(where, found.get("diff_digest"), also):
+                continue    # not iaso's question about that change: ``_say_uncounted``
             if found in asked:
                 asked.remove(found)
-            if entry["answer"] == WAIVE and WAIVE in [o["label"] for o in entry["options"]]:
+            if entry["answer"] == WAIVE:
                 entry["waiver"] = found.get("diff_digest")
-                also = [d for d in found.get("also") or () if isinstance(d, str)]
                 where.log_append("events", "waiver", {
                     "diff_digest": found.get("diff_digest"), "by": "owner",
                     **({"also": also} if also else {}),
@@ -1285,8 +1295,7 @@ def _apply_conflicts(core, session: str, entries: list[dict], key_of,
             try:
                 where = core if root == Path(core.root) else open_core(root)
                 conflict = conflicts.find(where, ic)
-                labels = [o["label"] for o in conflicts.question_of(conflict)["options"]]
-                if q.get("shown") == shown and [o[0] for o in shown[3]] == labels \
+                if q.get("shown") == shown and conflicts.read_by_owner(conflict, shown) \
                         and q.get("version") == conflicts.version_of(conflict):
                     good[(root, ic)] = (where, q.get("version"))
                 else:
