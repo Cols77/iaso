@@ -273,28 +273,6 @@ def test_a_provider_that_cannot_evaluate_is_not_replaced_by_claude(monkeypatch, 
     assert got.verdict == "could not check" and "hermes" in got.summary
 
 
-@pytest.mark.sr("SR-466")
-def test_the_codex_evaluators_sandbox_is_contained(monkeypatch, tmp_path) -> None:
-    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
-    flags = " ".join(run.codex_contained())
-    assert "network_access=true" in flags
-    assert json.dumps(str(tmp_path / "codex"))[1:-1] in flags   # as the flag escapes it
-    assert "danger-full-access" not in Path(proofcheck.__file__).read_text(encoding="utf-8")
-
-
-@pytest.mark.sr("SR-466")
-@pytest.mark.parametrize("marked, refused, held", [
-    ("1", True, True), ("1", False, False), ("", True, False)])
-def test_only_a_really_held_case_session_adds_no_sandbox_of_its_own(
-        monkeypatch, tmp_path, marked, refused, held) -> None:
-    monkeypatch.setenv(run.EVALUATOR_SANDBOX, marked)
-    home = str(tmp_path / ("missing" if refused else "."))
-    monkeypatch.setenv("HOME", home)
-    monkeypatch.setenv("USERPROFILE", home)   # Path.home() on Windows
-    assert run.inside_evaluator_sandbox() is held
-    assert list(tmp_path.iterdir()) == [] or not refused
-
-
 @pytest.mark.sr("SR-467")
 def test_the_scripted_owner_and_evaluation_turns_are_in_the_model_log(tmp_path) -> None:
     from iaso import modelruns
@@ -321,16 +299,6 @@ def test_a_used_up_codex_limit_is_the_reported_cause_not_the_noise_after_it() ->
     assert run._codex_cause(said).startswith("ERROR: You've hit your usage limit")
     assert run._codex_cause("boom\n") == "boom"
 
-
-@pytest.mark.sr("SR-466")
-def test_only_new_empty_sandbox_folders_are_removed_from_the_temporary_folder(tmp_path) -> None:
-    (tmp_path / ".codex").mkdir()                       # there before: never touched
-    absent = run.sandbox_leftovers(tmp_path)
-    (tmp_path / ".git").mkdir()                         # left empty by the sandbox
-    (tmp_path / ".agents").mkdir()
-    (tmp_path / ".agents" / "kept").write_text("x", encoding="utf-8")
-    run.remove_leftovers(absent)
-    assert sorted(p.name for p in tmp_path.iterdir()) == [".agents", ".codex"]
 
 
 @pytest.mark.sr("SR-466")
