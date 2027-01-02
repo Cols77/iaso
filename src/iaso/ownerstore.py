@@ -47,8 +47,12 @@ def record(root: Path | str, entry: Any, name: str = "") -> None:
     iaso's own verdicts is signed too, for the owner's other computers; ``name``: its file."""
     target = _file(root, entry)
     if target is not None:
+        from iaso import hostrecord
+
         target.parent.mkdir(parents=True, exist_ok=True)
         target.touch()
+        if event := hostrecord.keep(root):      # SR-745: what the host's record should hold
+            target.write_text(event, encoding="utf-8")
     if name := name or getattr(entry, "name", ""):
         from iaso import signing
 

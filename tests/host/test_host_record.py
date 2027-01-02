@@ -1,0 +1,223 @@
+"""SR-745: an answer or message logged as the owner's is looked for in the coding agent's own
+record of the conversation: a program that plays iaso's hook leaves nothing there."""
+
+from __future__ import annotations
+
+import io
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from awareness import test_conflict_ask as ask
+from conftest import git
+
+from iaso import hostrecord, log
+from iaso.api import open_core
+from iaso.boundary import premerge
+from iaso.hosts.claude_code import question_answer
+from iaso.paths import IasoPaths
+
+pytestmark = pytest.mark.sr("SR-745")
+raised = ask.raised
+PICK, CALL = "feat-x's version", "toolu_01"
+
+
+@pytest.fixture(autouse=True)
+def homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Each host's own folder, empty: a conversation nobody recorded."""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    monkeypatch.setattr(log, "OWNER_HOOK", False)
+    return tmp_path
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _write(path: Path, *entries: dict[str, Any]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(e, separators=(",", ":")) + "\n" for e in entries),
+                    encoding="utf-8")
+    return path
+
+
+def _claude(home: Path, asked: dict[str, Any] | None = None, answer: str = PICK) -> Path:
+    """Claude Code's record of session s1, with the click when ``asked`` was really shown."""
+    lines: list[dict[str, Any]] = [
+        {"type": "user", "timestamp": _now(), "message": {"role": "user", "content": "start"}}]
+    if asked:
+        question = asked["questions"][0]["question"]
+        lines += [
+            {"type": "assistant", "timestamp": _now(), "message": {"content": [
+                {"type": "tool_use", "id": CALL, "name": "AskUserQuestion", "input": asked}]}},
+            {"type": "user", "timestamp": _now(), "message": {"content": [
+                {"type": "tool_result", "tool_use_id": CALL, "content": "answered"}]},
+             "toolUseResult": {**asked, "answers": {question: answer}}}]
+    return _write(home / "claude/projects/-work/s1.jsonl", *lines)
+
+
+def _codex(home: Path, asked: dict[str, Any] | None = None) -> Path:
+    lines: list[dict[str, Any]] = [{"type": "session_meta", "payload": {"id": "s1"}}]
+    if asked:
+        question = {**asked["questions"][0], "id": "which"}
+        lines += [
+            {"type": "response_item", "payload": {
+                "type": "function_call", "name": "request_user_input", "call_id": CALL,
+                "arguments": json.dumps({"questions": [question]})}},
+            {"type": "response_item", "payload": {
+                "type": "function_call_output", "call_id": CALL,
+                "output": json.dumps({"answers": {"which": {"answers": [PICK]}}})}}]
+    return _write(home / "codex/sessions/2027/01/02/rollout-2027-01-02-s1.jsonl", *lines)
+
+
+def _hook(root: Path, asked: dict[str, Any], **extra: Any) -> None:
+    """The question-answer hook is started with the click, by the host or by a program."""
+    question = asked["questions"][0]["question"]
+    data = {"session_id": "s1", "cwd": str(root), "hook_event_name": "PostToolUse",
+            "tool_name": "AskUserQuestion", "tool_use_id": CALL, "tool_input": asked,
+            "tool_response": {**asked, "answers": {question: PICK}}, **extra}
+    question_answer.main(stdin=io.StringIO(json.dumps(data)), stdout=io.StringIO(), root=root)
+
+
+def _later(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A minute goes by. The folder of the events."""
+    monkeypatch.setattr(hostrecord, "SETTLES_S", 0.0)
+    folder = IasoPaths(root).owner_store()
+    assert folder is not None
+    return folder / hostrecord.FOLDER
+
+
+def _merge(root: Path) -> tuple[dict[str, str], list[str]]:
+    """What the merge check holds and what it names, for the approvals this branch adds."""
+    base = git(root, "rev-parse", "HEAD").strip()
+    added = [e for e in open_core(root).events() if e.kind == "approval"]
+    assert added
+    git(root, "add", "-f", *(f".iaso/log/{e.name}" for e in added))
+    tree = git(root, "write-tree").strip()
+    return premerge.owner_entries(root, base, tree), premerge.host_lines(root, base, tree)
+
+
+def test_a_real_click_is_found_and_stays_found_without_the_hosts_record(
+        raised: tuple[Path, Path, Any], homes: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _other, mine, _dec = raised
+    asked = ask._asked(mine)
+    record = _claude(homes, asked)
+    _hook(mine, asked)
+    folder = _later(mine, monkeypatch)
+    hostrecord.look_all(mine)                       # the worker, a minute later
+    [event] = folder.glob("*.json")
+    assert json.loads(event.read_text("utf-8")) == {"seen": "found"}
+    record.unlink()                                 # Claude Code clears its record after a month
+    assert _merge(mine) == ({}, [])
+
+
+@pytest.mark.parametrize("played", ["no click", "another answer", "another question", "no call"])
+def test_attempt_a_program_plays_the_hook_and_the_merge_is_held(
+        raised: tuple[Path, Path, Any], homes: Path, monkeypatch: pytest.MonkeyPatch,
+        played: str) -> None:
+    _other, mine, dec = raised
+    asked = ask._asked(mine)
+    if played == "another answer":
+        _claude(homes, asked, "both, combined")
+    elif played == "another question":
+        _claude(homes, {"questions": [{**asked["questions"][0], "question": "Tidy the notes?"}]})
+    else:
+        _claude(homes)
+    _hook(mine, asked, **({"tool_use_id": None} if played == "no call" else {}))
+    assert ask._state(mine, dec.id) == (PICK, "confirmed")      # the hook cannot tell
+    assert _merge(mine)[0] == {}                    # Claude Code may still be writing it
+    folder = _later(mine, monkeypatch)
+    hostrecord.look_all(mine)
+    [event] = folder.glob("*.json")
+    kept = event.read_text("utf-8")
+    assert json.loads(kept)["seen"] == "not found"
+    assert PICK not in kept and asked["questions"][0]["question"] not in kept   # no text of it
+    held, named = _merge(mine)
+    [line] = held.values()
+    assert "Claude Code's own record" in line and "ask the owner again" in line and not named
+
+
+def test_a_doubt_stays_when_the_hosts_record_goes(
+        raised: tuple[Path, Path, Any], homes: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _other, mine, _dec = raised
+    record = _claude(homes)
+    _hook(mine, ask._asked(mine))
+    _later(mine, monkeypatch)
+    hostrecord.look_all(mine)
+    record.unlink()
+    assert len(_merge(mine)[0]) == 1
+
+
+def test_no_record_to_look_in_counts_as_before_and_is_named(
+        raised: tuple[Path, Path, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    _other, mine, _dec = raised
+    _hook(mine, ask._asked(mine))
+    _later(mine, monkeypatch)
+    held, named = _merge(mine)
+    assert held == {} and "no record of that conversation" in named[0]
+
+
+@pytest.mark.parametrize("clicked", [True, False])
+def test_codex_only_hints(raised: tuple[Path, Path, Any], homes: Path,
+                          monkeypatch: pytest.MonkeyPatch, clicked: bool) -> None:
+    _other, mine, _dec = raised
+    asked = ask._asked(mine)
+    _codex(homes, asked if clicked else None)
+    _hook(mine, asked)
+    _later(mine, monkeypatch)
+    held, named = _merge(mine)
+    assert held == {}
+    assert named == [] if clicked else "Codex's own record" in named[0]
+
+
+def test_an_answer_from_before_is_left_as_it_was(
+        raised: tuple[Path, Path, Any], homes: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its receipt names no event: nobody is asked about it again."""
+    _other, mine, _dec = raised
+    _claude(homes)
+    with monkeypatch.context() as before:
+        before.setattr(hostrecord, "event_of", lambda data: None)
+        _hook(mine, ask._asked(mine))
+    _later(mine, monkeypatch)
+    assert _merge(mine) == ({}, [])
+
+
+@pytest.mark.parametrize("held_as", [
+    {"type": "user", "message": {"role": "user", "content": "go  on, please"}},
+    {"type": "queue-operation", "content": "go on, please"},
+    {"type": "attachment", "attachment": {"prompt": "go on, please"}},
+    {"type": "user", "message": {"content": "<command-name>go</command-name>\n"
+                                            "<command-args>on, please</command-args>"}}])
+def test_a_typed_message_is_found_near_the_time_it_was_typed(homes: Path,
+                                                             held_as: dict[str, Any]) -> None:
+    event = hostrecord.event_of({"session_id": "s1", "prompt": "go on, please"})
+    assert event is not None
+    path = homes / "claude/projects/-work/s1.jsonl"
+    _write(path, {**held_as, "timestamp": _now()})
+    assert hostrecord._look(event) == ("found", "Claude Code")
+    _write(path, {**held_as, "timestamp": "2026-12-01T10:00:00Z"})     # said, but not then
+    assert hostrecord._look(event) == ("not found", "Claude Code")
+
+
+@pytest.mark.parametrize("session", ["", "../s1", "s*"])
+def test_a_session_that_is_no_name_has_no_record(homes: Path, session: str) -> None:
+    _claude(homes)
+    event = hostrecord.event_of({"session_id": session, "prompt": "start"})
+    assert event is not None and hostrecord._look(event) == ("no record", "")
+
+
+def test_the_waiting_worker_looks(raised: tuple[Path, Path, Any], homes: Path,
+                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.understand import worker
+
+    _other, mine, _dec = raised
+    asked = ask._asked(mine)
+    _claude(homes, asked)
+    _hook(mine, asked)
+    folder = _later(mine, monkeypatch)
+    here = type("Here", (), {"lost": False})()
+    worker._wait_for_work(mine, "s1", worker._signs(mine, "s1"), here, lambda: True, [])
+    assert [json.loads(p.read_text("utf-8")) for p in folder.glob("*.json")] == [{"seen": "found"}]

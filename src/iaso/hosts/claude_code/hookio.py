@@ -429,7 +429,11 @@ def run_hook(name: str, handler: Callable[[HookContext], HookOutput | None], *,
                           deadline=Deadline(budget, start), kept=kept)
         if lane is not None:
             lane.HOOK_SESSION = (str(found), ctx.session_id)
-        with iaso_log.shared_reads():   # the hook's readers each ask for the other checkouts
+        from iaso import hostrecord
+
+        event = hostrecord.event_of(data) if iaso_log.OWNER_HOOK else None   # SR-745
+        # the hook's readers each ask for the other checkouts
+        with iaso_log.shared_reads(), hostrecord.heard(event):
             result = handler(ctx)
         writer.write(result.render() if result is not None else "")
     except BudgetExceeded as exc:
