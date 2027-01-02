@@ -35,3 +35,17 @@ together (`iaso show <ID>` prints a record, `iaso explain <words>` says why some
 - Keep a change small and explain what it is for in plain words.
 - Do not commit version files or the built wheel; the landing builds the plugin.
 - Security problems: see [SECURITY.md](SECURITY.md); do not open a public issue.
+
+## Running iaso's hooks from your checkout
+
+In a checkout the plugin is loaded from (`claude --plugin-dir plugin`, or a marketplace added from
+that folder), the hooks run that checkout's code, and each of its git worktrees its own. With the
+plugin installed from elsewhere, name your checkout in the `config.yaml` of iaso's home folder
+(`~/.iaso`, or the plugin's data folder):
+
+```yaml
+understand:
+  iaso_source: ~/code/iaso
+```
+
+Without it the hooks run the plugin's packaged copy: files in a folder never make it iaso's own.

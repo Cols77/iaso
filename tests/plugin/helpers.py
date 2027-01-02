@@ -95,11 +95,11 @@ def env_with(path: Sequence[Path | str] = (), **values: str) -> dict[str, str]:
 
 
 def run_hook(event: str, cwd: Path, data: Mapping[str, object] | str | None = None,
-             env: Mapping[str, str] | None = None, timeout: float = 60
+             env: Mapping[str, str] | None = None, timeout: float = 60, hook: Path = HOOK
              ) -> subprocess.CompletedProcess[str]:
     assert SH is not None
     text = data if isinstance(data, str) else json.dumps(data or {"session_id": "s1"})
-    return subprocess.run([SH, slashes(HOOK), event], input=text, cwd=cwd,
+    return subprocess.run([SH, slashes(hook), event], input=text, cwd=cwd,
                           env=dict(env or env_with()), capture_output=True, text=True,
                           timeout=timeout, encoding="utf-8")
 
