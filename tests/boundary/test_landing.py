@@ -397,6 +397,18 @@ def test_ex6_an_ended_session_folder_holding_an_unfinished_loop_stays(repo: Path
 
 
 @pytest.mark.sr("SR-296", "SR-377")
+def test_a_build_only_written_in_mains_folder_is_not_started(repo: Path) -> None:
+    """The landing job starts it by itself, outside any sandbox of the agent's that wrote it."""
+    (repo / ".iaso" / "config.yaml").write_text("merge:\n  after_landing: []\n", encoding="utf-8")
+    commit_all(repo, "settings")
+    (repo / ".iaso" / "config.yaml").write_text(
+        "merge:\n  after_landing: [touch, ran.txt]\n", encoding="utf-8")
+    assert landing.build_after_landing(open_core(repo)) == []
+    assert not (repo / "ran.txt").exists()
+    commit_all(repo, "landed")
+    assert landing.build_after_landing(open_core(repo)) == ["ran.txt"]
+
+
 def test_the_configured_build_runs_in_main_and_rides_the_tidy_commit(repo: Path) -> None:
     """SR-377 EX-5, DEC-548: the branch commits no build; the landing builds once in main, the
     tidy commit carries what the build wrote and the record whose link to it was repinned."""

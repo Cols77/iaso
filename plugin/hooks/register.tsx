@@ -11,7 +11,7 @@
 // known; the session-start command hook names it in host.json, maybe a moment after this mod
 // starts, so the start keeps trying for a few seconds, and each turn's start tries again. The
 // same holds while iaso still keeps a resumed session's old panel registered (the hook retires
-// it) and while only the repository's .venv was there to try. When the panel cannot reach iaso
+// it). When the panel cannot reach iaso
 // it says why in one dim line, once per session; in a repository iaso has not adopted it stays
 // silent.
 import { atom, read, update } from 'claude-code'

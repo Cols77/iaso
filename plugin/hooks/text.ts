@@ -134,8 +134,9 @@ export const T = {
   degraded: "iaso's panel is off for this session; iaso keeps working in the background.",
   // SR-126: why the panel could not reach iaso, said once per session
   noPython: (looked: string[]) =>
-    `iaso's panel is off: no Python for iaso was found (looked in ${looked.join(', ')}); ` +
-    'it tries again at your next message, and iaso keeps working in the background.',
+    "iaso's panel is off: iaso is not set up on this machine: no Python for iaso was found " +
+    `(looked in ${looked.join(', ')}). It tries again at your next message; if it stays off, start ` +
+    'a new session or reinstall the iaso plugin.',
   helloFailed: (error: string) =>
     `iaso's panel is off: iaso could not start it (${error}); iaso keeps working in the background.`,
   helloRefused: (reason: string) =>

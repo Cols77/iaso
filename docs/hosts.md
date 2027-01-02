@@ -52,6 +52,10 @@ a trusted hash per hook, so the owner trusts iaso's hooks once in Codex before t
 | guided proof answer (DEC-257, SR-472) | `PostToolUse` on synchronous `request_user_input` (verified on Codex 0.173.0) | yes, where the tool is offered | An async reply delivered as a prompt leaves the proof open. |
 | owner-only commands | owner-terminal guard (always); marker `IASO_AGENT_SESSION=codex` through `shell_environment_policy.set` in `.codex/config.toml` | yes, unless a foreign `shell_environment_policy` table exists (kept; status says the marker is missing) | `iaso hosts status codex` names the missing marker |
 
+`iaso hosts install codex` and `iaso hosts install hermes` may write the project's own `.venv`
+interpreter into the host's configuration, when no `iaso` is on the PATH: run them only in a project
+whose code you trust. iaso's own hooks and panel never take a Python from a project.
+
 With Codex, install iaso outside the project (`uv tool install`, or a venv elsewhere). The agent
 may write everything in the project, so an iaso in the project's own `.venv`, or one started with
 `uv run` there, runs outside the sandbox with code the agent can change. In Codex's sandbox `iaso heavy`

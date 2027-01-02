@@ -1899,6 +1899,8 @@ def cmd_status(core: Any, args: argparse.Namespace) -> int:
     if args.as_json:
         emit([{**_with_staleness(core, d), **_pane(core, d), "stage_now": now}
               for _, d in found], True)
+        if left := left_in_main(root, _session(args, root)):    # the list says nothing of it
+            print(left, file=sys.stderr)
         return 0
     if now and found:
         print(now)

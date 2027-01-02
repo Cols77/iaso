@@ -261,6 +261,9 @@ def test_ex2_a_work_copy_names_the_loop_its_session_left_in_main(
     cmd_intent.open_loop(repo, OLD, DIGEST)
     take = f"iaso intent adopt --digest {'b' * 12}"
     assert take in _status(wt, capsys) and take not in _status(repo, capsys)
+    assert cmd_intent.run("intent", ["status", "--json", "--root", str(wt), "--session", OLD]) == 0
+    both = capsys.readouterr()      # the lean round, 2027-01-02: it read an empty list and guessed
+    assert json.loads(both.out) == [] and take in both.err
     assert take in _hook(repo, "Bash", command=f"cd {wt} && touch src/a.py")
     assert take not in _hook(wt, "Write", file_path=str(wt / "src/a.py"), content="1")   # once
     assert cmd_intent.run("intent", ["adopt", "--digest", "b" * 12, "--root", str(wt),
