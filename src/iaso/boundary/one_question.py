@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 from iaso import levels
-from iaso.present.owner_text import ASKABLE
 
 HEAD = ("These requirements hold the landing. The judge read each one and found that it matches "
         "your words, but could not approve it by itself; any gap it noted is beside it. Approve "
@@ -96,10 +95,9 @@ def _sort(core: Any, ids: Iterable[str]) -> tuple[list[str], list[str], list[tup
 
 
 def _text(rows: Sequence[str]) -> str:
-    text = "\n".join([HEAD, *rows, TAIL])
-    if len(rows) > SHOWN or len(text) > ASKABLE:    # too long to read at once: the titles alone
-        text = "\n".join([HEAD, *(row.partition("\n")[0] for row in rows), TAIL])
-    return text
+    if len(rows) > SHOWN:       # too long to read in one question: the titles alone
+        rows = [row.partition("\n")[0] for row in rows]
+    return "\n".join([HEAD, *rows, TAIL])
 
 
 def waiting(core: Any, base: str | None) -> list[str]:
@@ -138,13 +136,6 @@ def ask(core: Any, base: str | None, session: str) -> tuple[dict[str, Any] | Non
                              f"({', '.join(unread)}); ask again once it has"]
     if not rows:
         return None, [*said, "iaso: no requirement to ask about"]
-    fit = len(rows)
-    while fit > 1 and len(_text(rows[:fit])) > ASKABLE:
-        fit -= 1
-    if fit < len(rows):
-        said.append(f"iaso: {len(rows) - fit} more do not fit in this question: once it is "
-                    "answered, run iaso spec ask again")
-        rows = rows[:fit]
     # says only in which checkout to look: the hook trusts nothing in it
     files.write_json_atomic(files.session_dir(Path(core.root), session) / ASKED_FILE, {})
     return {"questions": [{"question": _text(rows), "header": "Approve all",
