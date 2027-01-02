@@ -1,8 +1,9 @@
 export const meta = {
   name: 'debug-cases',
-  description: "Fix iaso's open debug cases, one pipeline per case: fix, then verify, then, if the case is not resolved, the model chooser asks the owner for a larger model",
+  description: "Fix iaso's open debug cases, one pipeline per case: collect the facts, then up to three rounds of fix and verify, then, if the case is not resolved, the model chooser asks the owner for a larger model",
   whenToUse: "Run when a 'iaso:' line lists open debug cases. args: {cases: [{id, kind, target, detail}], worktree, models}. models (optional) sets the model of a level: {haiku, sonnet, opus, fable}. Not for a case that needs an owner choice: those come back as questions.",
   phases: [
+    { title: 'Facts', detail: 'the smallest model collects what each case is about' },
     { title: 'Fix', detail: 'one agent per case repins, relinks or reruns' },
     { title: 'Verify', detail: 'a second agent reruns the case check' },
   ],
@@ -51,14 +52,24 @@ const RESULT = {
 
 const caseText = (c) => 'Case ' + c.id + ' (' + c.kind + ') on ' + c.target + ': ' + c.detail
 
-const fixPrompt = (c, earlier) => [
+const FACTS = { type: 'object', properties: { facts: { type: 'string' } }, required: ['facts'] }
+const factsPrompt = (c) => [
+  STATE, 'You collect facts; you change nothing and name no cause.', '', WORKTREE, '',
+  caseText(c), '',
+  'Read the case with {iaso} debug --json, the record it names with {iaso} show <ID>, and the code path and tests it points at.',
+  'Return facts: what failed with its exact words, when, the record\'s examples it touches, and the files, lines and test ids to read.',
+  'Say what you looked for and did not find. Add no guess.',
+].join('\n')
+
+const fixPrompt = (c, facts, earlier) => [
   STATE, '', WORKTREE, '', HEAVY, '', QUESTION, '',
   caseText(c), '',
+  facts ? 'The facts another agent collected (check what your fix rests on): ' + facts + '\n' : '',
   'Fix it: repin after its tests pass ({iaso} repin --after-tests), relink when the code moved,',
   'rerun a test that failed (or fix the test or code it exposes), rerun a failed judge job.',
   'Write the failing test first (it must fail without your source change), then the fix.',
   'When the case is resolved run {iaso} understand debug done ' + c.id + '.',
-  earlier ? '\nThe earlier round did not resolve it. Its finding: ' + earlier + '\nDo not repeat what it tried.' : '',
+  earlier ? '\nThe earlier round did not resolve it. Its finding: ' + earlier + '\nSay first why it failed, then fix that. Do not repeat what it tried.' : '',
   'Return resolved (true only if you ran done) and finding (what you did and what is left, plainly).',
 ].join('\n')
 
@@ -73,14 +84,15 @@ const verifyPrompt = (c, fix) => [
 
 // SR-514: a failed stage never reruns on a larger model by itself, in a benchmark run too; the main session opens the model chooser
 const FREE = !!input.free_only
+const ROUNDS = 3        // SR-326: the next rounds on the same model start by themselves
 const chooser = (finding) => ({
-  question: 'The round on the smaller model failed (' + finding + '). Which larger model should the next round use? The model chooser lists the next size up among the usable providers' + (FREE ? ', free models only' : '') + '.',
+  question: ROUNDS + ' rounds on the smaller model failed (the last one: ' + finding + '). Which larger model should the next round use? The model chooser lists the next size up among the usable providers' + (FREE ? ', free models only' : '') + '.',
   options: ['the next size up, recommended (the chooser names it)', 'stop and leave it open'],
 })
 const FIRST = { model: LEVEL.sonnet }
 
-const round = async (c, earlier, tier) => {
-  const fix = await agent(fixPrompt(c, earlier), { label: 'fix ' + c.id, phase: 'Fix', ...tier, schema: RESULT })
+const round = async (c, facts, earlier, tier) => {
+  const fix = await agent(fixPrompt(c, facts, earlier), { label: 'fix ' + c.id, phase: 'Fix', ...tier, schema: RESULT })
   if (!fix) return { resolved: false, finding: 'the fix agent returned nothing' }
   if (fix.question) return fix
   const check = await agent(verifyPrompt(c, fix), { label: 'verify ' + c.id, phase: 'Verify', model: LEVEL.sonnet, schema: RESULT })
@@ -88,10 +100,14 @@ const round = async (c, earlier, tier) => {
 }
 
 const results = await pipeline(cases, async (c) => {
-  const first = await round(c, '', FIRST)
-  if (first.resolved || first.question) return { c, out: first }
+  const got = await agent(factsPrompt(c), { label: 'facts ' + c.id, phase: 'Facts', model: LEVEL.haiku, schema: FACTS })
+  let last = { finding: '' }
+  for (let n = 0; n < ROUNDS; n += 1) {
+    last = await round(c, got ? got.facts : '', last.finding, FIRST)
+    if (last.resolved || last.question) return { c, out: last }
+  }
   // the case is not resolved: the owner picks the model of the next round, whatever the run
-  return { c, out: { question: chooser(first.finding) } }
+  return { c, out: { question: chooser(last.finding) } }
 })
 
 const resolved = [], open = [], questions = []
