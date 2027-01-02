@@ -10,21 +10,22 @@ from understand import test_read_job
 
 from iaso.api import open_core
 from iaso.capture.capture import READ_AS_UNCLEAR, capture
+from iaso.hosts.claude_code.question_answer import DECIDED
 from iaso.understand import judge, premise, verdict
 
 __all__ = ["core"]
 pytestmark = pytest.mark.sr("SR-468")
 
 
-def _linked(repo, hook_input, monkeypatch, option=SECOND):
+def _linked(repo, hook_input, monkeypatch, option=SECOND, confidence=.4):
     """A reply iaso's reader was unsure of (or, with no ``option``, found nothing in), linked to
     SR-001 by a capture: (the reply, the capture)."""
     monkeypatch.setattr(test_read_job, "SESSION", "test-session")   # the hook's session
     request = test_read_job.log_prompt(open_core(repo), "Settle which version holds")
-    reader(monkeypatch, option=option, confidence=.7 if option else .2)
+    reader(monkeypatch, option=option, confidence=confidence if option else .2)
     reply(repo, hook_input, SAID)
     source = list(_answers(repo))[-1]
-    assert source.payload["non_answer"]
+    assert bool(source.payload.get("non_answer")) == (confidence < DECIDED)
     done = capture(open_core(repo), {"updates": [{"id": "SR-001"}], "answer_links": [
         {"source": source.digest, "target": "SR-001", "point": "which version holds"}]},
         prompt_digest=request)
@@ -73,6 +74,27 @@ def test_a_verdict_read_with_it_approves_nothing_and_an_alarm_stays(
     assert logged.get("reason", judge.UNCLEAR) == judge.UNCLEAR
 
 
+@pytest.mark.parametrize("found", ["supported", "contradicts"])
+def test_a_reply_that_decides_is_the_owners_words_and_the_verdict_is_the_judges(
+        repo, hook_input, core, monkeypatch, found):
+    """EX-9: it closes its question and no more: what the words say of the record is for the
+    judge to find, and what it finds against them stays."""
+    _linked(repo, hook_input, monkeypatch, confidence=.6)
+    got = open_core(repo)
+    given = _entry(repo)["premise"]
+    assert [a["answer"] for a in given["answers"]] == [SAID] and not given.get("unclear")
+    assert not any(e.kind == "approval" for e in got.events())      # none by itself
+    job = judge.build(got, "test-session", records=["SR-001"])
+    applied = judge.apply(got, job, {"verdicts": [{
+        "id": "SR-001", "verdict": found, "beyond": [], "reason": "r", "confidence": .99,
+        "contradicts": ["they typed otherwise"] if found == "contradicts" else [],
+        "clear": True, "decider": {"score": .99, "verdict": "benign", "clears": True,
+                                   "model_version": "m"}}], "questions": []})
+    (logged,) = [e["payload"] for e in applied.entries if e["kind"] == "verdict"]
+    assert logged["verdict"] == found
+    assert found == "supported" or "approval" not in [e["kind"] for e in applied.entries]
+
+
 def test_a_clear_answer_given_since_stands_alone(repo, hook_input, core, monkeypatch):
     _linked(repo, hook_input, monkeypatch)
     got = open_core(repo)
@@ -88,7 +110,7 @@ def test_the_intent_of_a_linked_requirement_is_judged_with_the_reply_too(
     monkeypatch.setattr(test_read_job, "SESSION", "test-session")
     words = "Print the seat number on the ticket"
     request = test_read_job.log_prompt(open_core(repo), words)
-    reader(monkeypatch, option=SECOND, confidence=.7)
+    reader(monkeypatch, option=SECOND, confidence=.4)
     reply(repo, hook_input, SAID)
     source = list(_answers(repo))[-1]
     done = capture(open_core(repo), {

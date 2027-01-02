@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from iaso import ownerstore
-from iaso.capture.records import CaptureError
+from iaso.capture.records import CaptureError, only
 from iaso.normalize import scrub_paths
 
 if TYPE_CHECKING:
@@ -75,6 +75,7 @@ def proof_entry(raw: Any, name: str = "proof") -> dict[str, str]:
     """The checked ``{plan, kind}`` of a capture document's or a command's proof."""
     if not isinstance(raw, Mapping):
         raise CaptureError(f"{name} must be a mapping with plan and kind")
+    only(("plan", "kind", "post_merge", "post_merge_reason", "evaluator", "owner"), raw, name)
     plan = _flat(raw.get("plan"))
     kind = _flat(raw.get("kind")) or "other"
     if not plan:

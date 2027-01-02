@@ -71,8 +71,10 @@ def test_attempt_a_proof_called_shown_or_the_earlier_rules_proof_shows_nothing(s
     seen = {"where": "https://x.test/run", "summary": "refused", "passed": True}
     with pytest.raises(CaptureError, match="unknown: evidence"):
         replace(open_core(shop), "SR-001", {**NEW, "quote": UNDOES, "evidence": seen})
-    new, _ = replace(open_core(shop), "SR-001", {
-        **NEW, "quote": UNDOES, "proof": {**PROOF, "passed": True, "evidence": seen}})
+    with pytest.raises(CaptureError, match="not evidence, passed"):     # nor inside the proof
+        replace(open_core(shop), "SR-001", {
+            **NEW, "quote": UNDOES, "proof": {**PROOF, "passed": True, "evidence": seen}})
+    new, _ = replace(open_core(shop), "SR-001", {**NEW, "quote": UNDOES, "proof": PROOF})
     got = open_core(shop)
     assert proof.proof_of(got.index()[new]) == PROOF
     assert proof.evidence_of(got.index()[new]) is None

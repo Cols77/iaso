@@ -48,6 +48,10 @@ def _requests(core: Any, prompt: str | None) -> tuple[str, list[str]]:
             raise CaptureError("no message of the owner's is on file for this session; name it "
                                "with --prompt <digest>")
         prompt = str(logged["digest"])
+    else:
+        from iaso.understand.cmd_intent import request_for
+
+        request_for(core, prompt)   # refuses one from before the open loop
     asked = [str(e.payload["request"]) for e in core.events_of(("question-answer",))
              if e.payload.get("message_digest") == prompt and e.payload.get("request")]
     return prompt, list(dict.fromkeys([prompt, *asked]))

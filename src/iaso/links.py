@@ -8,6 +8,7 @@ Repinning refreshes pins, logs a ``repin`` event and never confirms anything.
 from __future__ import annotations
 
 import atexit
+import re
 import sys
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
@@ -778,6 +779,13 @@ def _select_stale(core: Core, selector: str) -> list[LinkState]:
     if selector not in index:
         raise LinkError(f"no record {selector}")
     return [s for s in core.link_states([selector]) if s.state == "stale"]
+
+
+def renewed_uncommitted(root: Path) -> list[str]:
+    """The record files whose link pins differ from the commit's: a renewal not committed yet."""
+    diff = _git_text(root, ["diff", "-U0", "--no-ext-diff", "HEAD", "--", ".iaso"]) or ""
+    return [part.split("\n", 1)[0].split(" b/")[-1] for part in diff.split("diff --git ")[1:]
+            if re.search(r"^\+ +to: sha256:", part, re.M)]
 
 
 def repin_after_tests(core: Core, selector: str, *,

@@ -437,15 +437,28 @@ def _confirm_question(reply: Mapping[str, Any]) -> dict[str, Any]:
                 {"label": owner_text.CONFIRM_NO, "description": owner_text.CONFIRM_NO_MEANS}]}
 
 
-def _unsure(entry: dict, mine: list[dict]) -> dict[str, str] | None:
-    """The answer the reader found in a reply without being sure enough, or None."""
+# From here up a reply that decides its point counts, as the words the owner typed. The reader tells
+# a decision from a question back or a doubt very well, and is never as sure as
+# ``read.apply``'s threshold, which is for a message about many things: on 29 real decisions
+# it said 0.5 to 0.85, and the threshold threw away 28 of them (2 January 2027).
+DECIDED = 0.5
+
+
+def _decides(e: Mapping[str, Any], reply: str) -> bool:
+    """The reader found a decision in ``reply``: not open, not a question back with no pick, not
+    left to the agent, and its evidence occurs there (as ``read.apply`` checks)."""
     from iaso.understand import read
 
+    return (e.get("answer") not in (None, "open") and not e.get("delegated")
+            and not (e.get("asks_back") and not e.get("option"))
+            and read.evidence_in(str(e.get("evidence") or ""), reply))
+
+
+def _unsure(entry: dict, mine: list[dict]) -> dict[str, str] | None:
+    """The answer the reader found in a reply without being sure enough, or None."""
     labels = [o.get("label") for o in entry["options"]]
     for e in mine:
-        if e.get("answer") in (None, "open") or e.get("delegated") \
-                or (e.get("asks_back") and not e.get("option")) \
-                or not read.evidence_in(str(e.get("evidence") or ""), entry["answer"]):
+        if not _decides(e, entry["answer"]):
             continue
         if e.get("option") in labels:
             return {"option": e["option"]}
@@ -539,14 +552,13 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[
     """SR-468 (DEC-644): each reply in the owner's own words to a question that offered options
     is read by the independent reader, by meaning. One that asks back, asks for a change to the
     question, or picks nothing is no answer (``entry['non_answer']``); one the reader cannot
-    be reached for stays open too, nothing taken by word rules (SR-214 EX-14). An answer must
-    pass the checks ``read.apply`` makes: the reader's confidence at the threshold and its
-    evidence in the reply. It runs in the hook, the one model call a hook makes (DEC-660, an
-    exception to SR-378). Appends the hook lines telling the agent to answer, then ask the same
-    question again (DEC-645) to ``lines``; ``done`` holds the ``id`` of each entry handled, so
-    the caller can flag the rest as unread when this is cut short. An answer found without being
-    sure enough is shown to the owner to confirm, once (EX-6): ``about`` holds the reply each
-    answer to such a question is about."""
+    be reached for stays open too, nothing taken by word rules (SR-214 EX-14). One that decides
+    the point counts, as an offered option or not (``DECIDED``). It runs in the hook, the one
+    model call a hook makes (DEC-660, an exception to SR-378). Appends the hook lines telling the
+    agent to answer, then ask the same question again (DEC-645) to ``lines``; ``done`` holds the
+    ``id`` of each entry handled, so the caller can flag the rest as unread when this is cut
+    short. An answer found without being sure enough is shown to the owner to confirm, once
+    (EX-6): ``about`` holds the reply each answer to such a question is about."""
     from iaso import timebox
     from iaso.contracts import Choice
     from iaso.understand import agents, dispatch, files, read
@@ -583,15 +595,15 @@ def _read_replies(core: Any, ctx: HookContext, entries: list[dict], lines: list[
             said, read_ok = {}, False
         mine = [e for e in said.get("entries") or () if isinstance(e, dict)
                 and e.get("id") == "reply"]
-        threshold = reader_threshold(core)
-        # an answer only when the reader found one: not open, not a question back with no
-        # pick, sure enough, and its evidence occurs in the reply (as ``read.apply`` checks)
-        found = next((e for e in mine if e.get("answer") not in (None, "open")
-                      and not (e.get("asks_back") and not e.get("option"))
-                      and not e.get("delegated")    # "your call" is no pick of the owner's
-                      # SR-614: a typed version is used as it stands, however sure the reader is
-                      and (is_short or read._confidence(e.get("confidence")) >= threshold)
-                      and read.evidence_in(str(e.get("evidence") or ""), reply)), None)
+        threshold = bar = reader_threshold(core)
+        # loose words are no yes to what iaso itself asks (a proof, a waiver, a version), nor to
+        # "is that what you meant?"
+        if is_short:    # SR-614: a typed version is used as it stands, however sure the reader is
+            bar = 0.0
+        elif id(entry) not in about and not _left_open(core, ctx.session_id, entry):
+            bar = min(DECIDED, threshold)
+        found = next((e for e in mine if _decides(e, reply)
+                      and read._confidence(e.get("confidence")) >= bar), None)
         answered = read_ok and (_read_short(entry, found) if is_short else found is not None)
         if not read_ok:
             _unread(ctx, entry, lines, read=False)

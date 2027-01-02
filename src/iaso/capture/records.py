@@ -145,6 +145,13 @@ def is_short_answer(quote: Any) -> bool:
     return all(len(w) == 1 for w in words) or " ".join(words) in SHORT_ANSWERS
 
 
+def only(takes: Sequence[str], item: Mapping[str, Any], name: str) -> None:
+    """Refuse a key iaso would drop without a word."""
+    if unknown := set(item) - set(takes):
+        raise CaptureError(f"{name} takes {', '.join(takes)}; not "
+                           + ", ".join(sorted(map(str, unknown))))
+
+
 # SR-630: the problem answers an intent keeps; one left out is the coverage judge's to name
 PROBLEM = ("who", "situation", "hurts", "success", "out_of_scope")
 
@@ -192,9 +199,9 @@ def example_entry(example_id: str, given: str, when: str, then: str,
                   quote: str | None = None, prompt: str | None = None) -> dict[str, Any]:
     if not (given or when or then):
         raise CaptureError("an example needs given, when and then")
-    entry: dict[str, Any] = {"id": example_id, "given": " ".join(str(given).split()),
-                             "when": " ".join(str(when).split()),
-                             "then": " ".join(str(then).split())}
+    # as written: the output an example names may hold two spaces or a line break
+    entry: dict[str, Any] = {"id": example_id, "given": str(given).strip(),
+                             "when": str(when).strip(), "then": str(then).strip()}
     if quote:
         entry["quote"] = " ".join(str(quote).split())
         if prompt:  # checked against that logged prompt (R8 A: triage verifies it again)
