@@ -1111,11 +1111,13 @@ def _reopened(core: Any) -> Any:
 def _loop(core: Any, session: str, here: _Present | None, children: list[Any],
           leave: _Leave | None = None) -> None:
     root = Path(core.root)
+    from iaso.hosts.claude_code.hookio import no_links_out
     from iaso.understand.summary import AFTER_STOP, after_stop
 
     idle_looks = 0
     leave = leave or _Leave(root, session)
     while True:
+        no_links_out(root, session)
         signs = _signs(root, session)       # before the look: work that comes during it shows
         do_asked(root, session, children)
         token = acquire(root, session)

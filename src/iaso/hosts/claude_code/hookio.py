@@ -356,6 +356,20 @@ class _Writer:
             return True
 
 
+def no_links_out(root: Path, session: Any) -> None:
+    """Before iaso writes outside a host's sandbox: ``paths.drop_links_out``, said once each."""
+    from iaso.paths import drop_links_out
+
+    session = safe_session_id(session)
+    if gone := drop_links_out(root, session):
+        from iaso.understand.worker import say
+
+        line = ("iaso: removed from its own folder, as it led out of this project: "
+                + "; ".join(gone) + ". Nothing it led to was changed")
+        log_error(root, "links", line)
+        say(root, session, line)
+
+
 def run_hook(name: str, handler: Callable[[HookContext], HookOutput | None], *,
              stdin: TextIO | None = None, stdout: TextIO | None = None,
              root: Path | str | None = None, budget_ms: float | Callable[[Path], float] = 800,
@@ -396,6 +410,7 @@ def run_hook(name: str, handler: Callable[[HookContext], HookOutput | None], *,
         found = find_hook_root(data, root)
         if found is None:
             return 0  # repository not adopted by iaso: nothing to do
+        no_links_out(found, data.get("session_id"))
         budget = budget_ms(found) if callable(budget_ms) else budget_ms
         graced: list[bool] = []
         if watchdog:
