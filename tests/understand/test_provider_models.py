@@ -37,6 +37,18 @@ def test_codex_defaults_of_the_four_levels() -> None:
         == ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.2-astra"]
 
 
+def test_report_482c4deb_hermes_gets_a_free_model_for_every_level() -> None:
+    from iaso.hosts.hermes.models import DEFAULT_MODEL
+
+    levels = {"haiku": "haiku", "sonnet": "sonnet", "opus": "sonnet", "fable": "sonnet"}
+    capped = config_from_mapping({"understand": {"levels": levels}})   # a level names a level
+    for config in (_config(), capped):
+        assert {model_of(config, level, "hermes") for level in LEVELS} == {DEFAULT_MODEL}
+    assert DEFAULT_MODEL.endswith(":free")
+    assert model_of(capped, "opus", "codex") == "gpt-6.2-sol"
+    assert model_of(_config(hermes={"haiku": "x/y"}), "haiku", "hermes") == "x/y"
+
+
 def test_claude_defaults_are_the_claude_models() -> None:
     config = _config()
     assert [model_of(config, level, "claude-code") for level in LEVELS] == list(LEVELS)

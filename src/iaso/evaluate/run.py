@@ -157,9 +157,14 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
         _skills_as_the_plugin(root)
         return root
     if agent == "hermes":   # SR-477: iaso installed for Hermes; the judge answers through it too
+        from iaso.config import LEVELS, load_config
         from iaso.hosts.hermes import install as hermes_install
 
-        update_section(root, "understand", {"dispatch": "hermes", "model": judge_model})
+        # the case spends no more than the project it checks may (report-482c4deb)
+        update_section(root, "understand", {
+            "dispatch": "hermes", "model": judge_model,
+            "models": {"hermes": dict.fromkeys(LEVELS, judge_model)} if judge_model else {},
+            "paid_fallback": load_config(host).understand.paid_fallback if host else True})
         hermes_install.install(root)
         return root
     from iaso.hosts.claude_code import install

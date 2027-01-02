@@ -20,9 +20,11 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
+from iaso.config import PROVIDER_DEFAULTS
+
 KEY_ENV = "OPENROUTER_API_KEY"
 BASE_URL = "https://openrouter.ai/api/v1"
-DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+DEFAULT_MODEL = PROVIDER_DEFAULTS["hermes"]["haiku"]
 FREE_ALTERNATES = ("nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free")
 PAID_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 PLUGIN_NAME = "iaso"
