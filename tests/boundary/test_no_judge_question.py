@@ -3,7 +3,10 @@ text in full, approves what holds a landing."""
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -14,7 +17,6 @@ sys.path += [str(Path(__file__).resolve().parents[1] / lane) for lane in ("host"
 
 # ruff: noqa: E402
 from boundary.test_trial import (  # noqa: F401
-    _ask,
     _held,
     _judged,
     _reply,
@@ -24,6 +26,7 @@ from boundary.test_trial import (  # noqa: F401
     write,
 )
 
+from iaso import cli
 from iaso.api import open_core
 from iaso.boundary import no_judge
 from iaso.hosts.claude_code import pretool
@@ -54,6 +57,15 @@ def _detail(root: Path, record_id: str, title: str, example: str) -> None:
           f"---\nid: {record_id}\ntitle: {title}\nstatement: {title} is done.\nexamples:\n"
           f"- id: EX-1\n  given: a table\n  when: it opens\n  then: {example}\n"
           "proof:\n  plan: open the table\n  kind: command\n---\n")
+
+
+def _ask(root: Path) -> tuple[dict | None, str]:
+    """What the command prints: the question for the question tool, and the lines for the agent."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(["spec", "ask", "--root", str(root)])
+    assert (code == 0) is bool(out.getvalue())
+    return json.loads(out.getvalue() or "null"), err.getvalue()
 
 
 def _question(asked: dict) -> str:

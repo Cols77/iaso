@@ -375,11 +375,13 @@ def cmd_spec(command: str, argv: list[str]) -> int:
     def act() -> int:
         try:
             if args.action == "ask":
-                from iaso.boundary.one_question import ask
+                from iaso.boundary import no_judge, one_question
                 from iaso.stale import current_session
                 from iaso.understand.files import CLI_SESSION
 
-                found, said = ask(core, args.merge, current_session(core.root) or CLI_SESSION)
+                asked = no_judge if no_judge.applies(core) else one_question    # SR-743
+                found, said = asked.ask(core, args.merge,
+                                        current_session(core.root) or CLI_SESSION)
                 for line in said:
                     print(line, file=sys.stderr)
                 if found is None:
