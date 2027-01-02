@@ -84,6 +84,7 @@ for (const surface of SURFACES) {
       expect(w.runs).toHaveLength(0)
       expect(w.logs).toHaveLength(1)
       expect(w.logs[0]).toContain('iaso is not set up on this machine')
+      expect(w.logs[0]).toContain('start a new session or reinstall the iaso plugin')
     })
 
     test('SR-126 EX-1: no Python for iaso found: one dim line says so and where it looked, once', async ($, on) => {
