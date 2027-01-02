@@ -39,7 +39,7 @@ from typing import Any
 from iaso.contracts import LogEntry, LogStream, MigrationReport
 from iaso.legacy_settings import OLD_SETUP_KIND, read_old_payload
 from iaso.normalize import canonical_json, scrub_paths, sha256_bytes
-from iaso.paths import IasoPaths, state_dir
+from iaso.paths import IasoPaths, is_checkout, state_dir
 
 SCHEMA = 1
 LOCK_STALE_S = 10.0
@@ -717,7 +717,7 @@ def sibling_roots(paths: IasoPaths) -> list[Path]:
         root = paths.root.resolve()
     except OSError:
         return []
-    top = next((d for d in (root, *root.parents) if (d / ".git").exists()), None)
+    top = next((d for d in (root, *root.parents) if is_checkout(d)), None)
     if top is None:
         return []
     dotgit = top / ".git"

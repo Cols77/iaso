@@ -15,6 +15,8 @@ import re
 import sys
 from pathlib import Path
 
+from iaso.paths import is_checkout
+
 OLD = "plu" + "mb"          # the old name, never written whole in a source file
 OLD_DIR = "." + OLD
 NEW = "iaso"
@@ -45,7 +47,7 @@ def find_old(start: Path) -> Path | None:
         old = d / OLD_DIR
         if old.is_dir() and not (old / "env").is_dir() and not (old / "current.json").is_file():
             return d
-        if (d / ".git").exists():
+        if is_checkout(d):
             return None
     return None
 

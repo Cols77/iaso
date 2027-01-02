@@ -13,6 +13,8 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
+from iaso.paths import is_checkout
+
 ZERO_OID = "0" * 40
 
 
@@ -40,7 +42,7 @@ def git_dir(root: Path) -> Path | None:
     ``.git`` file names (``gitdir: ...``, a linked worktree)."""
     dot = Path(root) / ".git"
     if dot.is_dir():
-        return dot
+        return dot if is_checkout(root) else None
     text = _read(dot)
     if not text or not text.startswith("gitdir:"):
         return None

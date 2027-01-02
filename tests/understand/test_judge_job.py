@@ -570,3 +570,27 @@ def test_the_other_supported_cases_match_only_a_supported_verdict() -> None:
     assert _case("int008-answer-a-supported")["inputs"]["records"][0]["premise"][
         "messages"][0]["text"] == "A"
 
+
+
+def test_a_record_written_by_one_command_is_judged_too(
+        repo: Path, engine_standins, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Benchmark numer-t, 2027-01-01: requirements written with ``iaso new`` and given their
+    examples one by one were never read, so they stayed unapproved and nobody was told. What
+    the record became is read once, not each step on the way."""
+    from iaso import cli
+    from iaso.understand import jobs, judge
+
+    monkeypatch.setenv("IASO_SESSION_ID", SESSION)
+    add = ["--root", str(repo)]
+    assert cli.main(["new", "requirement", "--title", "a sixth book is refused",
+                     "--statement", "a reader keeps five books", *add]) == 0
+    (new,) = [j for j in _jobs(repo) if j.kind == "judge"]
+    assert [r["id"] for r in new.inputs["records"]] == ["SR-001"]
+    assert judge.recompute(open_core(repo), new) is not None
+    for n in ("sixth", "seventh"):
+        assert cli.main(["example", "SR-001", "--given", "five books", "--when", f"a {n} is taken",
+                         "--then", "it is refused", *add]) == 0
+    waiting = [j for j in jobs.pending(repo, new.session) if j.kind == "judge"]
+    assert len(waiting) == 3
+    (read,) = [j for j in waiting if judge.recompute(open_core(repo), j) is not None]
+    assert read.inputs["records"][0]["hash"] == open_core(repo).index()["SR-001"].hash

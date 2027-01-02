@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso import casestate
-from iaso.paths import state_dir
+from iaso.paths import is_checkout, state_dir
 
 LINE = "iaso: debug: {n} cases, {resolved} resolved, {open} still in debugging"
 STORE = ("cache", "debug")  # under the records folder
@@ -83,7 +83,7 @@ def _homes(root: Path | str) -> list[Path]:
     from iaso.paths import IasoPaths
 
     def is_main(path: Path) -> bool:
-        top = next((d for d in (path, *path.parents) if (d / ".git").exists()), None)
+        top = next((d for d in (path, *path.parents) if is_checkout(d)), None)
         return top is not None and (top / ".git").is_dir() and state_dir(path).is_dir()
 
     here = Path(root)

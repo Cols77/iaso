@@ -36,7 +36,9 @@ write a case folder (requests.json, owner.md, agent.md, checks/test_*.py) and ru
 iaso set up, sends each request as a headless turn, lets the scripted owner answer the \
 questions, runs the checks and leaves transcript.jsonl (every question put through the \
 question tool and its answer included), score.json and the scratch \
-repository's .iaso/ in the run folder. A case draws no design sketch, page or notice unless an \
+repository's .iaso/ in the run folder. Name no model for a case or its owner \
+unless this text or the proof names one: it runs on a small one by itself, and a large one uses up \
+the owner's allowance in minutes. A case draws no design sketch, page or notice unless an \
 empty file named design is in its folder: add it when the proof is about them or about the \
 project's word notes. Otherwise run the proof's command yourself.
 
@@ -497,8 +499,9 @@ def _own_write(path: Path, text: str) -> None:
     """iaso's own write of a proof report (DEC-873): at a stage that freezes it the loop's
     fingerprint takes it in, so no turn end reports it as changed by other means."""
     from iaso import stages
+    from iaso.paths import is_checkout
 
-    root = next((p for p in path.parents if (p / ".git").exists()), None)
+    root = next((p for p in path.parents if is_checkout(p)), None)
     if root is None:
         path.write_text(text, encoding="utf-8")
     else:
