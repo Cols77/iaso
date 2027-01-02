@@ -21,6 +21,7 @@ KIND = "quickcheck"
 # From 32 real changes of benchmark numer-r and 12 made-up ones, on both decision models: what
 # goes against an answer scored 0.47 and more but for two, what does not 0.35 and less but for one.
 AGAINST, CLEAR = 0.45, 0.12
+_ID = re.compile(r"\b[A-Z]+-\d+\b")
 _NAMED = re.compile(r"\b([A-Z]+-\d+)/(EX-\d+)(?!\d)")
 
 OWNER = ("Does the new sentence do something that one of the owner's answers rules out, or do it "
@@ -34,7 +35,8 @@ PLAN = ("Is there something in this sentence that the plan does otherwise, or th
         "plan does or checks?", "the plan misses it or does it otherwise", "the plan does it")
 
 # 20 made-up changes, 2027-01-02: what misses a requirement scored 0.53 and more alone, what does
-# not 0.13 and less but for one; among 11,000 characters of other requirements one of nine was lost
+# not 0.13 and less but for one; among 11,000 characters of other requirements one of nine was lost,
+# so a line that names its requirement is held against that one alone
 NEEDS = ("Does the plan miss, or do otherwise than, something the requirements ask for because of "
          "this change?", "the change makes the plan miss or contradict a requirement",
          "the requirements are still met, or they say nothing about it")
@@ -71,8 +73,8 @@ def _items(index: Mapping[str, Any], held: Mapping[str, Any], data: Mapping[str,
            ) -> list[dict[str, str]]:
     """Every changed line with the text it has to fit, if any: ``ask`` is how."""
     plan, out = _lines(data["plan"]), []
-    needs = "\n".join(line for r in data["records"] if index[r["id"]].kind == "requirement"
-                      for line in lines_of(index[r["id"]]))
+    asks = {r["id"]: "\n".join(lines_of(index[r["id"]])) for r in data["records"]
+            if index[r["id"]].kind == "requirement"}
     for where, key in (("the plan", "plan"), ("the brief", "body")):
         for was, now in changed(_lines(held[key]), _lines(data[key])):
             named = _NAMED.search(now) if key == "plan" else None
@@ -80,7 +82,9 @@ def _items(index: Mapping[str, Any], held: Mapping[str, Any], data: Mapping[str,
                             if line.startswith(f"{named[2]}:")), "") \
                 if named and named[1] in index else ""
             out.append({"where": where, "was": was, "now": now, "example": example,
-                        "test": now if example else "", "needs": "" if example else needs})
+                        "test": now if example else "", "needs": "" if example else "\n".join(
+                            [asks[i] for i in dict.fromkeys(_ID.findall(f"{was} {now}"))
+                             if i in asks] or asks.values())})
     for record in data["records"]:
         rid = record["id"]
         for was, now in changed(held["texts"].get(rid, []), lines_of(index[rid])):
@@ -154,8 +158,9 @@ def _small_model(core: Any, items: list[dict[str, str]], said: Sequence[Mapping[
     from iaso.understand import schema as schema_check
     from iaso.understand.dispatch import configured
 
+    needs = dict.fromkeys(i["needs"] for i in items if i.get("needs"))
     inputs = {"owner": [_entry(n, s) for n, s in enumerate(said, 1)], "plan": plan,
-              "requirements": next((i["needs"] for i in items if i.get("needs")), ""),
+              "requirements": "\n".join(dict.fromkeys("\n".join(needs).splitlines())),
               "changes": [{"n": n, **{k: v for k, v in item.items() if k != "needs"}}
                           for n, item in enumerate(items, 1)]}
     key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode("utf-8")).hexdigest()

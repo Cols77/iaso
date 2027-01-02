@@ -4,6 +4,7 @@ in one file, and the next one only the earlier findings and what changed."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -526,7 +527,15 @@ def test_a_plan_line_that_names_no_example_is_held_against_the_requirements(
     out = _next_review(plan, capsys, BRIEF + " Two.")
     assert "1 changed line(s), 1 go to the builder" in out["next"]
     asked = next(c for c in judge.asked if c.startswith("REQUIREMENTS:"))
-    assert quick_check.lines_of(open_core(plan[0]).index()["SR-040"])[0] in asked
+    index = open_core(plan[0]).index()
+    assert quick_check.lines_of(index["SR-040"])[0] in asked
+    # a line that names its requirement is held against that one alone
+    data = {"plan": "- SR-041: no button", "body": "", "records": [{"id": "SR-040"},
+                                                                   {"id": "SR-041"}]}
+    both = {"SR-040": index["SR-040"], "SR-041": replace(index["SR-040"], id="SR-041",
+                                                         fields={"statement": "Guests read."})}
+    [item, *_] = quick_check._items(both, {"plan": "", "body": "", "texts": {}}, data)
+    assert item["needs"].startswith("Guests read.") and "Keep" not in item["needs"].split("\n")[0]
 
 
 @pytest.mark.sr("SR-725")
