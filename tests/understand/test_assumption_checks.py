@@ -116,3 +116,16 @@ def test_ex2_the_evaluator_is_given_the_assumptions_the_intent_lists_itself(
     proofcheck.evaluate_proofs(open_core(intent), ["INT-001"], run=run)
     for words in ("INT-001/A1", "red is legible", "read it on a dark terminal", "legible in tmux"):
         assert words in seen[0], words
+
+
+def test_the_evaluator_hears_what_other_work_decided_since(intent: Path) -> None:
+    """SR-413 was refused because its pane followed a newer decision, not the old assumption."""
+    def told() -> str:
+        return proofcheck._assumptions(open_core(intent), "INT-001")
+
+    assert told() == ""
+    _assume(intent, "Is a long title cut?", "draw a long title")
+    assert "Also decided" not in told() and "it no longer counts" in told()
+    records.decide(open_core(intent), "Does the pane wrap titles?", "yes: it wraps", ["no"],
+                   decides=["SR-040"])
+    assert "Does the pane wrap titles? yes: it wraps" in told()
