@@ -139,6 +139,23 @@ def test_attempt_a_text_changed_after_the_question_is_not_approved(
     assert _held(root) == ids
 
 
+@pytest.mark.sr("SR-747")
+def test_attempt_a_link_added_after_the_question_is_not_approved(
+        base, alone, hook_input) -> None:  # noqa: F811
+    """The yes covers what the text said it replaces; one added since was never shown."""
+    from iaso.contracts import Target
+
+    root, _ = base
+    ids = _waiting(root, "Totals")
+    asked, _said = _ask(root)
+    open_core(root).add_link(ids[0], "supersedes", Target(record="SR-002"))
+    assert "approved nothing" in _reply(root, hook_input, asked, YES)
+    assert _held(root) == ids
+    asked, _said = _ask(root)
+    assert "  replaces " in _question(asked)
+    assert "approved SR-010" in _reply(root, hook_input, asked, YES)
+
+
 def test_attempt_what_the_owner_cannot_see_is_shown_or_not_asked(
         base, alone, hook_input) -> None:  # noqa: F811
     root, _ = base
