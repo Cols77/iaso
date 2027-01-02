@@ -49,3 +49,31 @@ def test_the_merge_check_gives_the_reason_of_a_failed_check(tmp_path: Path, leve
     assert "links pin both ends" in failed and "links pin both ends" not in unchecked, text
     assert "pins are listed" in unchecked and "1 checked and not passed, 1 not checked yet" \
         in unchecked, text
+
+
+@pytest.mark.sr("SR-706")
+@pytest.mark.parametrize("level", ["silent", "off"])
+def test_silent_only_counts_an_unshown_proof_and_off_does_not_look(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, level: str) -> None:
+    """The evaluator, 2027-01-02: silent printed the finding, off looked for it all the same."""
+    from iaso.boundary import premerge
+
+    root = make_repo(tmp_path / "main")
+    _requirements(root, "")
+    commit_all(root, "requirements")
+    run_git(root, "checkout", "-q", "-b", "feat-x")
+    _requirements(root, ", always")
+    commit_all(root, "reword")
+    run_git(root, "checkout", "-q", "main")
+    machine = levels.machine_file()
+    machine.parent.mkdir(parents=True, exist_ok=True)
+    machine.write_text(f"merge.proof: {level}\n", encoding="utf-8")
+    read = []
+    monkeypatch.setattr(premerge, "_behaviour_changed", lambda *a: read.append(a) or True)
+    run_git(root, "merge", "--no-commit", "--no-ff", "--no-verify", "feat-x")
+
+    report = check(open_core(root))
+
+    text = "\n".join(report.lines)
+    assert "links pin both ends" not in text and "merge.proof" not in text, text
+    assert bool(read) is (level == "silent")

@@ -676,10 +676,13 @@ def _log_run(core: Any, name: str, got: Verdict, level: str | None) -> None:
 
 def _assumptions(core: Any, intent: str) -> str:
     """SR-621: the assumptions of ``intent``, those it lists itself and the decisions that carry a
-    check, each with the check and the result its loop holds."""
+    check, each with the check and the result its loop holds; then what other work decided about
+    its requirements: an old assumption failed a pane that followed the newer decision (SR-413)."""
     from iaso.capture.records import assumptions_of
+    from iaso.query import superseded_ids
     from iaso.readback import _items
     from iaso.understand import cmd_intent, verification
+    from iaso.understand.cmd_intent import requirements_of
 
     held: dict[str, Any] = {}
     for _path, data in cmd_intent.loops(Path(core.root)):
@@ -697,7 +700,17 @@ def _assumptions(core: Any, intent: str) -> str:
                 f"(assumed: {a.fields.get('chosen')}); "
                 f"check: {row.get('check') or a.fields['check']}; "
                 f"result: {verification.result(a, row) or 'not run yet'}\n")
-    return out
+    if not out:
+        return ""
+    index, members = core.index(), set(requirements_of(core, intent))
+    old = superseded_ids(index)
+    for d in index.values():
+        if (d.kind == "decision" and d.id not in old and _intent_of(index, d) != intent
+                and any(x.kind == "decides" and x.target.record in members for x in d.links)):
+            out += f"Also decided, {d.id}: {d.fields.get('question')} {d.fields.get('chosen')}\n"
+    return out + ("The assumptions are as they were when the work began. Where one differs from a "
+                  "requirement or from what was also decided, it no longer counts: never "
+                  "fail the work for following those newer words.\n")
 
 
 def grouped(core: Any, ids: list[str]) -> dict[str, tuple[str, list[Any]]]:
