@@ -35,20 +35,42 @@ touches, and none for the rest. For every entry:
   not clear ("either could work"), set `answer` to `open` and `option` to null.
 - `evidence` is the person's own words that carry the answer, copied exactly from the message
   (a contiguous part of it). Never paraphrase and never invent words.
-- `confidence` is how sure you are, from 0 to 1. Use a low value when the message is ambiguous,
-  hedged, sarcastic, or may be about something else.
+- `confidence` is how sure you are, from 0 to 1, that the person decided what you report. Use a
+  low value when the message is ambiguous, sarcastic, or may be about something else. For a
+  question it is not how well the words fit a choice: a plain decision that no choice offers is
+  0.95, and so is one with a typing error, an "I think" or an "I guess" before it, or a wish after
+  it.
 
 Rules:
 - "ok" or "yes" with no names covers the items shown, unless other words of the same message
   object to or change some of them: then those items get their own answer.
 - A record the person names that is not in `shown` still gets an entry, with an empty `hash`.
-- A short answer to an open question is read against that question.
+- A short answer to an open question is read against that question. A number ("1",
+  "1, plus ...", "2 for the most part") names the choice at that place: a pick, whatever the message adds.
 - Doubt about a shown record that comes with what they would want instead ("I am not sure about
   the export one, some of it might have to stay private") is `change`, with that wish in `change`:
   the polite form is no reason for a low `confidence`. Doubt with no wish ("hmm, let me think") is
   `open`.
-- A vague answer to a choice ("not sure", "hard to say") is `open`: the question stays open until
-  the person picks one.
+- A question is also answered by a decision that none of its choices offers: both of them, something
+  between them, a third way, a rule or a limit of their own ("the shop picks which of the two",
+  "big orders by mail, small ones in the list", "neither: no message at all", "copy what the returns
+  page does"). It says what shall be, as an order, a wish or a "should", and is about the point the
+  question asks. It may be a few words that name who, what, where or how ("the accountant",
+  "under the basket", "none of them"), or an order that says how to make the thing asked about
+  ("short enough for a phone"): the reader of the reply now knows what to do. "Sounds good" and the
+  like take what the question proposes, or its `recommended` choice, whatever else the message adds.
+  Then `answer` is `change`, `option` is null, and `change` is what they decided, in their words and
+  no more: never what would follow from it, nor the nearest choice. It may change what the question
+  takes for granted: asked how the one check-out there is shall behave, "split it: an express one and
+  a full one" decides that there are two. Asked what shall happen in some case, an order for that
+  case ("count the stock again, then tell me") is the decision, not a task for now. When their words
+  differ from a choice in what gets done, that choice is not picked: `option` is null.
+- That no choice fits is never by itself a reason for `open`. Ask only: after this message, does the
+  asker know what to do on this point? If so it is an answer.
+- A reply that decides nothing is `open`: "not sure", "hard to say", only a question, a doubt
+  about the question or about what they were told, or a task for the agent to do before they decide
+  ("ask the other team", "check that first", "weigh the parcels"). So is a leaning they put off
+  themselves ("perhaps the second, but hold on with it").
 - A person who accepts the recommendations ("I accept all your recommendations", "go with what you
   recommend") accepts what `reply` put to them, never what they have not read. "Your" is the writer
   of `reply`: where it tells its own recommendation from another's (iaso's, a judge's), its own is
@@ -77,8 +99,9 @@ Rules:
 - Read an id that is typed loosely ("INT-24") as the id in `shown` ("INT-024").
 - Set `asks_back` to true for an open question when the message asks something back about it
   ("what does that mean?", "what would I lose with option 2?") or asks for the question itself
-  to be changed ("say it without that word", "show me both versions") and picks no offered
-  choice. A message that picks a choice and also asks something is an answer: set `option`.
+  to be changed ("say it without that word", "show me both versions") and decides nothing. A
+  message that decides and also asks something is an answer: `asks_back` is false. A wish about
+  how the thing the question is about shall work is a decision, not a change to the question.
 - A message that picks a choice as it stands and also asks for something more ("the first one, and
   also tell me when it fails"; where a choice says yes, "yes, that is what I meant, but it should
   also send a mail") is an answer: set `option` to that choice and `evidence` to the words that pick

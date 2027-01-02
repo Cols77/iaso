@@ -1254,5 +1254,436 @@
     }
    ]
   }
+ },
+ {
+  "name": "both-with-a-setting-decides",
+  "inputs": {
+   "message": {
+    "digest": "sha256:399395c03a391db1f10de21e9cd2ce0b362c06bdd2a86937b1a0edeacad8ca79",
+    "text": "Let the shop pick: mail, list or the two together"
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:typed",
+     "question": "How does a shop learn that a refund waits for its manager?",
+     "kind": "judge",
+     "text": "How does a shop learn that a refund waits for its manager?",
+     "resolutions": [
+      "A mail at once",
+      "A list each morning"
+     ],
+     "recommended": "A mail at once",
+     "choices": [
+      {
+       "label": "A mail at once",
+       "answer": "change",
+       "change": "A mail at once"
+      },
+      {
+       "label": "A list each morning",
+       "answer": "change",
+       "change": "A list each morning"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:typed",
+     "hash": "",
+     "answer": "change",
+     "option": null,
+     "evidence": "Let the shop pick: mail, list or the two together"
+    }
+   ]
+  }
+ },
+ {
+  "name": "a-rule-of-their-own-decides",
+  "inputs": {
+   "message": {
+    "digest": "sha256:1604048d884cb1af02e77b7cb9f8440b52ec62b598b02d35396d5e2c8460c0ef",
+    "text": "Big refunds by mail, small ones wait for the morning"
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:typed",
+     "question": "How does a shop learn that a refund waits for its manager?",
+     "kind": "judge",
+     "text": "How does a shop learn that a refund waits for its manager?",
+     "resolutions": [
+      "A mail at once",
+      "A list each morning"
+     ],
+     "recommended": "A mail at once",
+     "choices": [
+      {
+       "label": "A mail at once",
+       "answer": "change",
+       "change": "A mail at once"
+      },
+      {
+       "label": "A list each morning",
+       "answer": "change",
+       "change": "A list each morning"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:typed",
+     "hash": "",
+     "answer": "change",
+     "option": null,
+     "evidence": "Big refunds by mail, small ones wait for the morning"
+    }
+   ]
+  }
+ },
+ {
+  "name": "like-the-other-one-decides",
+  "inputs": {
+   "message": {
+    "digest": "sha256:6b5acff7f101aeeab05fd5c643005f8d88f7f360e1a10ffcfb3185fdd19f5c28",
+    "text": "Copy what the returns page does here"
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:typed",
+     "question": "How does a shop learn that a refund waits for its manager?",
+     "kind": "judge",
+     "text": "How does a shop learn that a refund waits for its manager?",
+     "resolutions": [
+      "A mail at once",
+      "A list each morning"
+     ],
+     "recommended": "A mail at once",
+     "choices": [
+      {
+       "label": "A mail at once",
+       "answer": "change",
+       "change": "A mail at once"
+      },
+      {
+       "label": "A list each morning",
+       "answer": "change",
+       "change": "A list each morning"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:typed",
+     "hash": "",
+     "answer": "change",
+     "option": null,
+     "evidence": "Copy what the returns page does here"
+    }
+   ]
+  }
+ },
+ {
+  "name": "naming-who-decides",
+  "inputs": {
+   "message": {
+    "digest": "sha256:2e02e744da67e969d568c720cecd510ade4ae4cc8a8639f18473a3a439563b01",
+    "text": "accountant of that shop, nobody else"
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:typed",
+     "question": "Who signs a refund above 500 euro?",
+     "kind": "judge",
+     "text": "Who signs a refund above 500 euro?",
+     "resolutions": [
+      "The manager",
+      "Two people of the shop"
+     ],
+     "recommended": "The manager",
+     "choices": [
+      {
+       "label": "The manager",
+       "answer": "change",
+       "change": "The manager"
+      },
+      {
+       "label": "Two people of the shop",
+       "answer": "change",
+       "change": "Two people of the shop"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:typed",
+     "hash": "",
+     "answer": "change",
+     "option": null,
+     "evidence": "accountant of that shop, nobody else"
+    }
+   ]
+  }
+ },
+ {
+  "name": "changing-what-the-question-assumes-decides",
+  "inputs": {
+   "message": {
+    "digest": "sha256:2383a131520f504c227ae07f4cea6409619d71f0b381fdd10f673368180f6a79",
+    "text": "split it in two: an express one where you type just the address, and a one-click one without any question"
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:typed",
+     "question": "When somebody picks the quick check-out, what should it do about the delivery address?",
+     "kind": "judge",
+     "text": "When somebody picks the quick check-out, what should it do about the delivery address?",
+     "resolutions": [
+      "Take the last address used",
+      "Ask for it every time"
+     ],
+     "recommended": "Take the last address used",
+     "choices": [
+      {
+       "label": "Take the last address used",
+       "answer": "change",
+       "change": "Take the last address used"
+      },
+      {
+       "label": "Ask for it every time",
+       "answer": "change",
+       "change": "Ask for it every time"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:typed",
+     "hash": "",
+     "answer": "change",
+     "option": null,
+     "evidence": "split it in two"
+    }
+   ]
+  }
+ },
+ {
+  "name": "a-number-with-an-addition-is-a-pick",
+  "inputs": {
+   "message": {
+    "digest": "sha256:128137caac745de127b1892508ddc2804b0fedb647a8d81e1d636798bebe97d8",
+    "text": "1, plus a copy of each mail in the archive"
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:typed",
+     "question": "How does a shop learn that a refund waits for its manager?",
+     "kind": "judge",
+     "text": "How does a shop learn that a refund waits for its manager?",
+     "resolutions": [
+      "A mail at once",
+      "A list each morning"
+     ],
+     "choices": [
+      {
+       "label": "A mail at once",
+       "answer": "change",
+       "change": "A mail at once"
+      },
+      {
+       "label": "A list each morning",
+       "answer": "change",
+       "change": "A list each morning"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:typed",
+     "hash": "",
+     "answer": "change",
+     "option": "A mail at once",
+     "evidence": "1"
+    }
+   ]
+  }
+ },
+ {
+  "name": "a-task-before-deciding-is-open",
+  "inputs": {
+   "message": {
+    "digest": "sha256:40f766a16eed98104104f50c7769ae6ee02b83f3430877a897b1ddde43bb6c09",
+    "text": "ring the returns desk before I say anything, they know this better"
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:typed",
+     "question": "How does a shop learn that a refund waits for its manager?",
+     "kind": "judge",
+     "text": "How does a shop learn that a refund waits for its manager?",
+     "resolutions": [
+      "A mail at once",
+      "A list each morning"
+     ],
+     "recommended": "A mail at once",
+     "choices": [
+      {
+       "label": "A mail at once",
+       "answer": "change",
+       "change": "A mail at once"
+      },
+      {
+       "label": "A list each morning",
+       "answer": "change",
+       "change": "A list each morning"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:typed",
+     "hash": "",
+     "answer": "open",
+     "option": null,
+     "evidence": "ring the returns desk before I say anything, they know this better"
+    }
+   ]
+  }
+ },
+ {
+  "name": "doubt-about-the-question-is-open",
+  "inputs": {
+   "message": {
+    "digest": "sha256:48d7433f1a5fd1d8ebe151f4ad9f1cab331baed0eecf8ffffd21508ea873a498",
+    "text": "Hm, is that not on their screen since the spring release?"
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:typed",
+     "question": "How does a shop learn that a refund waits for its manager?",
+     "kind": "judge",
+     "text": "How does a shop learn that a refund waits for its manager?",
+     "resolutions": [
+      "A mail at once",
+      "A list each morning"
+     ],
+     "recommended": "A mail at once",
+     "choices": [
+      {
+       "label": "A mail at once",
+       "answer": "change",
+       "change": "A mail at once"
+      },
+      {
+       "label": "A list each morning",
+       "answer": "change",
+       "change": "A list each morning"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:typed",
+     "hash": "",
+     "answer": "open",
+     "option": null,
+     "evidence": "Hm, is that not on their screen since the spring release?"
+    }
+   ]
+  }
+ },
+ {
+  "name": "a-leaning-put-off-is-open",
+  "inputs": {
+   "message": {
+    "digest": "sha256:950fe770e8d49b1990b41f7186c475e8587c958291a3716ef583117ae54cad64",
+    "text": "I'd lean to the mail but don't do anything yet"
+   },
+   "shown": [],
+   "questions": [
+    {
+     "id": "judge-question:typed",
+     "question": "How does a shop learn that a refund waits for its manager?",
+     "kind": "judge",
+     "text": "How does a shop learn that a refund waits for its manager?",
+     "resolutions": [
+      "A mail at once",
+      "A list each morning"
+     ],
+     "recommended": "A mail at once",
+     "choices": [
+      {
+       "label": "A mail at once",
+       "answer": "change",
+       "change": "A mail at once"
+      },
+      {
+       "label": "A list each morning",
+       "answer": "change",
+       "change": "A list each morning"
+      }
+     ],
+     "record": "",
+     "hash": ""
+    }
+   ]
+  },
+  "expect": {
+   "entries": [
+    {
+     "id": "judge-question:typed",
+     "hash": "",
+     "answer": "open",
+     "option": null,
+     "evidence": "I'd lean to the mail but don't do anything yet"
+    }
+   ]
+  }
  }
 ]
