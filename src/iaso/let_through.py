@@ -66,7 +66,7 @@ def soften(report: Any, root: Any, holding: Mapping[str, Sequence[Any]],
     for check, rows in by.items():
         if merge:
             levels.count_once(check, "\n".join(rows), root, merge)
-        if check not in gone:
+        if check not in gone or levels.off(check, root):    # switched off: nobody reads it
             continue
         if check == "merge.proof":  # one entry, and first: a long list of entries is cut
             listed = proof_lists(holding["proofs"], lambda r: f'  "{r["title"]}"')

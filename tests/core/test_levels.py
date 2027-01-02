@@ -81,6 +81,11 @@ def test_a_loop_beats_the_machine_but_not_on_what_is_the_owners(
     for name in ("guard.owner-words=off", "merge.*=warn"):
         with pytest.raises(ValueError):
             levels.set_loop(repo, [name])
+    machine("guard.stage: block", "merge.tests: warn")
+    levels.set_loop(repo, ["merge.tests=block"])        # a stricter one counts
+    assert levels.level("merge.tests", repo) == "block"
+    with pytest.raises(ValueError):
+        levels.set_loop(repo, ["merge.tests=off"])
     path, held = levels._open_loop(repo)
     path.write_text(json.dumps({**held, "levels": {"guard.stage": "blok"}}), encoding="utf-8")
     machine("preset: trial")
@@ -122,6 +127,7 @@ def test_a_line_it_cannot_read_relaxes_nothing_and_is_named(
     machine("guard.main: off", line)
     assert levels.level("guard.main", repo) == "block"
     assert cli.main(["levels", "--root", str(repo)]) == 2 and line in capsys.readouterr().err
+    assert line in levels.stop("guard.main", "iaso: not here", repo)
 
 
 # ---- hints and what is counted -----------------------------------------------------------------

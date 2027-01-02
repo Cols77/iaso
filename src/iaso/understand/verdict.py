@@ -243,7 +243,10 @@ def cascade(core: Any, job: Job, *, system: str, schema: Mapping[str, Any],
         names.append(str(getattr(dispatcher, "name", "model")))
         judge_up(core.root, "model")
     if unreachable:     # SR-359: the band's red line names this judge and the cause
+        index = core.index()
         judge_down(core.root, label, why, slot="model",
+                   titles=[index[i].title if i in index else i
+                           for i in (str(e.get("id")) for e in left)],
                    code="not-configured" if gap else "")   # recheck_judges looks it up
     line = size_line
     if left:
