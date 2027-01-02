@@ -163,6 +163,7 @@ def test_every_route_names_a_module_path() -> None:
                 "heavy", "landing",
                 # SR-721: `iaso computers`, whose signed verdicts count here
                 "computers",
+                "replace",   # SR-724: an earlier rule, in one step
                 # sub-project 8 (understanding layer, phase C stubs)
                 "understand",
                 # INT-090: `iaso study add|list|candidates|mark`
