@@ -61,6 +61,20 @@ def missing() -> str | None:
     return None
 
 
+def paid_allowed(root: Path) -> bool:
+    """``understand.paid_fallback``. Off, one line says what still costs: the decision model is
+    no Hermes model and stays as chosen (SR-459; the owner, 2027-01-02)."""
+    from iaso.config import load_config
+    from iaso.judgment.decider import model_in_use
+
+    config = load_config(root)
+    decider = model_in_use(root, config)
+    if not config.understand.paid_fallback and not decider.endswith(":free"):
+        print(f"iaso: paid models are off for this run, but iaso's small checks still ask "
+              f"{decider}, which costs a little on the same key")
+    return config.understand.paid_fallback
+
+
 def clean_env(env: dict[str, str] | None = None) -> dict[str, str]:
     from iaso.background import GIT_HOOK_VARS
     from iaso.evaluate.run import _without_secrets

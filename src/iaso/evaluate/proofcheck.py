@@ -339,9 +339,7 @@ def evaluate(root: Path, name: str, subject: str, *, model: str | None = None, m
             binary = shutil.which("hermes")
         if "/" not in model:   # a Claude level is no OpenRouter id: the configured free model
             model = hermes_models.DEFAULT_MODEL
-        from iaso.config import load_config
-
-        paid = load_config(root).understand.paid_fallback
+        paid = hermes_host.paid_allowed(root)
         if claude is runmod._claude_call:
             claude = functools.partial(_hermes_session, log=hermes_host.ModelLog(),
                                        paid_fallback=paid)

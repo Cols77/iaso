@@ -150,11 +150,9 @@ def _case(command: str, argv: list[str]) -> int:
         if why:
             print(f"iaso: evaluate case: {why}")
             return 1
-        from iaso.config import load_config
-
         log = hermes_host.ModelLog()
         # understand.paid_fallback false keeps the case's agent and stand-in owner on free models
-        paid = load_config(resolve_root(args.root)).understand.paid_fallback
+        paid = hermes_host.paid_allowed(resolve_root(args.root))
         args.model = args.model if "/" in args.model else hermes_models.DEFAULT_MODEL
         args.owner_model = args.model
         stand_in = owner.ScriptedOwner(
@@ -314,9 +312,7 @@ def run(command: str, argv: list[str]) -> int:
             print(f"iaso: evaluate: --host hermes takes OpenRouter model ids (provider/name), "
                   f"not {', '.join(named)}")
             return 2
-        from iaso.config import load_config
-
-        paid = load_config(resolve_root(args.root)).understand.paid_fallback
+        paid = hermes_host.paid_allowed(resolve_root(args.root))
         log = hermes_host.ModelLog()
         binary = shutil.which("hermes")
         stand_in = owner.ScriptedOwner(
