@@ -74,7 +74,7 @@ def test_sr715_ex1_the_map_shows_each_step_set_as_each_recipe_says(room: Any) ->
     assert [s["title"] for s in got["steps"]] == [
         "Your request", "Clarify", "Plan review", "Build", "Proof", "Merge", "At any time"]
     by = {r["name"]: r for r in got["recipes"]}
-    assert [r["name"] for r in got["recipes"]] == ["", "trial", "landing", "full"]
+    assert [r["name"] for r in got["recipes"]] == ["", "trial", "landing", "clarify", "full"]
     assert by[""]["levels"]["gate.sketch"] == "warn" and by[""]["levels"]["gate.form"] == "block"
     assert by["full"]["levels"]["gate.sketch"] == "block"
     assert by["landing"]["levels"]["merge.tests"] == "block"

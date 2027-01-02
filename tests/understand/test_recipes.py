@@ -255,7 +255,9 @@ def test_sr714_ex2_the_next_loop_offers_the_owners_saved_recipe(
     _save("careful", 'levels = "preset: landing"\nskip = ["plan"]\nagent = "claude-haiku-5-5"\n')
     (question,) = _ask_again(repo, capsys)["questions"]
     assert [o["label"] for o in question["options"]] == [
-        "Hints only (Recommended)", "careful", "Stop only at the merge", "Every check stops"]
+        "Hints only (Recommended)", "careful", "Stop only at the merge",
+        "Quick questions and stop at the merge"]
+    assert question["question"].endswith("type its name: Every check stops.")
     does = question["options"][1]["description"]
     assert "Skips the plan review" in does and "Made for claude-haiku-5-5" in does
     assert "Stop only at the merge" in does
@@ -271,7 +273,8 @@ def test_sr714_more_recipes_than_the_question_holds_are_named_in_it(
     (question,) = _ask_again(repo, capsys, "--profile", "older")["questions"]
     assert [o["label"] for o in question["options"]] == [
         "older (Recommended)", "Hints only", "newest", "newer"]
-    assert "oldest, Stop only at the merge, Every check stops" in question["question"]
+    assert "oldest, Stop only at the merge, Quick questions" in question["question"]
+    assert question["question"].endswith("Every check stops.")
 
 
 @pytest.mark.sr("SR-714")

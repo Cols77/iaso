@@ -16,6 +16,7 @@ TABS = ["models", "self-fix", "default agent", "evaluator mode", "checks"]
 # SR-711: what each profile of ``understand.profile`` is for, short enough for one line of the pane
 SUITS = {"trial": "nothing stops; for strong models",
          "landing": "only the merge stops; for a model you half trust",
+         "clarify": "a few questions first, then only the merge stops",
          "full": "every step can stop; for smaller or local models"}
 
 

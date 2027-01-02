@@ -123,7 +123,7 @@ for (const surface of SURFACES) {
       expect(await shown(view, 'sel:evaluator')).toBe('always')
     })
 
-    test('SR-711: the checks tab shows the three profiles and saves the pick with the key', async ($, on) => {
+    test('SR-711: the checks tab shows the profiles and saves the pick with the key', async ($, on) => {
       const { w, view } = await open($, on, surface, 'checks')
       expect(await shown(view, 'sel:checks')).toBe('full')
       expect(await view.find({ type: 'Text', text: '   ○ Hints only   for strong models' })).toBeDefined()

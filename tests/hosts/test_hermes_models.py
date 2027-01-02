@@ -354,6 +354,21 @@ def test_the_model_chain_shares_the_one_time_limit(hangs: bool, tmp_path: Path,
 
 
 @pytest.mark.sr("SR-474")
+def test_report_482c4deb_a_chain_that_fails_names_the_models_it_asked(monkeypatch) -> None:
+    def once(self, command, model, env, timeout_s):
+        raise DispatchError("run", "rate limited")
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setattr(dispatch_hermes.HermesCliDelegate, "_once", once)
+    monkeypatch.setattr(dispatch_hermes.HermesCliDelegate, "_binary", lambda self: "/bin/hermes")
+    with pytest.raises(DispatchError) as caught:
+        dispatch_hermes.HermesCliDelegate(paid_fallback=False).delegate(
+            "p", tools=(), model=DEFAULT, timeout_s=60, job_id="j")
+    said = str(caught.value)
+    assert DEFAULT in said and "rate limited" in said and PAID not in said
+
+
+@pytest.mark.sr("SR-474")
 @pytest.mark.parametrize("model, calls", [
     (DEFAULT, [DEFAULT]),                                   # its chain already ended on PAID
     ("anthropic/claude-x", ["anthropic/claude-x", PAID]),   # no chain: one paid retry
