@@ -210,7 +210,8 @@ def reopen(root: Path | str, intent: str, to: str, reason: str,
 
 
 def file_question(root: Path | str, session: str | None, text: str, record: str, header: str,
-                  options: list[tuple[str, str]]) -> None:
+                  options: list[tuple[str, str]],
+                  why: str = "it is what the loop asked for") -> None:
     """A loop's own owner question (a reopen, a model disagreement), filed as the judge's are
     (``judge.add_question``): the session points to it, so it is asked (``to_ask``) and the
     question-answer hook closes it; never a store entry no session asks (SR-609)."""
@@ -236,7 +237,7 @@ def file_question(root: Path | str, session: str | None, text: str, record: str,
         "principle": "", "blocking": True, "diagram": False, "reword": False,
         "question": text, "header": header,
         "options": [{"label": f"{label} (Recommended)" if n == 0 else label,
-                     "description": f"{what} Recommended: it is what the loop asked for."
+                     "description": f"{what} Recommended: {why}."
                      if n == 0 else what} for n, (label, what) in enumerate(options)]})
 
 
