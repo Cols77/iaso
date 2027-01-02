@@ -93,6 +93,25 @@ Hermes it cannot be closed off yet, so it does not run. The agent then writes a 
 you run with one command, and your yes lets the merge go. On Claude Code it borrows the sign-in
 you already have.
 
+Two places block `bubblewrap` until you allow it:
+
+- **Ubuntu 23.10 and later** may refuse it. Save this as `/etc/apparmor.d/bwrap`, then run
+  `sudo apparmor_parser -r /etc/apparmor.d/bwrap`:
+
+  ```
+  abi <abi/4.0>,
+  include <tunables/global>
+  profile bwrap /usr/bin/bwrap flags=(unconfined) {
+    userns,
+  }
+  ```
+
+- **A Docker container** needs three options, and not `--privileged`:
+  `--security-opt systempaths=unconfined`, `--security-opt seccomp=FILE`, where the file is Docker's
+  default filter that also allows `clone`, `clone3`, `unshare`, `setns`, `mount`, `umount2`,
+  `pivot_root` and `sethostname`, and `--security-opt apparmor=NAME`, a profile as above without the
+  path, loaded on the machine.
+
 It does see every file of the project folder, also those git ignores, such as an `.env` file: a
 proof may need them. Keep a secret the evaluator must not read outside the project.
 

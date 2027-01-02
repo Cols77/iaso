@@ -29,6 +29,7 @@ KEYS = "/run/iaso-keys"         # the judge's key and Claude's pass
 _LOGIN = re.compile(r"://[^/\s]*:[^/\s]*@")
 TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
 SYSTEM = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt")
+GUIDE = "docs/getting-started.md (What the independent evaluator can reach)"
 # git's own part of a git folder: iaso keeps the owner's words and questions beside it
 GIT = ("HEAD", "config", "packed-refs", "objects", "refs", "info", "index", "worktrees")
 # what the hosts send home or fetch for themselves: no proof ever fails for lack of it
@@ -72,10 +73,28 @@ def missing(host: str = "") -> str:
         return "the evaluator can be closed off only on Linux for now"
     if shutil.which("bwrap") is None:
         return "the evaluator cannot be closed off: install bubblewrap (the bwrap command)"
-    tried = subprocess.run(["bwrap", "--unshare-net", "--ro-bind", "/", "/", "true"],
-                           capture_output=True, text=True, check=False)
-    return "" if tried.returncode == 0 else (
-        f"the evaluator cannot be closed off: bwrap says {tried.stderr.strip()[:200]}")
+    # the rights the box itself needs: fewer say yes, then fail, and root has to ask for them all
+    tried = subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "--proc", "/proc",
+                            "--dev", "/dev", "true"], capture_output=True, text=True, check=False)
+    if tried.returncode == 0:
+        return ""
+    if any(os.path.exists(p) for p in ("/.dockerenv", "/run/.containerenv")):
+        why = ("the evaluator cannot be closed off inside this container, which blocks "
+               f"bubblewrap: start it with the options in {GUIDE}")
+    elif _ubuntu_limit():
+        why = ("the evaluator cannot be closed off: Ubuntu blocks bubblewrap here; add the "
+               f"AppArmor profile in {GUIDE}")
+    else:
+        why = "the evaluator cannot be closed off"
+    return f"{why} (bwrap says: {tried.stderr.strip()})"
+
+
+def _ubuntu_limit() -> bool:
+    try:
+        return Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+                    ).read_text().strip() == "1"
+    except OSError:
+        return False
 
 
 def hosts(env: Mapping[str, str], *urls: str) -> set[str]:
@@ -161,7 +180,10 @@ class Box:
         self.door, self.folder = door, folder
         self.mounts = {os.path.normpath(p): flag for flag, paths in
                        (("--ro-bind", read), ("--bind", write)) for p in paths
-                       if os.path.exists(p)}
+                       if os.path.exists(p)
+                       # there already, and a linked folder in it takes no mount (uv's in /opt)
+                       and not (flag == "--ro-bind" and os.path.normpath(p).startswith(
+                           tuple(f"{s}/" for s in SYSTEM)))}
         if git:
             self.mounts |= {str(git / n): "--ro-bind" for n in GIT if (git / n).exists()}
             self.mounts[str(git)] = "--tmpfs"

@@ -35,7 +35,7 @@ print(json.dumps({
 """
 
 
-@pytest.mark.skipif(bool(closed.missing()), reason="this machine has no bwrap box")
+@pytest.mark.skipif(bool(closed.missing()), reason=f"NOT TRIED: {closed.missing()}")
 def test_the_box_shows_the_project_and_nothing_else(tmp_path, monkeypatch) -> None:
     home, tree, work = (tmp_path / n for n in ("home", "tree", "work"))
     for folder in (home, tree, work):
@@ -72,6 +72,24 @@ def test_where_it_cannot_be_closed_off_it_does_not_run(tmp_path, monkeypatch) ->
     monkeypatch.setattr(proofcheck.runmod.proctree, "run", lambda *a, **k: pytest.fail("it ran"))
     got = proofcheck.evaluate(tmp_path, "INT-1", "subject", binary=sys.executable)
     assert (got.verdict, got.summary, got.limit) == ("could not check", "no box here", False)
+
+
+@pytest.mark.parametrize("container, limit, says", [
+    (True, True, "inside this container"), (False, True, "Ubuntu blocks"), (False, False, "off (")])
+def test_why_bubblewrap_is_refused_names_what_to_do(monkeypatch, container, limit, says) -> None:
+    monkeypatch.setattr(closed.sys, "platform", "linux")
+    monkeypatch.setattr(closed.shutil, "which", lambda name: "/usr/bin/bwrap")
+    monkeypatch.setattr(closed.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a, 1, "", "bwrap: no " + "x" * 300 + " end\n"))
+    monkeypatch.setattr(closed.os.path, "exists", lambda path: container)
+    monkeypatch.setattr(closed, "_ubuntu_limit", lambda: limit)
+    why = closed.missing()
+    assert says in why and why.endswith("end)")     # bwrap's own words, whole
+
+
+def test_a_folder_the_box_shows_already_is_not_put_in_twice(tmp_path) -> None:
+    box = closed.Box(None, tmp_path, [Path("/usr/bin"), tmp_path], [], None)
+    assert list(box.mounts) == [str(tmp_path)]
 
 
 def test_hermes_says_it_cannot_be_closed_off(tmp_path, monkeypatch) -> None:
