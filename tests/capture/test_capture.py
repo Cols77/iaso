@@ -86,6 +86,23 @@ def test_quote_must_be_verbatim_in_prompt(calc: Path, capsys) -> None:
     assert event_kinds(calc) == []
 
 
+def test_words_of_another_message_name_it_when_it_is_the_only_one(calc: Path, capsys) -> None:
+    right = log_prompt(calc, PROMPT)
+    wrong = log_prompt(calc, "now look at the speed of add")
+    assert capture(calc, DOC, "--prompt", wrong) == 2
+    assert f"--prompt {right}" in capsys.readouterr().err
+    example = {**DOC, "intent": {**DOC["intent"], "quote": "the speed of add"}}
+    assert capture(calc, example, "--prompt", wrong) == 2       # the words of an example
+    assert f"--prompt {right}" in capsys.readouterr().err
+    log_prompt(calc, PROMPT + ", and keep it short")            # two hold them: no guess
+    assert capture(calc, DOC, "--prompt", wrong) == 2
+    said = capsys.readouterr().err
+    assert "not a verbatim part" in said and "another message" not in said
+    assert capture(calc, {**DOC, "intent": {**DOC["intent"], "quote": "never said"}},
+                   "--prompt", right) == 2
+    assert "another message" not in capsys.readouterr().err
+
+
 def test_a_decision_quoting_the_typed_message_names_it_so_the_judge_reads_it(
         calc: Path) -> None:
     """report-a707e125: the owner answered the same point twice, because the judge was never
