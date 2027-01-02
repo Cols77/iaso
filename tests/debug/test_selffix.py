@@ -539,3 +539,28 @@ def test_iasos_own_repository_is_known_from_outside_it(
     other = tmp_path / "other"      # a project whose .git only points at iaso's
     shutil.copytree(tree, other)
     assert selfdebug.looks_own(other) and not selfdebug._own(other)
+
+
+def test_no_fix_runs_from_a_codex_session_and_one_in_claude_code_takes_the_case(
+        iaso_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.understand import files, queue, worker
+
+    ran: list[str] = []
+    monkeypatch.setattr(selfdebug, "fix", lambda core, case, **_k: ran.append(case["id"])
+                        or selfdebug.Outcome("reported", "", ""))
+    core = open_core(iaso_repo)
+
+    def turn(session: str) -> None:
+        kind.take_up(core, session)
+        worker.run_once(core, session)
+
+    monkeypatch.setenv("IASO_HOST", "codex")
+    queue.enqueue(core, kind.build(core, "in-codex", case=CASE))
+    turn("in-codex")
+    turn("in-codex")
+    (case,) = [c for c in debug.all_cases(iaso_repo) if c["id"] == CASE]
+    assert not ran and case["state"] == "open" and "Claude Code" in case["waiting"]
+    assert len(list(files.jobs_dir(iaso_repo, "in-codex").glob("selfdebug-*"))) == 1
+    monkeypatch.setenv("IASO_HOST", "claude-code")
+    turn("in-claude")
+    assert ran == [CASE]

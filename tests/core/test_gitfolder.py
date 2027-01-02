@@ -357,6 +357,20 @@ def test_the_worker_goes_to_no_folder_but_a_checkout_of_this_repository(
         background.ask(repo, "s", "commit", key=str(folder), records={}, written=[])
         worker.do_asked(repo, "s", [])
     assert went == [str(repo), str(repo), str(tree), str(tree)]
+    # a work copy git lists, with something else put in its place since
+    went.clear()
+    kept = tree.rename(tmp_path / "kept")
+    tree.symlink_to(other)
+    linked = add_worktree(repo, tmp_path / "deep" / "x", "deep")
+    (tmp_path / "deep").rename(tmp_path / "moved")
+    (tmp_path / "deep").symlink_to(tmp_path / "moved")
+    pointed = add_worktree(repo, tmp_path / "pointed", "pointed")
+    (pointed / ".git").write_text(f"gitdir: {other / '.git'}\n", encoding="utf-8")
+    for folder in (tree, linked, pointed, kept):
+        background.ask(repo, "s", "map", map_root=str(folder))
+        background.ask(repo, "s", "commit", key=str(folder), records={}, written=[])
+        worker.do_asked(repo, "s", [])
+    assert went == [] and [t.path for t in gitfiles.worktrees(repo)] == [repo]
 
 
 def test_a_version_that_is_not_kept_is_said_once_when_the_command_ends(

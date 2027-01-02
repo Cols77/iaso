@@ -57,6 +57,19 @@ may write everything in the project, so an iaso in the project's own `.venv`, or
 `uv run` there, runs outside the sandbox with code the agent can change. In Codex's sandbox `iaso heavy`
 and the heavy commands wait for a job that holds the one-job lock, but do not take it.
 
+Any program in the project can leave a job for the worker in `.iaso/session/<id>/jobs/`. At worst:
+
+| Job | What one made by hand gets done |
+|---|---|
+| judge, tidy, clash, clarify, question, read | one more model call, on the records, questions and messages iaso reads itself |
+| testchange, serves | one more reading; serves can also warn the agent about a commit without cause |
+| rewordcheck | one more check of a registered wording; an answer is bound only to the words the judge read |
+| issues, in iaso's own repository only | GitHub's open issues are read by an agent that can only read |
+| selfdebug, in iaso's own repository only | nothing from a Codex session: the case waits for one in Claude Code. There, a fix for a case nobody had, on a branch; `iaso debug report` starts the same |
+
+A link in `.iaso` that leads out of the project is removed, and said with its old target, where the
+host keeps the agent's commands to the project: in Codex, and in Claude Code with its sandbox on.
+
 The Claude status band uses Claude Code's module API (`atom`, `read`, `update`, and
 `Register`). Codex uses text and commands for IASO status. A Codex status band
 requires a supported UI extension surface and live proof before IASO claims parity.

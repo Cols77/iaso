@@ -9,6 +9,7 @@ import contextlib
 import contextvars
 import os
 import sys
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,13 @@ def _live(root: Any) -> list[dict[str, Any]]:
             if c.get("state") == "open" or debug.state(c) == debug.LANDED]
 
 
+def in_codex() -> bool:
+    """A fix starts an agent and runs the project's tests. The worker of a Codex session is
+    outside Codex's sandbox, and the agent inside it can write the case, the job and the tests:
+    the case waits for a session in Claude Code (SR-740)."""
+    return os.environ.get("IASO_HOST") == "codex"
+
+
 FEW = 3     # the fixes of a session that wait or run at one time (SR-659)
 
 
@@ -56,6 +64,8 @@ def take_up(core: Any, session: str) -> None:
     from iaso import casestate
     from iaso.understand import queue
 
+    if in_codex():
+        return
     marked = [c for c in casestate.order(_live(core.root)) if c.get("take_up")]
     results = files.results_dir(core.root, session)
     busy = sum(not (results / p.name).exists()
@@ -150,6 +160,12 @@ def cascade(core: Any, job: Job, guard: Any = None, **context: Any) -> Cascaded:
         # settled meanwhile, or an earlier answer already resumed it: nothing to run
         return Cascaded({"state": "closed", "branch": "", "detail": "nothing waits for this pick"},
                         "selfdebug")
+    if in_codex():
+        if not job.inputs.get("pick"):      # an answer of the owner's is found again there
+            debug._update(core.root, [case["id"]], take_up=str(time.time_ns()),
+                          waiting="a session in Claude Code: no fix runs from one in Codex")
+        return Cascaded({"state": "waiting", "branch": "", "detail":
+                         "left for a session in Claude Code"}, "selfdebug")
     with _turn(core) as mine:
         if not mine:
             debug._update(core.root, [case["id"]], stage="turn")

@@ -12,6 +12,7 @@ import pytest
 
 from iaso.api import open_core
 from iaso.hosts.claude_code import session_start
+from iaso.hosts.claude_code.hookio import no_links_out
 from iaso.paths import drop_links_out, state_dir
 from iaso.understand import files, worker
 
@@ -54,6 +55,29 @@ def test_each_link_out_goes_and_what_it_led_to_stays(links: tuple[Path, Path]) -
     assert _untouched(out)
 
 
+@pytest.fixture
+def codex(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("IASO_HOST", "codex")
+
+
+@pytest.mark.parametrize("sandbox", [None, False, True])
+def test_in_claude_code_only_with_its_sandbox_on(
+        links: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+        sandbox: bool | None) -> None:
+    """Without one the agent can write anywhere itself, and the link may be the owner's."""
+    repo, _out = links
+    monkeypatch.setenv("IASO_HOST", "claude-code")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    (tmp_path / "claude").mkdir()
+    settings = {} if sandbox is None else {"sandbox": {"enabled": sandbox}}
+    (tmp_path / "claude" / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    (repo / ".claude").mkdir(exist_ok=True)     # the agent's own word for off counts for nothing
+    (repo / ".claude" / "settings.json").write_text('{"sandbox": {"enabled": false}}', "utf-8")
+    no_links_out(repo, "s")
+    assert (state_dir(repo) / "cache").is_symlink() is not (sandbox is True)
+
+
+@pytest.mark.usefixtures("codex")
 def test_a_hook_writes_nothing_through_a_link_and_says_it_is_gone(
         links: tuple[Path, Path]) -> None:
     repo, out = links
@@ -62,9 +86,10 @@ def test_a_hook_writes_nothing_through_a_link_and_says_it_is_gone(
     assert _untouched(out) and not (state_dir(repo) / "cache").is_symlink()
     (said,) = [line for line in files.read_json(
         files.session_dir(repo, "s") / "agent_notes.json") if "led out of this project" in line]
-    assert ".iaso/cache" in said
+    assert f".iaso/cache -> {out}" in said       # so it can be put back
 
 
+@pytest.mark.usefixtures("codex")
 def test_the_worker_looks_again_before_each_round(links: tuple[Path, Path]) -> None:
     repo, out = links
     worker.run_loop(open_core(repo), "s")

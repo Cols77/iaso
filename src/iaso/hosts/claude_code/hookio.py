@@ -356,16 +356,32 @@ class _Writer:
             return True
 
 
+def _sandbox_on(root: Path) -> bool:
+    """Whether a settings file of Claude Code's turns its sandbox on; one of the project's that
+    turns it off counts for nothing, since the agent may have written it."""
+    from iaso.hosts.claude_code.plugin_refresh import settings_files
+
+    for path in settings_files(root):
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            said = path.read_text(encoding="utf-8")
+            if '"sandbox"' in said and json.loads(said)["sandbox"].get("enabled") is True:
+                return True
+    return False
+
+
 def no_links_out(root: Path, session: Any) -> None:
-    """Before iaso writes outside a host's sandbox: ``paths.drop_links_out``, said once each."""
+    """Before iaso writes outside a host's sandbox: ``paths.drop_links_out``, said once each.
+    Without a sandbox the agent can write anywhere itself, and the link may be the owner's."""
     from iaso.paths import drop_links_out
 
+    if os.environ.get("IASO_HOST") != "codex" and not _sandbox_on(root):
+        return
     session = safe_session_id(session)
     if gone := drop_links_out(root, session):
         from iaso.understand.worker import say
 
         line = ("iaso: removed from its own folder, as it led out of this project: "
-                + "; ".join(gone) + ". Nothing it led to was changed")
+                + "; ".join(gone) + ". What it led to is unchanged. If you made it, make it again")
         log_error(root, "links", line)
         say(root, session, line)
 
