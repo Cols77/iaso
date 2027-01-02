@@ -1,7 +1,7 @@
 """SR-743: where no judge is set up, the owner reads the texts that hold a landing and approves them
 with one click. The question is iaso's own and shows each text in full. It is kept apart from the
-landing's other question (``one_question``), which never approves a text no judge has read: a mistake
-in a shared path could turn that click into an approval of unread texts."""
+landing's other question (``one_question``), which never approves a text no judge has read: a
+mistake in a shared path could turn that click into an approval of unread texts."""
 
 from __future__ import annotations
 
