@@ -143,6 +143,9 @@ def scratch_repo(parent: Path, host: Path | None = None, *, agent: str = "claude
     if built and host:   # a case about the built tree starts from it (report-3f272f4d)
         seed_built_tree(root, host)
     init_repo(root)
+    from iaso import hostrecord
+
+    hostrecord.stand_in(root)   # SR-746: the scripted owner's words count in here
     # report-47ecc6c7: on every host the scripted task is done in this checkout
     update_section(root, "merge", {"guard_main": False})
     _name_the_judge(root, host)

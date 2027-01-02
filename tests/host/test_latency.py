@@ -16,6 +16,7 @@ from loadbound import assert_within
 from iaso.api import open_core
 from iaso.contracts import Target
 from iaso.hosts.claude_code import post_edit, prompt, session_start, stop
+from iaso.paths import IasoPaths
 
 pytestmark = pytest.mark.sr("SR-310")
 
@@ -177,7 +178,7 @@ def _contended_turn(busy_repo: Path, hook_input, call) -> None:
     brief, _ = call("hook", "session-start", payload=hook_input("SessionStart"))
     assert "check skipped" not in brief and "53" not in brief   # SR-374 EX-9: no counts
     index = open_core(busy_repo).index()
-    stated = busy_repo / ".iaso" / "session" / "stated.json"
+    stated = IasoPaths(busy_repo).stated
     stated.write_text(json.dumps({"records": [
         {"id": "SR-002", "hash": index["SR-002"].hash, "shown": True}]}), "utf-8")
     out, _ = call("hook", "prompt", payload=hook_input("UserPromptSubmit",

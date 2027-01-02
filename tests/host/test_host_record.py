@@ -23,6 +23,7 @@ from iaso.paths import IasoPaths
 pytestmark = pytest.mark.sr("SR-745")
 raised = ask.raised
 CHECKS_MESSAGES = True
+TYPED = {"entrypoint": "cli", "promptSource": "typed", "origin": {"kind": "human"}}
 PICK, CALL = "feat-x's version", "toolu_01"
 
 
@@ -49,7 +50,8 @@ def _write(path: Path, *entries: dict[str, Any]) -> Path:
 def _claude(home: Path, asked: dict[str, Any] | None = None, answer: str = PICK) -> Path:
     """Claude Code's record of session s1, with the click when ``asked`` was really shown."""
     lines: list[dict[str, Any]] = [
-        {"type": "user", "timestamp": _now(), "message": {"role": "user", "content": "start"}}]
+        {"type": "user", "timestamp": _now(), **TYPED,
+         "message": {"role": "user", "content": "start"}}]
     if asked:
         question = asked["questions"][0]["question"]
         lines += [
@@ -188,11 +190,12 @@ def test_an_answer_from_before_is_left_as_it_was(
 
 
 @pytest.mark.parametrize("held_as", [
-    {"type": "user", "message": {"role": "user", "content": "go  on, please"}},
-    {"type": "queue-operation", "content": "go on, please"},
-    {"type": "attachment", "attachment": {"prompt": "go on, please"}},
-    {"type": "user", "message": {"content": "<command-name>go</command-name>\n"
-                                            "<command-args>on, please</command-args>"}}])
+    {"type": "user", **TYPED, "message": {"role": "user", "content": "go  on, please"}},
+    {"type": "user", "origin": {"kind": "human"}, "promptSource": "a later way to type",
+     "message": {"content": "go on, please"}},
+    {"type": "attachment", "attachment": {"prompt": "go on, please", "origin": {"kind": "human"}}},
+    {"type": "user", "origin": {"kind": "human"}, "message": {
+        "content": "<command-name>go</command-name>\n<command-args>on, please</command-args>"}}])
 def test_a_typed_message_is_found_near_the_time_it_was_typed(homes: Path,
                                                              held_as: dict[str, Any]) -> None:
     event = hostrecord.event_of({"session_id": "s1", "prompt": "go on, please"})
@@ -281,7 +284,7 @@ def test_the_hosts_record_makes_up_for_a_missing_row(
     """An older iaso in an open window leaves no row, and a full disk or a cut may not either."""
     _type(repo, "first")
     _write(homes / "claude/projects/-work/s1.jsonl", {
-        "type": "user", "timestamp": _now(), "message": {"content": "add a  search page"}})
+        "type": "user", "timestamp": _now(), **TYPED, "message": {"content": "add a  search page"}})
 
     def full(*_args: Any) -> None:
         raise OSError("no space left")
@@ -301,7 +304,7 @@ def test_a_message_of_the_last_minute_is_looked_for_again(repo: Path, homes: Pat
     _forge(repo, "add a search page")
     assert _read(repo) == ["first"]                         # the host may still be writing it
     _write(homes / "claude/projects/-work/s1.jsonl", {
-        "type": "user", "timestamp": _now(), "message": {"content": "add a search page"}})
+        "type": "user", "timestamp": _now(), **TYPED, "message": {"content": "add a search page"}})
     assert _read(repo) == ["first", "add a search page"]
 
 
@@ -343,8 +346,98 @@ def test_attempt_a_played_prompt_hook_holds_the_judges_approval(
 
 def test_a_plugins_command_is_found_under_its_full_name(homes: Path) -> None:
     _write(homes / "claude/projects/-work/s1.jsonl", {
-        "type": "user", "timestamp": _now(), "message": {
+        "type": "user", "timestamp": _now(), **TYPED, "message": {
             "content": "<command-name>/draw:draw</command-name>\n"
                        "<command-args>a cat</command-args>"}})
     event = hostrecord.event_of({"session_id": "s1", "prompt": "/draw a cat"})
     assert event is not None and hostrecord._look(event)[0] == "found"
+
+
+# ---- a program types -----------------------------------------------------------------------------
+
+PROGRAMS = {
+    "claude -p": {"entrypoint": "sdk-cli", "promptSource": "sdk"},
+    "claude -p that says it has a window": {"entrypoint": "cli", "promptSource": "sdk"},
+    "a prompt the agent scheduled": {"entrypoint": "cli", "promptSource": "system",
+                                     "turnOrigin": "scheduled"},
+    "another session": {"entrypoint": "cli", "promptSource": "system", "origin": {"kind": "peer"}}}
+
+
+def _told(home: Path, text: str, **marks: Any) -> Path:
+    return _write(home / "claude/projects/-work/s1.jsonl", {
+        "type": "user", "timestamp": _now(), **marks, "message": {"content": text}})
+
+
+def _approval(text: str) -> dict[str, Any]:
+    return {"kind": "approval", "payload": {"by": "auto-model", "answers": [],
+                                            "prompt_digest": prompt_digest(text)}}
+
+
+@pytest.mark.sr("SR-746")
+@pytest.mark.parametrize("marks", PROGRAMS.values(), ids=PROGRAMS.keys())
+def test_attempt_a_program_sends_the_yes_and_it_is_not_the_owners(
+        repo: Path, homes: Path, monkeypatch: pytest.MonkeyPatch, marks: dict[str, Any]) -> None:
+    """The hook really ran and the host's record really holds the words."""
+    _told(homes, "yes, approve it", **marks)
+    _type(repo, "yes, approve it")
+    _later(repo, monkeypatch)
+    hostrecord.look_all(repo)
+    assert _read(repo) == ["yes, approve it"]                   # still there to be read
+    with pytest.raises(Refused, match="not the owner's words"):
+        find_prompt(open_core(repo), prompt_digest("yes, approve it"))
+    assert premerge._host_doubts(repo, _approval("yes, approve it"))
+    assert messagelog.not_theirs(open_core(repo).paths) == []
+
+
+@pytest.mark.sr("SR-746")
+def test_attempt_a_program_runs_the_owners_side_of_codex(
+        repo: Path, homes: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for source, theirs in (("exec", False), ("vscode", True)):
+        _write(homes / "codex/sessions/2027/01/02/rollout-2027-s1.jsonl",
+               {"type": "session_meta", "timestamp": _now(), "payload": {"source": source}},
+               {"type": "response_item", "timestamp": _now(), "payload": {
+                   "role": "user", "content": [{"text": f"yes {source}"}]}})
+        _type(repo, f"yes {source}")
+        _later(repo, monkeypatch)
+        assert premerge._host_doubts(repo, _approval(f"yes {source}")) is not theirs
+
+
+@pytest.mark.sr("SR-746")
+@pytest.mark.parametrize("marks", [{}, {"origin": {"kind": "phone"}, "promptSource": "remote"}])
+def test_an_unknown_mark_takes_nothing_from_the_owner_and_is_named(
+        repo: Path, homes: Path, monkeypatch: pytest.MonkeyPatch, marks: dict[str, Any]) -> None:
+    """An older or newer Claude Code, or a message from another device."""
+    _told(homes, "add a search page", **marks)
+    _type(repo, "add a search page")
+    _later(repo, monkeypatch)
+    hostrecord.look_all(repo)
+    find_prompt(open_core(repo), prompt_digest("add a search page"))
+    assert hostrecord.doubt(repo, _approval("add a search page")) == ("unclear", "Claude Code")
+    assert not premerge._host_doubts(repo, _approval("add a search page"))
+
+
+@pytest.mark.sr("SR-746")
+def test_attempt_a_click_in_a_session_with_no_window_is_held(
+        raised: tuple[Path, Path, Any], homes: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _other, mine, _dec = raised
+    asked = ask._asked(mine)
+    record = _claude(homes, asked)
+    record.write_text(record.read_text("utf-8").replace(
+        '"toolUseResult"', '"entrypoint":"sdk-ts","toolUseResult"'), encoding="utf-8")
+    _hook(mine, asked)
+    _later(mine, monkeypatch)
+    [line] = _merge(mine)[0].values()
+    assert "a program sent" in line and "ask the owner" in line
+
+
+@pytest.mark.sr("SR-746")
+def test_the_scripted_owner_counts_in_a_scratch_repository_only(
+        repo: Path, homes: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _told(homes, "yes", **PROGRAMS["claude -p"])
+    event = hostrecord.event_of({"session_id": "s1", "prompt": "yes"})
+    store = open_core(repo).paths.owner_store()
+    assert event is not None and store is not None
+    monkeypatch.setenv("IASO_STAND_IN_ASK", "1")            # any agent can set it
+    assert hostrecord._look(event, store)[0] == hostrecord.PROGRAM
+    hostrecord.stand_in(repo)
+    assert hostrecord._look(event, store)[0] == hostrecord.FOUND

@@ -1572,8 +1572,35 @@ def add_question(core: Any, session: str, question: Mapping[str, Any]) -> None:
 def reworded(root: Any, session: str) -> list[Mapping[str, Any]]:
     """SR-362: the agent's wordings of the session's judge questions (``REWORDED_FILE``), each
     ``{key, question, header, options, covers}``: ``covers`` the judge question keys it asks."""
-    raw = files.read_json(files.session_dir(Path(root), session) / REWORDED_FILE)
-    return [w for w in raw if isinstance(w, Mapping)] if isinstance(raw, list) else []
+    checked, said = (files.read_json(p) for p in _wordings(root, session))
+    checked = [w for w in checked if isinstance(w, Mapping)] if isinstance(checked, list) else []
+    mine = {w.get("key") for w in checked}
+    # SR-746: what lies in the project says what an agent wants to ask, never that it is checked
+    return [*checked, *({**w, "unchecked": True} for w in (said if isinstance(said, list) else ())
+                        if isinstance(w, Mapping) and w.get("key") not in mine)]
+
+
+def _wordings(root: Any, session: str) -> tuple[Path, Path]:
+    """Where the checked wordings are, and those a sandboxed agent could only leave in the
+    project."""
+    from iaso.paths import IasoPaths
+
+    folder = files.session_dir(Path(root), session)
+    return IasoPaths(Path(root)).own_session() / folder.name / REWORDED_FILE, folder / REWORDED_FILE
+
+
+def _keep_wordings(root: Any, session: str, wordings: Sequence[Mapping[str, Any]]) -> None:
+    """All the session's wordings, in the owner's store. In the project, all unchecked, where a
+    sandbox keeps that one read-only."""
+    own, there = _wordings(root, session)
+    try:
+        files.write_json_atomic(own, [*wordings])
+    except OSError:
+        files.write_json_atomic(there, [*wordings])
+        return
+    if there != own:
+        with contextlib.suppress(OSError):
+            there.unlink(missing_ok=True)
 
 
 def reword(core: Any, session: str, covers: Sequence[str], question: str, header: str,
@@ -1594,10 +1621,10 @@ def reword(core: Any, session: str, covers: Sequence[str], question: str, header
     if same is None and job is not None:   # unchecked: it answers none of what it covers yet
         worded["unchecked"] = True
     kept = [w for w in reworded(core.root, session) if w.get("key") != worded["key"]]
-    files.write_json_atomic(files.session_dir(Path(core.root), session) / REWORDED_FILE,
-                            [*kept, worded])
-    if same is None and job is not None:    # the judge is down: its queued job checks it, and
-        queue.enqueue(core, job)            # binds an earlier answer only once it is the same
+    _keep_wordings(core.root, session, [*kept, worded])
+    held = next((w for w in reworded(core.root, session) if w.get("key") == worded["key"]), worded)
+    if job is not None and held.get("unchecked"):   # the judge is down, or a sandbox: the queued
+        queue.enqueue(core, job)     # job checks it, and binds an earlier answer only then
     else:
         _bind_earlier_answer(core, session, worded)
     return worded
@@ -1610,16 +1637,14 @@ def bind_checked(core: Any, session: str, key: str) -> None:
     worded = next((w for w in held if w.get("key") == key), None)
     if worded is not None:
         worded = {k: v for k, v in worded.items() if k != "unchecked"}
-        files.write_json_atomic(files.session_dir(Path(core.root), session) / REWORDED_FILE,
-                                [worded if w.get("key") == key else w for w in held])
+        _keep_wordings(core.root, session, [worded if w.get("key") == key else w for w in held])
         _bind_earlier_answer(core, session, worded)
 
 
 def drop_reworded(root: Any, session: str, key: str) -> None:
     """SR-609 EX-2: the judge found the agent's wording asks something else: it goes, and the
     questions it covered are asked in the judge's own words."""
-    path = files.session_dir(Path(root), session) / REWORDED_FILE
-    files.write_json_atomic(path, [w for w in reworded(root, session) if w.get("key") != key])
+    _keep_wordings(root, session, [w for w in reworded(root, session) if w.get("key") != key])
 
 
 def _bind_earlier_answer(core: Any, session: str, worded: Mapping[str, Any]) -> None:

@@ -8,7 +8,9 @@ conversation, and gets its row when it is there; only then is it read. What is l
 owner's, and is said once per session.
 
 One row a line, added and never changed: ``<line> before``, ``<line> heard <event> <message>``
-(the event the hook was given, ``hostrecord``), ``<line> found`` or ``<line> missing <when>``."""
+(the event the hook was given, ``hostrecord``), ``<line> found`` or ``<line> missing <when>``,
+and ``<line> program <event> <message>`` once the host's record says a program sent it: such a
+message can still be read, as another session's can, but is not the owner's word."""
 
 from __future__ import annotations
 
@@ -34,7 +36,7 @@ _ROWS: dict[str, tuple[Any, dict[str, list[str]]]] = {}     # store file -> (its
 
 # store file -> the lines already seen to count, by Python's own hash: a row is never taken back,
 # and a hook reads the log several times
-_SURE: dict[str, set[int]] = {}
+_SURE: dict[str, tuple[int, set[int]]] = {}
 
 
 def _key(line: str) -> str:
@@ -77,8 +79,8 @@ def _rows(path: Path) -> dict[str, list[str]]:
         rows: dict[str, list[str]] = {}
         for row in path.read_text(encoding="utf-8").splitlines():
             key, *rest = row.split(" ")
-            if rest and rows.get(key, ["missing"])[0] == "missing":     # found later after all
-                rows[key] = rest
+            if rest and (rest[0] == "program" or rows.get(key, ["missing"])[0] == "missing"):
+                rows[key] = rest        # found later after all, or known to be a program's
         kept = _ROWS[str(path)] = (state, rows)
     return kept[1]
 
@@ -105,8 +107,17 @@ def append(root: Path | str, log: Path, entry: Mapping[str, Any]) -> None:
         handle.write(line + "\n")
 
 
-def _in_host(line: str) -> bool | None:
-    """The host's own record holds this message; None while it may still be writing it."""
+def by_program(root: Path | str, event: str) -> None:
+    """The host's record says a program sent the message of ``event``."""
+    path = _file(root)
+    with contextlib.suppress(OSError):
+        for key, row in (_rows(path) if path is not None else {}).items():
+            if path is not None and row[0] == "heard" and row[1] == event:
+                _add(path, key, "program", *row[1:])
+
+
+def _in_host(line: str, store: Path) -> str | None:
+    """The row the host's own record gives this message; None while it may still be writing it."""
     from iaso import hostrecord
 
     try:
@@ -114,11 +125,14 @@ def _in_host(line: str) -> bool | None:
         at = datetime.fromisoformat(str(entry["at"]).replace("Z", "+00:00")).timestamp()
         text, session = str(entry["text"]), str(entry["session"])
     except (ValueError, KeyError, TypeError):
-        return False
-    if Path(session).name == session and hostrecord._look(
-            {"session": session, "at": at, "said": hostrecord._words(text)})[0] == hostrecord.FOUND:
-        return True
-    return None if 0 <= time.time() - at < hostrecord.SETTLES_S else False
+        return "missing"
+    state = hostrecord._look({"session": session, "at": at, "said": hostrecord._words(text)},
+                             store)[0] if Path(session).name == session else hostrecord.MISSING
+    if state in (hostrecord.FOUND, hostrecord.UNCLEAR):
+        return "found"
+    if state == hostrecord.PROGRAM:
+        return "program"
+    return None if 0 <= time.time() - at < hostrecord.SETTLES_S else "missing"
 
 
 def known(root: Path | str, lines: Iterable[str]) -> list[str]:
@@ -133,7 +147,10 @@ def known(root: Path | str, lines: Iterable[str]) -> list[str]:
         rows = _rows(path)
     except OSError:
         return lines
-    sure = _SURE.setdefault(str(path), set())
+    programs = sum(r[0] == "program" for r in rows.values())
+    if _SURE.get(str(path), (-1,))[0] != programs:
+        _SURE[str(path)] = (programs, set())
+    sure = _SURE[str(path)][1]
     out: dict[str, None] = {}
     for line in lines:
         if line in out or not line.strip():
@@ -144,16 +161,25 @@ def known(root: Path | str, lines: Iterable[str]) -> list[str]:
         key = _key(line)
         row = rows.get(key)
         if row is None:
-            seen = _in_host(line)
+            seen = _in_host(line, path.parent)
             if seen is not None:
-                late = ["found"] if seen else ["missing", str(int(time.time()))]
+                late = [seen, *([str(int(time.time()))] if seen == "missing" else ())]
                 with contextlib.suppress(OSError):      # no row, no reading: only a row counts
                     _add(path, key, *late)
                     row = late
-        if row is not None and row[0] != "missing":
+        if row is not None and row[0] == "program":
+            out[_not_owners(line)] = None
+        elif row is not None and row[0] != "missing":
             out[line] = None
             sure.add(hash(line))
     return list(out)
+
+
+def _not_owners(line: str) -> str:
+    try:
+        return json.dumps({**json.loads(line), "origin": "program"}, ensure_ascii=False)
+    except (ValueError, TypeError):
+        return line
 
 
 def not_theirs(paths: Any) -> list[str]:
@@ -177,5 +203,5 @@ def events(root: Path | str, message: str) -> list[str]:
     path = _file(root)
     with contextlib.suppress(OSError):
         return [r[1] for r in (_rows(path) if path is not None else {}).values()
-                if r[0] == "heard" and r[2:] == [message]]
+                if r[0] in ("heard", "program") and r[2:] == [message]]
     return []
