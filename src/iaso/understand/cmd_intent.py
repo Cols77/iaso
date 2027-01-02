@@ -1055,8 +1055,8 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
                            "one line, or say that nobody did"):
             return EXIT_FINDINGS
         if reader is None:
-            print("iaso: this host tells iaso nothing of its subagents, so it is not known who "
-                  "wrote the review")
+            print("iaso: iaso sees no subagents in this session, so it is not known who wrote the "
+                  "review")
     data.pop("judge_down", None)   # an owner's /iaso go lets one stage change pass
     _critic(core, args, path, data)
     preview = None
