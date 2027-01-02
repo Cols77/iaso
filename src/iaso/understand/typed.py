@@ -37,6 +37,15 @@ _IASO_WORD = re.compile(r"^[/$]iaso[:-][\w:-]*")
 # SR-304: a pasted command arrives wrapped as <pasted_content ...>body</pasted_content ...>
 _PASTE = re.compile(r"^<pasted_content\b[^>]*>(.*?)</pasted_content\b[^>]*>(.*)$", re.DOTALL)
 
+# one whole paste: both tags carry the same mark, so a closing tag inside the paste ends nothing
+_PASTED = re.compile(r"<pasted_content\b([^>]*)>.*?</pasted_content\1>", re.DOTALL)
+
+
+def without_pastes(text: str) -> str:
+    """``text`` without what the owner pasted into it: only what they typed themselves. A paste
+    whose end is not found goes to the end of the message."""
+    return _PASTED.sub("\n", text).partition("<pasted_content")[0]
+
 
 @dataclass(frozen=True)
 class Typed:

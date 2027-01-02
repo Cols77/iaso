@@ -33,7 +33,7 @@ CONFIG_TEMPLATE = """\
 #   budget_ms: {session_start: 60000, prompt: 60000, stop: 60000, post_edit: 15000}
 #   brief_lines: 30
 #   prompt_lines: 20
-#   prompt_tokens: 200         # per-prompt injection budget; records once per session
+#   prompt_tokens: 500         # per-prompt injection budget; records once per session
 #   summary_proposed_cap: 3    # records shown in full per summary
 # approve:
 #   affirmations: [ok, okay, yes, approve, approved, confirm, confirmed, agreed, lgtm,

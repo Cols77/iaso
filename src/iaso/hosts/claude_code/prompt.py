@@ -9,9 +9,10 @@
 3. Print the relevant records (named IDs first) as one line each (ID, state, title), ONLY
    when the record is newly relevant this session or changed (its content hash or its
    confirmation state) since it was last injected (``.iaso/session/<id>/seen.json``), within
-   ``hooks.prompt_lines`` lines and the ``hooks.prompt_tokens`` budget. Examples and covering
-   tests are pulled on demand (``iaso show <ID>``); nothing is injected when nothing new is
-   relevant.
+   ``hooks.prompt_lines`` lines and the ``hooks.prompt_tokens`` budget. Up to three strong
+   matches also come with their rule, the owner's words and one example (``decision_lines``);
+   other examples and the covering tests are pulled on demand (``iaso show <ID>``); nothing is
+   injected when nothing new is relevant.
 4. Flag a possible intent change on a confirmed record (``JudgmentBackend``), and, with the
    confirmed records first injected in this prompt, ask the agent to compare the request
    with their examples.
@@ -56,6 +57,7 @@ from iaso.hosts.claude_code.hookio import (
 from iaso.hosts.claude_code.providers import LAZY, judgment_backend
 
 STRONG_MATCH = 1.0
+DECISIONS = 3     # strong matches shown with their rule, the owner's words and an example
 CHARS_PER_TOKEN = 4  # the estimate behind ``hooks.prompt_tokens``
 
 
@@ -148,6 +150,72 @@ def record_line(record_id: str, index: Mapping[str, Any], statuses: Mapping[str,
                 subject=f"record:{record_id}",
                 state=seen_key(index[record_id], statuses.get(record_id)),
                 record=record_id, group="records")
+
+
+def decision_lines(index: Mapping[str, Any], strong: Sequence[str], text: str) -> list[Any]:
+    """For the best ``DECISIONS`` strong matches, one line with the rule, the owner's words and
+    the example closest to ``text``, so the agent need not open the record for a small request.
+    An intent shows through its closest requirement; a weak match stays a title."""
+    from iaso.present.delta import Line
+    from iaso.query import superseded_ids
+    from iaso.text import overlap, terms
+
+    wanted, gone = terms(text), superseded_ids(index)
+
+    def parents(record: Any) -> list[str]:
+        return [str(link.target.record) for link in record.links if link.kind == "derives_from"]
+
+    def near(words: str) -> float:
+        return overlap(wanted, terms(words))
+
+    out: list[Any] = []
+    shown: set[str] = set()
+    for record_id in strong:
+        rule = index[record_id]
+        if record_id in gone or rule.kind not in ("intent", "requirement", "decision"):
+            continue
+        intent = rule if rule.kind == "intent" else None
+        if intent is not None:
+            kids = [r for r in index.values() if r.kind == "requirement" and r.id not in gone
+                    and record_id in parents(r)]
+            rule = max(kids, key=lambda r: near(f"{r.title} {r.fields.get('statement')}"),
+                       default=intent)
+        elif rule.kind == "requirement":    # a decision's own words are its question and answer
+            intent = next((index[p] for p in parents(rule) if p in index), None)
+        if rule.id in shown:
+            continue
+        shown.add(rule.id)
+        fields = rule.fields
+        body = (fields.get("statement") or fields.get("readback")
+                or f"{fields.get('question')} -> {fields.get('chosen')}")
+        said = f"Rule {rule.id}: {_clip(body, 180)}"
+        if intent is not None and intent.fields.get("quote"):
+            who = "The owner" if intent.fields.get("prompt") else "Quoted"
+            said += f' {who}: "{_clip(intent.fields["quote"], 120)}"'
+        examples = [f"given {x.get('given')}, when {x.get('when')}, then {x.get('then')}"
+                    for x in fields.get("examples") or [] if isinstance(x, Mapping)]
+        if examples:
+            said += f" Example: {_clip(max(examples, key=near), 180)}"
+        out.append(Line(said, subject=f"decision:{rule.id}", state=rule.hash, group="decisions"))
+        if len(out) == DECISIONS:
+            break
+    return out
+
+
+REPLACE = ("iaso: only when the owner's own words undo one of these, write code and tests, then: "
+           "iaso replace {id} --file new.json with {{\"rule\", \"title\", \"quote\": their "
+           "sentence, or none when they answered a question, \"examples\": [{{\"given\", "
+           "\"when\", \"then\", \"test\": \"path::name\"}}]}}")
+
+
+def replace_lines(decided: Sequence[Any]) -> list[Any]:
+    """How to put a new rule in the place of one shown, once a session."""
+    from iaso.present.delta import Line
+
+    rule = next((line.subject.partition(":")[2] for line in decided
+                 if not line.subject.startswith("decision:INT")), None)
+    return [] if rule is None else [Line(REPLACE.format(id=rule), subject="replace",
+                                         state="shown", group="replace")]
 
 
 def _relevant_ids(core: Any, text: str) -> tuple[list[str], list[str]]:
@@ -548,6 +616,9 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
     records = emitter.add([record_line(i, index, statuses) for i in ids], headers={
         "records": RECORDS_HEADER_NO_STATE if stateless else RECORDS_HEADER})
     injected = [i for i in ids if f"record:{i}" in emitter.emitted]
+    decided = decision_lines(index, strong, text)
+    records += emitter.add([*decided, *replace_lines(decided)], headers={
+        "decisions": "iaso: decided earlier, closest to this request:"})
     ctx.keep([*records, *understood, *emitter.add([*queued, *tail], commit=False)])
     ctx.mark("relevant records")
     intent, flagged = intent_lines(ctx, core, index, statuses, ids, text, digest, backend,
