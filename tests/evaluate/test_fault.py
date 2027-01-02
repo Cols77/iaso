@@ -40,15 +40,15 @@ def second(monkeypatch: pytest.MonkeyPatch):
 
 
 class Refuses(Fake):
-    def __init__(self, **fault: str) -> None:
+    def __init__(self, code: str = "", **fault: str) -> None:
         super().__init__({"SR-001": ("not verified", "it did not work before it was ready")})
-        self.fault = {**FAULT, **fault}
+        self.fault = {"code_fault": code} if code else {"example_fault": {**FAULT, **fault}}
 
     def __call__(self, binary, scratch, message, **kw):
         got = super().__call__(binary, scratch, message, **kw)
         path = scratch / "verdict.json"
         path.write_text(json.dumps({**json.loads(path.read_text("utf-8")),
-                                    "example_fault": self.fault}), encoding="utf-8")
+                                    **self.fault}), encoding="utf-8")
         return got
 
 
@@ -97,7 +97,7 @@ def test_an_example_no_code_can_meet_is_corrected_once_by_iaso(core, second) -> 
     # the same example again: the code is at fault, and this is the builder's first try
     line = _check(core, Refuses(given="nothing at all"))
     assert "at fault: the code (the evaluator held SR-001 EX-1 at fault, but that was " \
-        "said once already" in line and "; fix it" in line
+        "said once already" in line and "; repair that" in line
     assert _example(core)["given"] == FAULT["given"]
     assert len(second.asked) == 1
     assert "still not verified after the retry" in _check(core, Refuses())
@@ -133,7 +133,8 @@ def test_whatever_is_unsure_is_the_codes_fault(
     second.says, second.name = says, name
     before = _example(core)
     line = _check(core, Refuses(**fault))
-    assert "at fault: the code" in line and "; fix it" in line and why in line
+    assert ("at fault: the code (" in line) is bool(why) and why in line and "; repair that" in line
+    assert ("the evaluator named no fault" in line) is not bool(why)
     assert _example(core) == before
 
 
@@ -142,7 +143,7 @@ def test_with_no_second_model_the_code_is_at_fault(core, monkeypatch) -> None:
         raise RuntimeError("no model")
 
     monkeypatch.setattr(dispatch, "configured", away)
-    assert "no second model could confirm it); fix it" in _check(core, Refuses())
+    assert "no second model could confirm it); repair that" in _check(core, Refuses())
 
 
 def test_an_example_in_the_owners_words_is_asked_about(core, second) -> None:
@@ -198,9 +199,24 @@ def test_a_refusal_for_an_example_is_kept_with_its_name(core, second) -> None:
 
 def test_broken_code_is_named_as_at_fault_and_no_example_changes(core) -> None:
     before = _example(core)
-    line = _check(core, Fake({"SR-001": ("not verified", "no comma")}))
-    assert "not verified: no comma; at fault: the code; fix it" in line
+    line = _check(core, Refuses("greet.py prints no comma"))
+    assert "at fault: the code (greet.py prints no comma); repair that" in line
     assert _example(core) == before
+
+
+def test_a_refusal_that_names_no_fault_says_so(core) -> None:
+    """SR-568, 2027-01-02: the trial was wrong, the line said the code was, and it works."""
+    line = _check(core, Fake({"SR-001": ("not verified", "no gap was left open")}))
+    assert "the evaluator named no fault" in line and "at fault: the code" not in line
+
+
+def test_what_the_evaluator_says_of_the_code_is_read(tmp_path) -> None:
+    def said(**more: object) -> dict:
+        (tmp_path / "verdict.json").write_text(json.dumps({"verdict": "not verified", **more}))
+        return fault.read(tmp_path)
+
+    assert said(code_fault="it prints\n no comma") == {"code": "it prints no comma"}
+    assert said(code_fault="c", example_fault=FAULT) == FAULT and said(code_fault="") == {}
 
 
 def test_the_evaluator_is_told_that_the_landing_is_still_to_come() -> None:

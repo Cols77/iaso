@@ -540,6 +540,13 @@ def _still_against(core: Any, path: Path, data: dict[str, Any]) -> bool:
         core, path, data, [f for f in found if f["level"] in BLOCKING])[0])
 
 
+NO_READER = [
+    "iaso: the plan gate does not pass: an answer is there, and iaso saw no subagent that read "
+    "this plan. Start design-brief-reviewer, as review-plan says, and let it save its own answer.",
+    "  One did read it? Nothing has to be reviewed again: send that same subagent one line, \"say "
+    "done\", and run this gate again once it ended. iaso looks at each subagent as it ends."]
+
+
 def _to_a_review(core: Any, args: argparse.Namespace, path: Path, data: dict[str, Any]) -> str:
     """The next step from a plan nobody reviewed to one the gate can take."""
     gate = f"iaso intent gate plan --intent {args.intent} --findings {plan_review.answer(path)}"
@@ -776,14 +783,23 @@ def _reviewer_asks(core: Any, args: argparse.Namespace) -> Any:
     return core if root == here else open_core(root)
 
 
-def _read_answer(path: Path, given: str | None = None) -> None:
+def _unseen(core: Any, path: Path, revision: str) -> bool:
+    """Whether the gate refuses an answer on ``revision`` as nobody was seen reading it."""
+    from iaso import levels
+
+    return plan_review.read_by(path, revision) == "" \
+        and levels.level("gate.findings", core.root) == levels.BLOCK
+
+
+def _read_answer(core: Any, path: Path, given: str | None = None) -> None:
     """Keep what the last reviewer found, from ``given`` or from where iaso has it saved."""
     plan_review.claim(path)
     answer = given or plan_review.answer(path)
     if Path(answer).is_file() or given:
         last = str(plan_review.given(path).get("revision") or "no review was given yet")
         try:
-            plan_review.found(path, last, findings_from(str(answer), last))
+            plan_review.found(path, last, findings_from(str(answer), last),
+                              not _unseen(core, path, last))
         except ValueError:
             if given:       # a saved one that is broken or older only narrows nothing
                 raise
@@ -821,7 +837,7 @@ def cmd_review_plan(core: Any, args: argparse.Namespace) -> int:
     path, data = _find(root, None if asked else _session(args, root), args.intent)
     if not _passed(data, "clarify"):
         raise ValueError("the clarify gate has not passed")
-    _read_answer(path, args.findings)
+    _read_answer(core, path, args.findings)
     found = design.candidate(core, path, data, args)
     plan_review.anew(path, found["records"])
     if plan_review.spent(path, found["records"]) and not _still_against(core, path, data):
@@ -943,7 +959,7 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     # SR-607: a benchmark run (the evaluator's sandbox) publishes no presentation and writes no note
     bench = sketch.off(core)
     if args.stage == "plan":
-        _read_answer(path)
+        _read_answer(core, path)
     if args.stage == "plan" and not args.plan_file and not bench \
             and _answers_a_review(args.findings):
         _take_prepared(args, path)
@@ -964,7 +980,8 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
     findings = findings_from(args.findings, candidate["revision"] if candidate else "",
                              _to_a_review(core, args, path, data) if candidate else "")
     if candidate:
-        plan_review.found(path, candidate["revision"], findings)
+        plan_review.found(path, candidate["revision"], findings,
+                          not _unseen(core, path, candidate["revision"]))
     data["files"] = sorted({*data.get("files", ()), str(Path(args.findings).resolve())})
     data.pop("let_through", None)       # an earlier try's
     if args.stage == "plan" and not _passed(data, "clarify"):
@@ -1030,6 +1047,16 @@ def _gate(core: Any, args: argparse.Namespace) -> int:
             "no reviewer's answer on this plan was given. "
             + _to_a_review(core, args, path, data)):
         return EXIT_FINDINGS
+    if not (unread or quick or bench) and candidate:
+        reader = plan_review.read_by(path, candidate["revision"])
+        if reader == "" and _holds(
+                core, path, data, "gate.findings", "the plan gate: no reviewer was seen",
+                NO_READER, "iaso saw no subagent that read this plan: name who reviewed it in "
+                           "one line, or say that nobody did"):
+            return EXIT_FINDINGS
+        if reader is None:
+            print("iaso: this host tells iaso nothing of its subagents, so it is not known who "
+                  "wrote the review")
     data.pop("judge_down", None)   # an owner's /iaso go lets one stage change pass
     _critic(core, args, path, data)
     preview = None
