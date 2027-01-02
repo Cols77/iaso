@@ -243,8 +243,7 @@ def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
     if core is None:
         return None
     note = _note(core, job)
-    store = core.paths.owner_store()
-    if store is None or not (store / "reads").is_dir():     # none was ever kept: outside git
+    if core.paths.owner_store() is None:    # outside git: there is nowhere to keep a note
         mine = job.inputs
     else:       # no note: no hook of iaso's made the job
         mine = files.read_json(note) if note is not None else None
