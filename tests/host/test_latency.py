@@ -179,6 +179,7 @@ def _contended_turn(busy_repo: Path, hook_input, call) -> None:
     assert "check skipped" not in brief and "53" not in brief   # SR-374 EX-9: no counts
     index = open_core(busy_repo).index()
     stated = IasoPaths(busy_repo).stated
+    stated.parent.mkdir(parents=True, exist_ok=True)
     stated.write_text(json.dumps({"records": [
         {"id": "SR-002", "hash": index["SR-002"].hash, "shown": True}]}), "utf-8")
     out, _ = call("hook", "prompt", payload=hook_input("UserPromptSubmit",
