@@ -9,6 +9,7 @@ and the judge reads it with them (SR-209 EX-2, SR-212)."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import time
@@ -22,6 +23,7 @@ from iaso.understand import conflict_items, files
 
 kind = "read"
 SCHEMA_ID = "read.v1"
+NOTES_S = 30 * 86400.0      # how long the hook's note of a job is kept (``_noted``)
 HERE = Path(__file__).resolve().parent
 
 
@@ -229,22 +231,30 @@ def build(core: Any, session: str, **context: Any) -> Job | None:
     inputs = {"message": {"digest": logged["digest"], "text": logged["text"]},
               "shown": shown, "questions": questions,
               **_reply_to(core, str(logged["digest"]), questions), **from_reply}
-    return files.make_job("read", session, SCHEMA_ID, inputs, created=_utc_now())
+    return _noted(core, files.make_job("read", session, SCHEMA_ID, inputs, created=_utc_now()))
 
 
 def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
-    """The inputs rebuilt from the logs: the message text from the prompt log (not the job
-    file), the open judge questions, the shown records from the stated set of the reply
-    before the message. A stated set written after the message is no longer that reply: the
-    queued job's own shown records stand, kept only where the record still has that hash."""
+    """The inputs rebuilt from the logs and the hook's own note of the job (``_noted``), never
+    from the job file: the message text from the prompt log, the open judge questions, the shown
+    records from the stated set of the reply before the message. A stated set written after the
+    message is no longer that reply: the records the hook noted as shown stand, kept only where
+    the record still has that hash."""
     if core is None:
         return None
-    claimed = job.inputs.get("message") if isinstance(job.inputs, Mapping) else None
+    note = _note(core, job)
+    store = core.paths.owner_store()
+    if store is None or not (store / "reads").is_dir():     # none was ever kept: outside git
+        mine = job.inputs
+    else:       # no note: no hook of iaso's made the job
+        mine = files.read_json(note) if note is not None else None
+    mine = mine if isinstance(mine, Mapping) else {}
+    claimed = mine.get("message")
     digest = str(claimed.get("digest") or "") if isinstance(claimed, Mapping) else ""
     logged = logged_prompt(core, digest)
     if logged is None:
         return {"message": {"digest": digest, "text": ""}, "shown": [], "questions": []}
-    if job.inputs.get("elsewhere"):     # no reply of that checkout is the one answered
+    if mine.get("elsewhere"):     # no reply of that checkout is the one answered
         open_ = _open_items(core, job.session)
         return {"message": {"digest": logged["digest"], "text": logged["text"]}, "shown": [],
                 "questions": open_, **_reply_to(core, str(logged["digest"]), open_)} \
@@ -254,18 +264,18 @@ def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
         index = core.index()
         shown = [{"id": str(i.get("id")), "hash": str(i.get("hash")),
                   "text": record_text(index[str(i.get("id"))])}
-                 for i in job.inputs.get("shown") or ()
+                 for i in mine.get("shown") or ()
                  if isinstance(i, Mapping) and str(i.get("id")) in index
                  and index[str(i.get("id"))].hash == i.get("hash")]
     from_reply = reply_part(core, str(logged.get("at") or ""))
-    if not from_reply and job.inputs.get("reply"):
+    if not from_reply and mine.get("reply"):
         index = core.index()
         stated = [{"id": str(i.get("id")), "hash": str(i.get("hash")),
                    "text": record_text(index[str(i.get("id"))])}
-                  for i in job.inputs.get("stated") or ()
+                  for i in mine.get("stated") or ()
                   if isinstance(i, Mapping) and str(i.get("id")) in index
                   and index[str(i.get("id"))].hash == i.get("hash")]
-        from_reply = {"reply": str(job.inputs["reply"]), "stated": stated} if stated else {}
+        from_reply = {"reply": str(mine["reply"]), "stated": stated} if stated else {}
     questions = [*conflict_items.items(core, str(logged.get("at") or "")),
                  *_open_items(core, job.session)]
     return {"message": {"digest": logged["digest"], "text": logged["text"]},
@@ -330,16 +340,36 @@ def on_prompt(ctx: Any, core: Any, entry: Any) -> str | None:
         clarify.frozen_context(Path(where.root), session, str(entry.get("digest") or ""),
                                transcript, text)
         if where is not core:   # the worker finds the questions: seconds per checkout, not here
-            queue.enqueue(where, files.make_job("read", who, SCHEMA_ID, {
+            queue.enqueue(where, _noted(where, files.make_job("read", who, SCHEMA_ID, {
                 "message": {"digest": str(entry.get("digest") or ""), "text": text,
                             "at": _utc_now()},
-                "shown": [], "questions": [], "elsewhere": True}, created=_utc_now()))
+                "shown": [], "questions": [], "elsewhere": True}, created=_utc_now())))
     job = build(core, session, message=entry)
     if job is None:
         return None
     queue.enqueue(core, job)
     worker.start_detached(core.root, session)
     return job.id
+
+
+def _note(core: Any, job: Job) -> Path | None:
+    store = core.paths.owner_store()
+    if store is None or Path(job.id).name != job.id:
+        return None
+    return store / "reads" / f"{job.id}.json"
+
+
+def _noted(core: Any, job: Job) -> Job:
+    """SR-746: what the message hook found, kept with the owner's receipts: the job file lies in
+    the project, where a program can write one that names an old yes and a record of its choice."""
+    note = _note(core, job)
+    with contextlib.suppress(OSError):
+        if note is not None:
+            files.write_json_atomic(note, dict(job.inputs))
+        for old in note.parent.glob("*.json") if note is not None else ():
+            if time.time() - old.stat().st_mtime > NOTES_S:
+                old.unlink()
+    return job
 
 
 def reading(root: Path, session: str, digest: str = "") -> bool:

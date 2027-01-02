@@ -35,7 +35,7 @@ def write_stated(repo: Path, records: list[tuple[str, str]], *, at: str = "2026-
                                         for i, h in records]}
     if groups is not None:
         data["groups"] = groups
-    path = repo / ".iaso" / "session" / "stated.json"
+    path = IasoPaths(repo).stated
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data), encoding="utf-8")
 
@@ -78,6 +78,7 @@ def record_text(record_id: str, title: str, **fields) -> str:
 
 
 from iaso.approvals import owner_terminal_answer as REAL_TERMINAL_CHECK  # noqa: E402
+from iaso.paths import IasoPaths  # noqa: E402
 
 # --------------------------------------------------------------------------- a JEV stub
 

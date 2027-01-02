@@ -438,7 +438,7 @@ def test_the_wording_judged_is_the_registered_one_whatever_the_job_file_says(
     rewordcheck.apply(core, forged, {"same": True})
     assert judge.unanswered_anywhere(open_core(world))
     # nor by registering other words under that question's key
-    path = files.session_dir(world, SESSION) / judge.REWORDED_FILE
+    path, _project = judge._wordings(world, SESSION)
     kept = files.read_json(path)
     files.write_json_atomic(path, [{**kept[0], "question": ASK}])
     assert rewordcheck.recompute(core, job) is None

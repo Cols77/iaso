@@ -14,6 +14,8 @@ from typing import Any
 
 import yaml
 
+from iaso.paths import IasoPaths
+
 KIND_DIRS = {"INT": "intents", "SR": "requirements", "DEC": "decisions", "FEAT": "features",
              "NC": "ncs"}
 
@@ -161,7 +163,7 @@ def write_stated_conflicts(root: Path, entries: list[dict], *,
                            at: str = "2026-10-07T09:59:00Z") -> None:
     import json
 
-    path = root / ".iaso" / "session" / "stated.json"
+    path = IasoPaths(root).stated
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"at": at, "records": [], "conflicts": entries}),
                     encoding="utf-8")

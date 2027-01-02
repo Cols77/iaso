@@ -912,6 +912,12 @@ NOT_SAID = ("  {kind} entry {path} says it is the owner's, and {host}'s own reco
             "made it up; " + PUT_BACK + ", then ask the owner again")
 
 
+BY_PROGRAM = ("  {kind} entry {path} says it is the owner's, and {host}'s own record of that "
+              "conversation says a program sent the answer or message it rests on, such as a "
+              "prompt an agent scheduled or a session started with no window; " + PUT_BACK
+              + ", then ask the owner")
+
+
 OWNER_GONE = ("is the owner's, and this takes it away, so an earlier word of theirs could count "
               "again; " + PUT_BACK + ", and iaso puts it back; the owner changes their mind by "
               "saying so again, not by removing it")
@@ -1028,8 +1034,9 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
             if signer := signing.signer(signing.beside(root, path.removeprefix(".iaso/log/"), tip)):
                 out[path] += SIGNED_BY.format(signer=signer)
         elif entry and _host_doubts(root, entry):      # SR-745
-            out[path] = NOT_SAID.format(kind=entry.get("kind"), path=path, host=hostrecord.CLAUDE,
-                                        base=_against(base))
+            state, host = hostrecord.doubt(root, entry)
+            out[path] = (BY_PROGRAM if state == hostrecord.PROGRAM else NOT_SAID).format(
+                kind=entry.get("kind"), path=path, host=host, base=_against(base))
     for start in (base,) if starts is None else starts:
         for path, _, before, entry in _changed_entries(root, start, tip, "MTD"):
             if not path:
@@ -1147,8 +1154,7 @@ def _host_doubts(root: Path, entry: Mapping[str, Any]) -> bool:
     """The host's own record lacks the answer or message this entry rests on, where that holds."""
     from iaso import hostrecord
 
-    state, host = hostrecord.doubt(root, entry)
-    return state == hostrecord.MISSING and host in hostrecord.HOLDS
+    return hostrecord.held(*hostrecord.doubt(root, entry))
 
 
 def host_lines(root: Path, base: str, tip: str) -> list[str]:
@@ -1164,6 +1170,8 @@ def host_lines(root: Path, base: str, tip: str) -> list[str]:
                 out.append(f"  {entry.get('kind')} entry {path} counts as the owner's: " + (
                     f"{host}'s own record of the conversation does not show it, which is only a "
                     "hint there" if state == hostrecord.MISSING else
+                    f"{host}'s own record of the conversation does not say in a way iaso knows "
+                    "whether the owner typed it" if state == hostrecord.UNMARKED else
                     "no record of that conversation was there to confirm it"))
     return out
 

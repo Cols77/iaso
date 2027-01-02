@@ -22,6 +22,7 @@ would start past the soft budget is skipped and named in the status line."""
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -44,7 +45,7 @@ from iaso.hosts.claude_code.hookio import (
     write_json_atomic,
 )
 from iaso.hosts.claude_code.providers import LAZY, verify_api
-from iaso.paths import state_dir
+from iaso.paths import IasoPaths, state_dir
 from iaso.trace import is_code_path
 
 IGNORED_PREFIXES = (".iaso/session/", ".iaso/cache/", ".iaso/log/", ".iaso/view/", ".git/")
@@ -287,7 +288,8 @@ def write_stated(ctx: HookContext, turn: Mapping[str, Any], index: Mapping[str, 
         data["conflicts"] = [dict(c) for c in conflicts]
     if seen and early:  # R17: the early conflict cards this reply showed the owner
         data["early"] = [dict(c) for c in early]
-    write_json_atomic(ctx.session_dir / "stated.json", data)
+    with contextlib.suppress(OSError):      # an agent's sandbox: no reply it ends confirms anything
+        write_json_atomic(IasoPaths(ctx.root).stated, data)
 
 
 def _panel_shows(ctx: HookContext, turn: Mapping[str, Any]) -> bool:

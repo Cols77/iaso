@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 from collections.abc import Callable
@@ -130,9 +131,24 @@ class IasoPaths:
         self.lock = self.cache / "log.lock"
         self.prompts = self.session / "prompts.jsonl"
         self.status = self.session / "status.json"
-        self.stated = self.session / "stated.json"
         self.escalations = self.session / "escalations.jsonl"
         self.errors = self.session / "errors.log"
+
+    def own_session(self) -> Path:
+        """SR-746: what says what the owner was shown and what their words answer (the last
+        reply's records and text, the checked wordings of a question). It decides what a yes
+        covers, so it lies with the owner's receipts and not in the project, where any program
+        can write; one folder per checkout. The session folder where there is no store.
+        shortcut: a removed checkout's folder stays (some KB); clear it when it grows."""
+        store = self.owner_store()
+        if store is None:
+            return self.session
+        return store / "session" / hashlib.sha256(
+            str(self.root.resolve()).encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+    @property
+    def stated(self) -> Path:
+        return self.own_session() / "stated.json"
 
     @property
     def prompt_logs(self) -> list[Path]:

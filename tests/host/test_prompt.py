@@ -13,6 +13,7 @@ from fakes import FakeBackend, FakeVerify
 from iaso import approvals
 from iaso.api import open_core
 from iaso.hosts.claude_code import prompt
+from iaso.paths import IasoPaths
 
 pytestmark = pytest.mark.sr("SR-225")
 
@@ -296,8 +297,8 @@ def test_intent_lines_survive_a_budget_cut(records: Path, hook_input, monkeypatc
     monkeypatch.setattr(hookio, "time", clock)
     _confirm(records, "SR-003")
     index = open_core(records).index()
-    (records / ".iaso" / "session").mkdir(parents=True, exist_ok=True)
-    (records / ".iaso" / "session" / "stated.json").write_text(json.dumps(
+    IasoPaths(records).stated.parent.mkdir(parents=True, exist_ok=True)
+    IasoPaths(records).stated.write_text(json.dumps(
         {"records": [{"id": "SR-009", "hash": index["SR-009"].hash, "shown": True}]}), "utf-8")
     backend = _SlowBackend()
     backend.clock = clock
