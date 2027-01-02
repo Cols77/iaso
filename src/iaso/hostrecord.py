@@ -26,6 +26,10 @@ from typing import Any
 from iaso.paths import IasoPaths
 
 FOUND, MISSING, NO_RECORD = "found", "not found", "no record"
+# the host's record holds these words too (so no line an agent only added), but says a program sent
+# them (``claude -p``, a prompt an agent scheduled), or has no mark iaso knows of who sent them
+PROGRAM, UNMARKED = "sent by a program", "found, sender not marked"
+STAND_IN = "stand-in"       # in the owner's store of a scratch repository: a scripted owner speaks
 CLAUDE, CODEX = "Claude Code", "Codex"
 HOLDS = (CLAUDE,)           # a host's real click was seen to be in its record; Codex only hints
 FOLDER = "events"
@@ -65,9 +69,11 @@ def event_of(data: Mapping[str, Any]) -> dict[str, Any] | None:
     from iaso.hosts.claude_code.ask_gate import STAND_IN_TOOL
 
     session, asked = str(data.get("session_id") or ""), data.get("tool_input")
-    if data.get("tool_name") == STAND_IN_TOOL or Path(session).name != session:
-        session = ""        # a headless run's scripted owner, or no session at all
+    if Path(session).name != session:
+        session = ""        # no session at all
     event = {"session": session, "at": time.time()}
+    if data.get("tool_name") == STAND_IN_TOOL:      # a headless run's scripted owner
+        event["by"] = PROGRAM
     if isinstance(data.get("prompt"), str):
         return {**event, "said": _words(data["prompt"])}
     if isinstance(asked, Mapping) and isinstance(asked.get("questions"), list):
@@ -149,7 +155,6 @@ def _typed_in_claude(entry: Mapping[str, Any]) -> Iterator[str]:
     message, held = entry.get("message"), entry.get("attachment")
     said = [*_texts(message.get("content") if isinstance(message, Mapping)
                     and entry.get("type") == "user" else None),
-            *_texts(entry.get("content") if entry.get("type") == "queue-operation" else None),
             *_texts(held.get("prompt") if isinstance(held, Mapping) else None)]
     for text in said:
         yield text
@@ -161,16 +166,39 @@ def _typed_in_claude(entry: Mapping[str, Any]) -> Iterator[str]:
             yield f"/{command[1].rpartition(':')[2]} {command[2]}"
 
 
-def _in_claude(event: Mapping[str, Any]) -> bool | None:
+def _sender(entry: Mapping[str, Any]) -> str:
+    """Who sent a message, by Claude Code's own marks. ``UNMARKED`` for a mark iaso doesn't know
+    and for none, as an older or newer Claude Code may leave: that takes nothing from the owner."""
+    held = entry.get("attachment")
+    origin = (held if isinstance(held, Mapping) else entry).get("origin")
+    kind = origin.get("kind") if isinstance(origin, Mapping) else None
+    source = entry.get("promptSource")
+    if _headless(entry) or source == "sdk":
+        return PROGRAM
+    if kind == "human":
+        return FOUND
+    if kind in ("peer", "task-notification", "auto-continuation") \
+            or source == "system" and entry.get("turnOrigin") == "scheduled":
+        return PROGRAM
+    return UNMARKED
+
+
+def _headless(entry: Mapping[str, Any]) -> bool:
+    """A session started with no window: ``claude -p`` or a program using the SDK."""
+    return str(entry.get("entrypoint") or "").startswith("sdk")
+
+
+def _in_claude(event: Mapping[str, Any]) -> str | None:
     home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
     paths = glob.glob(os.path.join(glob.escape(home), "projects", "*",
                                    glob.escape(event["session"]) + ".jsonl"))
     if not paths:
         return None
     if "call" not in event:
-        return any(_words(text) == event["said"] for entry in _lines(
-            paths, '"type":"user"', '"queue-operation"', '"prompt"')
-            if _near(event, entry) for text in _typed_in_claude(entry))
+        seen = {_sender(entry) for entry in _lines(paths, '"type":"user"', '"prompt"')
+                if _near(event, entry)
+                and any(_words(text) == event["said"] for text in _typed_in_claude(entry))}
+        return next((s for s in (FOUND, PROGRAM, UNMARKED) if s in seen), MISSING)
     asked: Any = None
     for entry in _lines(paths, event["call"]) if event["call"] else ():
         message = entry.get("message")
@@ -183,20 +211,23 @@ def _in_claude(event: Mapping[str, Any]) -> bool | None:
                 result = entry.get("toolUseResult")
                 if isinstance(result, Mapping) \
                         and _click(asked, result.get("answers")) == event["said"] != "":
-                    return True
-    return False
+                    return PROGRAM if _headless(entry) else FOUND
+    return MISSING
 
 
-def _in_codex(event: Mapping[str, Any]) -> bool | None:
+def _in_codex(event: Mapping[str, Any]) -> str | None:
     home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
     paths = glob.glob(os.path.join(glob.escape(home), "sessions", "*", "*", "*",
                                    f"*-{glob.escape(event['session'])}.jsonl"))
     if not paths:
         return None
+    found = PROGRAM if any((entry.get("payload") or {}).get("source") == "exec" for entry in _lines(
+        paths, '"session_meta"') if entry.get("type") == "session_meta") else FOUND
     if "call" not in event:
-        return any(_words(text) == event["said"] for entry in _lines(paths, '"role":"user"')
-                   if _near(event, entry)
-                   for text in _texts((entry.get("payload") or {}).get("content")))
+        return found if any(_words(text) == event["said"]
+                            for entry in _lines(paths, '"role":"user"') if _near(event, entry)
+                            for text in _texts((entry.get("payload") or {}).get("content"))) \
+            else MISSING
     asked: Any = None
     for entry in _lines(paths, event["call"]) if event["call"] else ():
         part = entry.get("payload") or {}
@@ -209,18 +240,32 @@ def _in_codex(event: Mapping[str, Any]) -> bool | None:
                 answers = json.loads(part["output"])["answers"]
                 if _click(asked, {k: v["answers"][0] for k, v in answers.items()
                                   if v.get("answers")}) == event["said"] != "":
-                    return True
-    return False
+                    return found
+    return MISSING
 
 
-def _look(event: Mapping[str, Any]) -> tuple[str, str]:
-    """(``FOUND``, ``MISSING`` or ``NO_RECORD``, the host whose record was read)."""
-    if event.get("session"):
-        for host, read in ((CLAUDE, _in_claude), (CODEX, _in_codex)):
+def _look(event: Mapping[str, Any], store: Path | None = None) -> tuple[str, str]:
+    """(one of the states above, the host whose record was read). ``store``: the owner's, whose
+    repository may be a scratch one with a scripted owner (``stand_in``)."""
+    state, host = (PROGRAM, CLAUDE) if event.get("by") == PROGRAM else (NO_RECORD, "")
+    if event.get("session") and state != PROGRAM:
+        for name, read in ((CLAUDE, _in_claude), (CODEX, _in_codex)):
             got = read(event)
             if got is not None:
-                return (FOUND if got else MISSING), host
-    return NO_RECORD, ""
+                state, host = got, name
+                break
+    if state == PROGRAM and store is not None and (store / STAND_IN).exists():
+        return FOUND, host
+    return state, host
+
+
+def stand_in(root: Path | str) -> None:
+    """Say that a scripted owner speaks in this repository: for the scratch ones iaso's evaluation
+    and the benchmarks make. The mark lies in the owner's store: a variable, any agent can set."""
+    store = IasoPaths(Path(root)).owner_store()
+    if store is not None:
+        store.mkdir(parents=True, exist_ok=True)
+        (store / STAND_IN).touch()
 
 
 def _settle(path: Path) -> tuple[str, str]:
@@ -231,11 +276,13 @@ def _settle(path: Path) -> tuple[str, str]:
     event = read_json(path)
     if not isinstance(event, dict):
         return "", ""
-    if event.get("seen") == FOUND:
-        return FOUND, ""
-    state, host = _look(event)
+    if event.get("seen") in (FOUND, PROGRAM, UNMARKED):
+        return str(event["seen"]), str(event.get("host") or "")
+    state, host = _look(event, path.parent.parent)
     if state == FOUND:
         kept: dict[str, Any] = {"seen": FOUND}
+    elif state in (PROGRAM, UNMARKED):
+        kept = {"seen": state, "host": host}
     elif time.time() - float(event.get("at") or 0) < SETTLES_S:
         return "", ""
     elif state == NO_RECORD and event.get("seen"):     # looked for while there was one
@@ -250,11 +297,14 @@ def _settle(path: Path) -> tuple[str, str]:
 
 def look_all(root: Path | str) -> None:
     """The worker: each event old enough to be in the host's record and not found in it yet."""
+    from iaso import messagelog
+
     folder = _folder(root)
     for path in sorted(folder.glob("*.json")) if folder is not None else ():
         with contextlib.suppress(OSError):
-            if SETTLES_S <= time.time() - path.stat().st_mtime < FORGET_S:
-                _settle(path)
+            if SETTLES_S <= time.time() - path.stat().st_mtime < FORGET_S \
+                    and _settle(path)[0] == PROGRAM:
+                messagelog.by_program(root, path.stem)
 
 
 def _said(root: Path | str, name: str) -> tuple[str, str]:
@@ -264,8 +314,14 @@ def _said(root: Path | str, name: str) -> tuple[str, str]:
     return _settle(path) if path is not None and path.is_file() else ("", "")
 
 
+def held(state: str, host: str) -> bool:
+    """The merge waits: a host that is known to keep the owner's clicks has not this one, or one
+    says itself that a program sent it."""
+    return state == PROGRAM or state == MISSING and host in HOLDS
+
+
 def doubt(root: Path | str, entry: Mapping[str, Any]) -> tuple[str, str]:
-    """(``MISSING`` or ``NO_RECORD``, the host) for an entry of the owner's, or one of the judge's
+    """(any state but ``FOUND``, the host) for an entry of the owner's, or one of the judge's
     on their words, whose event or that of an answer or message it rests on this machine kept and
     the host's record does not hold; else ("", ""). One from before events were kept names none,
     and is as it was. A message logged more than once needs one of its events."""
@@ -287,9 +343,9 @@ def doubt(root: Path | str, entry: Mapping[str, Any]) -> tuple[str, str]:
                 messagelog.events(root, str(one.get("digest") or ""))
         seen = [s for s in (_said(root, n) for n in names) if s[0]]
         if seen and all(s[0] != FOUND for s in seen):
-            missing = next((s for s in seen if s[0] == MISSING), None)
-            if missing is not None and missing[1] in HOLDS:
-                return missing
+            worst = next((s for state in (PROGRAM, MISSING) for s in seen if s[0] == state), None)
+            if worst is not None and held(*worst):
+                return worst
             if found[0] != MISSING:
-                found = missing or seen[0]
+                found = worst or seen[0]
     return found

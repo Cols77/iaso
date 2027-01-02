@@ -16,6 +16,7 @@ from iaso import approvals
 from iaso.api import open_core
 from iaso.cli import main
 from iaso.hosts.claude_code import prompt
+from iaso.paths import IasoPaths
 
 pytestmark = pytest.mark.sr("SR-214")
 
@@ -70,7 +71,7 @@ def test_the_prompt_hook_no_longer_tells_the_agent_to_relay(
         project: Path, hook_input, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(prompt, "understand_lines", lambda ctx, core, digest, text: [])
     index = open_core(project).index()
-    stated = project / ".iaso" / "session" / "stated.json"
+    stated = IasoPaths(project).stated
     stated.parent.mkdir(parents=True, exist_ok=True)
     stated.write_text(json.dumps({"at": "2026-10-06T00:00:00Z", "records": [
         {"id": "SR-001", "hash": index["SR-001"].hash, "shown": True}]}), "utf-8")

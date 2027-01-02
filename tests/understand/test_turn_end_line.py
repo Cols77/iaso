@@ -21,6 +21,7 @@ from iaso import approvals
 from iaso.api import open_core
 from iaso.contracts import NodeEvidence, Target
 from iaso.hosts.claude_code import stop
+from iaso.paths import IasoPaths
 from iaso.present.owner_text import JUDGE_APPROVED
 from iaso.understand import summary
 from understand.test_read_job import make_core, record_text
@@ -212,7 +213,7 @@ def test_sr295_a_card_only_in_the_agents_channel_is_not_shown_to_the_owner(tmp_p
 
     def stated() -> list:
         stop.write_stated(ctx, turn, index, ["SR-001"], {"SR-001": "sha256:1"})
-        data = json.loads((session_dir / "stated.json").read_text("utf-8"))
+        data = json.loads(IasoPaths(tmp_path).stated.read_text("utf-8"))
         return [(r["id"], r["shown"]) for r in data["records"]]
 
     assert stated() == [("SR-001", False)]
