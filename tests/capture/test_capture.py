@@ -206,6 +206,42 @@ def test_a_guard_table_that_says_nothing_real_is_refused(
     assert tree_bytes(calc / ".iaso" / "requirements") == before
 
 
+@pytest.mark.parametrize("flags", [(), ("--dry-run",)])
+@pytest.mark.parametrize("bad", [
+    {"decisions": [{**DOC["decisions"][0], "title": "one title that says far too much " * 3}]},
+    {"requirements": [{**DOC["requirements"][0], "examples": [
+        {"id": "first", "given": "a is 1", "when": "add runs", "then": "it returns 2"}]}]}])
+def test_what_the_write_would_refuse_is_refused_before_the_first_record(
+        calc: Path, capsys, bad, flags) -> None:
+    """numer-u, 2027-01-02: a capture stopped at its third decision, after eight records."""
+    before = set(open_core(calc).index())
+    assert capture(calc, {**DOC, **bad}, *flags) == 2
+    core = open_core(calc)
+    assert set(core.index()) == before and not core.store.problems()
+    assert capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flags", [(), ("--dry-run",)])
+def test_a_stage_that_freezes_the_records_refuses_the_dry_run_too(
+        calc: Path, capsys, flags) -> None:
+    from iaso import stages
+
+    stages.set_stage(calc, "INT-170", "build")
+    assert capture(calc, DOC, *flags) == 2
+    assert "freezes the intent records" in capsys.readouterr().err
+
+
+def test_a_long_question_with_no_title_is_written_whole_as_the_dry_run_said(
+        calc: Path, capsys) -> None:
+    """SR-605: only a title the agent writes is held to the limit."""
+    asked = "Which error is reported when the restart length is wrong and the solver is another?"
+    item = {k: v for k, v in DOC["decisions"][0].items() if k != "title"}
+    doc = {**DOC, "decisions": [{**item, "question": asked}]}
+    assert capture(calc, doc, "--dry-run") == 0 and asked in capsys.readouterr().out
+    assert capture(calc, doc) == 0
+    assert asked in [r.title for r in open_core(calc).index().values()]
+
+
 def test_dry_run_writes_nothing(calc: Path, capsys) -> None:
     before = tree_bytes(calc)
     assert capture(calc, DOC, "--dry-run") == 0
