@@ -312,7 +312,7 @@ _INFO = ("full run:", "verification: no full", "confirmed but not covered",
 
 def merge(core: Any, ctx: Mapping[str, Any]) -> list[Line]:
     """(6): only what would hold the merge (EX-6); in full, the whole report."""
-    from iaso.boundary.premerge import drift_lines, hold_lines, owner_lines
+    from iaso.boundary.premerge import drift_lines, hold_lines, holding_line, owner_lines
     from iaso.boundary.report import (
         _verification_lines,
         collision_lines,
@@ -366,7 +366,9 @@ def merge(core: Any, ctx: Mapping[str, Any]) -> list[Line]:
         f"held (exit {report.exit}); iaso context merge {report.base} prints the full report")
     from iaso.launcher import runnable  # report-bfc940e8: hints a person can run at a terminal
 
-    return [Line(runnable(text)) for text in (head, *out)]
+    # a long list ends with the result again: agents read the tail
+    end = (holding_line(report) or [head]) if out else []
+    return [Line(runnable(text)) for text in (head, *out, *end)]
 
 
 # -- (8) a check cut by its budget ---------------------------------------------------------

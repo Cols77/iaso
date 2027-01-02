@@ -341,7 +341,7 @@ UNJUDGED = ("iaso: the meaning of {n} stale link(s) was not judged ({links}): a 
 
 
 def cmd_repin(command: str, argv: list[str]) -> int:
-    from iaso.links import LinkError, repin, repin_after_tests
+    from iaso.links import LinkError, renewed_uncommitted, repin, repin_after_tests
 
     parser = _parser(command, "Refresh link pins (and pin unpinned links). Never confirms.")
     parser.add_argument("selector", nargs="?", help="link id (SR-003#2) or record ID")
@@ -425,6 +425,9 @@ def cmd_repin(command: str, argv: list[str]) -> int:
         emit([f"iaso: repinned {c['link']}" for c in changes], False)
     elif not refused:
         print("iaso: nothing to repin")
+        if waiting := renewed_uncommitted(core.root):
+            print(f"iaso: links were renewed in {', '.join(waiting)} and that is not committed "
+                  "yet; the merge check reads what is committed, so commit it")
     for link, why in refused:
         print(f"iaso: refused to repin {link}: {why}", file=sys.stderr)
     return 1 if refused else 0
@@ -850,6 +853,14 @@ def cmd_drift(command: str, argv: list[str]) -> int:
     if data["never_judged"]:
         lines.append(f"advisory: fidelity never judged for {len(data['never_judged'])} "
                      "requirements (listed at the merge boundary; iaso fidelity <SR>)")
+    if code:    # the result last: agents read the tail
+        counts = [f"{len(data[key])} {what}" for key, what in (
+            ("stale", "stale links"), ("dangling", "dangling links"),
+            ("unconfirmed_edits", "unconfirmed edits"),
+            ("uncovered_examples", "records with uncovered examples"),
+            ("failing", "records with failing tests"), ("unreadable", "unreadable files"))
+            if data[key]]
+        lines.append(f"drift: {', '.join(counts) or 'see above'}")
     emit(lines, False)
     return code
 

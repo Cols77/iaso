@@ -43,7 +43,8 @@ def test_the_merge_check_gives_the_reason_of_a_failed_check(tmp_path: Path, leve
 
     text = "\n".join(check(open_core(root)).lines)
 
-    failed, unchecked = text.split("not checked yet (1):")      # two counts, two lists
+    lists = text.split("iaso: what holds it:")[0]       # the last lines name them again
+    failed, unchecked = lists.split("not checked yet (1):")     # two counts, two lists
     assert "checked and not passed (1):" in failed and REASON in failed, text
     assert "links pin both ends" in failed and "links pin both ends" not in unchecked, text
     assert "pins are listed" in unchecked and "1 checked and not passed, 1 not checked yet" \

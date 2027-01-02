@@ -40,11 +40,29 @@ def checkout_python(venv: Path, log: Path) -> Path:
         "cat > /dev/null\n"))
 
 
+def named(home: Path, checkout: Path) -> Path:
+    """This machine's settings name ``checkout`` as iaso's own."""
+    (home / "config.yaml").parent.mkdir(parents=True, exist_ok=True)
+    (home / "config.yaml").write_text(f"understand:\n  iaso_source: {slashes(checkout)}\n",
+                                      encoding="utf-8")
+    return home
+
+
 def bundled(tmp_path: Path) -> tuple[dict[str, str], Path]:
     log = tmp_path / "bundled.log"
     python = recording_python(tmp_path / "env" / "python", log)
-    home = ready_home(tmp_path / "home", python)
+    home = named(ready_home(tmp_path / "home", python), tmp_path / "iaso")
     return env_with(IASO_HOME=slashes(home)), log
+
+
+def work_copy(main: Path, root: Path, listed: bool = True) -> Path:
+    """``root`` points at ``main``'s git folder, and is ``listed`` there as git lists one."""
+    tree, entry = iaso_checkout(root), main / ".git" / "worktrees" / "wt"
+    entry.mkdir(parents=True)
+    (tree / ".git").write_text(f"gitdir: {slashes(entry)}\n", encoding="utf-8")
+    if listed:
+        (entry / "gitdir").write_text(f"{slashes(tree / '.git')}\n", encoding="utf-8")
+    return tree
 
 
 def test_ex3_own_checkout_runs_its_own_code(tmp_path: Path) -> None:
@@ -64,10 +82,7 @@ def test_ex4_worktree_runs_the_worktrees_code(tmp_path: Path) -> None:
     main = iaso_checkout(tmp_path / "iaso")
     log = tmp_path / "checkout.log"
     checkout_python(main / ".venv", log)
-    (main / ".git" / "worktrees" / "wt").mkdir(parents=True)
-    tree = iaso_checkout(tmp_path / "wt")
-    (tree / ".git").write_text(f"gitdir: {slashes(main / '.git' / 'worktrees' / 'wt')}\n",
-                               encoding="utf-8")
+    tree = work_copy(main, tmp_path / "wt")
     env, bundled_log = bundled(tmp_path)
     env["CLAUDE_PROJECT_DIR"] = slashes(tree)
     run_hook("stop", tree, hook_data("stop"), env)
@@ -88,6 +103,54 @@ def test_ex5_another_project_runs_the_packaged_copy(tmp_path: Path) -> None:
     run_hook("prompt", root, hook_data("prompt"), env)
     assert "argv:-P -m iaso hook prompt" in bundled_log.read_text(encoding="utf-8")
     assert not log.exists()
+
+
+@pytest.mark.parametrize("shape", ["a folder", "a clone", "points at iaso's git folder",
+                                   "leads back to itself"])
+def test_ex5_a_project_that_looks_like_iaso_never_has_its_own_code_run(tmp_path: Path,
+                                                                     shape: str) -> None:
+    """Every file iaso's repository is known by can be in any project, its .git too."""
+    main = iaso_checkout(tmp_path / "iaso")
+    root = tmp_path / "lookalike"
+    if shape == "points at iaso's git folder":
+        work_copy(main, root, listed=False)
+    elif shape == "leads back to itself":
+        (main / ".git" / "worktrees").mkdir(parents=True)
+        (iaso_checkout(root) / "gitdir").write_text(f"{slashes(root / '.git')}\n", encoding="utf-8")
+        back = f"{slashes(main)}/.git/worktrees/../../../lookalike"
+        (root / ".git").write_text(f"gitdir: {back}\n", encoding="utf-8")
+    else:
+        iaso_checkout(root)
+        if shape == "a clone":
+            (root / ".git").mkdir()
+    log = tmp_path / "checkout.log"
+    for venv in (root / ".venv", main / ".venv"):
+        checkout_python(venv, log)
+    env, bundled_log = bundled(tmp_path)
+    env["CLAUDE_PROJECT_DIR"] = slashes(root)
+    for event in ("session-start", "prompt", "pre-tool", "stop"):
+        out = run_hook(event, root, hook_data(event), env).stdout
+        assert "packaged copy" not in out       # it is another project: nothing to explain
+    assert "argv:-P -m iaso hook prompt" in bundled_log.read_text(encoding="utf-8")
+    assert not log.exists()
+
+
+def test_ex3_the_plugin_loaded_from_the_checkout_needs_no_setting(tmp_path: Path) -> None:
+    import shutil
+
+    from tests.plugin.helpers import PLUGIN
+
+    root = iaso_checkout(tmp_path / "iaso")
+    shutil.copytree(PLUGIN / "scripts", root / "plugin" / "scripts")
+    log = tmp_path / "checkout.log"
+    checkout_python(root / ".venv", log)
+    env, bundled_log = bundled(tmp_path)
+    (tmp_path / "home" / "config.yaml").unlink()
+    env["CLAUDE_PROJECT_DIR"] = slashes(root)
+    run_hook("prompt", root, hook_data("prompt"), env,
+             hook=root / "plugin" / "scripts" / "iaso-hook")
+    assert "argv:-P -m iaso hook prompt" in log.read_text(encoding="utf-8")
+    assert not bundled_log.exists()
 
 
 @pytest.mark.parametrize("event", ["session-start", "prompt"])
@@ -124,7 +187,7 @@ def printing_bundled(tmp_path: Path, output: str) -> dict[str, str]:
     """A packaged copy that prints ``output``."""
     python = write_script(tmp_path / "env" / "python",
                           f"cat > /dev/null\nprintf '%s\\n' '{output}'")
-    home = ready_home(tmp_path / "home", python)
+    home = named(ready_home(tmp_path / "home", python), tmp_path / "iaso")
     return env_with(IASO_HOME=slashes(home))
 
 
@@ -160,7 +223,7 @@ def test_ex6_the_notice_joins_a_json_answer_without_context(tmp_path: Path) -> N
 
 def test_ex6_no_packaged_copy_either_still_says_so(tmp_path: Path) -> None:
     root = broken_checkout(tmp_path)
-    env = env_with(IASO_HOME=slashes(tmp_path / "empty-home"))
+    env = env_with(IASO_HOME=slashes(named(tmp_path / "empty-home", root)))
     env["CLAUDE_PROJECT_DIR"] = slashes(root)
     out = run_hook("prompt", root, hook_data("prompt"), env).stdout
     assert "failed to start" in out and "not ready" in out
