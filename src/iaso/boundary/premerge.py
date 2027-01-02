@@ -1444,10 +1444,11 @@ def delivered_proofs(core: Any, messages: Sequence[tuple[str, str]], *, base: st
     changed (``delivered_paths``); a requirement committed straight on the default branch
     is listed only once a delivered commit names it or changes its record file, and its
     words differ from ``base``."""
+    from iaso import levels
     from iaso.capture.proof import unconfirmed_proofs
     from iaso.claims import claimed_ids, trailer_aliases
 
-    if not messages:
+    if not messages or levels.off("merge.proof", core.root):    # a model may read each rewording
         return []
     if not base:
         aliases = trailer_aliases(core)
