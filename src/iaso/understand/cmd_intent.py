@@ -1965,6 +1965,34 @@ def _live(root: Path, session: str) -> list[dict[str, Any]]:
             if not d.get("handed_to") and not _passed(d, "build")]
 
 
+def request_for(core: Any, given: str | None) -> str | None:
+    """The request a quote counts for. Inside an open loop of this session that is the loop's own,
+    or a message the owner sent in it since; the agent does not choose another (benchmark round
+    lean, 2027-01-02: a quote with no request was never approved and nobody was told; later an
+    old request was named). Outside a loop: ``given``."""
+    from iaso.approvals import Refused, find_prompt
+    from iaso.capture.records import CaptureError
+    from iaso.stale import SESSION_ENV, current_session
+
+    session = own_session() or (current_session(core.root)
+                                if any(os.environ.get(n) for n in SESSION_ENV) else None)
+    found = next((live for r in _checkouts(Path(core.root)) if (
+        live := [d for d in _live(r, session) if d.get("digest")])), None) if session else None
+    if not found:
+        return given
+    if not given:
+        return str(found[-1]["digest"])
+    try:
+        entry = find_prompt(core, given)
+    except Refused as exc:
+        raise CaptureError(str(exc)) from exc
+    if any(entry["digest"] == d["digest"] or entry.get("session") == session
+           and str(entry.get("at") or "") >= str(d.get("opened_at") or "~") for d in found):
+        return given
+    raise CaptureError(f"{given} is a request from before this loop. The loop's own request is "
+                       f"{found[-1]['digest']}: leave --prompt out and iaso takes it")
+
+
 def _short(data: Mapping[str, Any]) -> str:
     return str(data["digest"]).removeprefix("sha256:")[:12]
 

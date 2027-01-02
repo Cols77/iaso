@@ -238,7 +238,7 @@ def _moved(root: Path, job: Mapping[str, Any]) -> bool:
 def _answers(job: Mapping[str, Any], raw: bytes) -> list[Any] | None:
     """The verdicts of ``job``, each for what was asked; None when the text is anything else."""
     from iaso.evaluate import fault
-    from iaso.evaluate.proofcheck import VERDICTS, Verdict
+    from iaso.evaluate.proofcheck import VERDICTS, Verdict, texts
 
     try:
         said = json.loads(raw)
@@ -256,7 +256,7 @@ def _answers(job: Mapping[str, Any], raw: bytes) -> list[Any] | None:
                                    ("checked", str), ("limit", bool), ("check", str),
                                    ("expect", str), ("failure", str))),
                                # a machine with an older iaso names no fault
-                               fault.complete(v.get("fault"))))
+                               fault.complete(v.get("fault")), texts(v.get("remarks"))))
         return out
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
@@ -323,7 +323,7 @@ def remote(job_file: Path, result_file: Path) -> int:
                                model=job["model"], minutes=e["minutes"])
         return {"name": v.name, "verdict": v.verdict, "summary": v.summary, "checked": v.checked,
                 "limit": v.limit, "check": v.check, "expect": v.expect, "failure": v.failure,
-                "fault": v.fault}
+                "fault": v.fault, "remarks": list(v.remarks)}
 
     with ThreadPoolExecutor(max_workers=len(job["evaluations"]) or 1) as pool:
         verdicts = list(pool.map(one, job["evaluations"]))

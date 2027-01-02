@@ -16,19 +16,20 @@ from typing import Any
 from iaso import levels, recipes
 from iaso.understand import files
 
+# SR-516: an unapproved record of a small request never holds a merge, so it is not said to
+_MERGE = ("The merge still stops on failing tests or missing proof. Requirements iaso's judge has "
+          "not approved stop it only in a large request.")
 PROFILES = {
     "trial": ("Hints only", "Nothing stops and iaso asks you nothing, while the agent works and "
               "when this work merges: each check becomes a short hint and the agent decides. "
               "It works out the problem itself and does not ask you about it. Entries in your "
               "name stay protected."),
     "landing": ("Stop only at the merge", "The agent works on hints alone and iaso asks you "
-                "nothing: the agent works out the problem itself. The merge still stops on failing "
-                "tests, missing proof or requirements nobody approved."),
+                "nothing: the agent works out the problem itself. " + _MERGE),
     "clarify": ("Quick questions and stop at the merge", "The agent first asks you, once "
                 "and together, what your request leaves open about the problem: who it is for, "
-                "what hurts, what success looks like. After that it works on hints alone. The "
-                "merge still stops on failing tests, missing proof or requirements nobody "
-                "approved."),
+                "what hurts, what success looks like. After that it works on hints alone. "
+                + _MERGE),
     "full": ("Every check stops", "Edits, each step and the merge stop until their checks pass, "
              "and iaso's judge asks you what it doubts. The agent first asks you about the "
              "problem: who it is for, what hurts, what success looks like. The strictest and the "
