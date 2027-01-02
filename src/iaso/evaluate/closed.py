@@ -30,6 +30,9 @@ _LOGIN = re.compile(r"://[^/\s]*:[^/\s]*@")
 TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
 SYSTEM = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt")
 GUIDE = "docs/getting-started.md (What the independent evaluator can reach)"
+# what closes the box: one list for it and for the try of it in ``missing``
+CLOSING = ("--die-with-parent", "--new-session", "--unshare-all", "--proc", "/proc",
+           "--dev", "/dev")
 # git's own part of a git folder: iaso keeps the owner's words and questions beside it
 GIT = ("HEAD", "config", "packed-refs", "objects", "refs", "info", "index", "worktrees")
 # what the hosts send home or fetch for themselves: no proof ever fails for lack of it
@@ -73,9 +76,8 @@ def missing(host: str = "") -> str:
         return "the evaluator can be closed off only on Linux for now"
     if shutil.which("bwrap") is None:
         return "the evaluator cannot be closed off: install bubblewrap (the bwrap command)"
-    # the rights the box itself needs: fewer say yes, then fail, and root has to ask for them all
-    tried = subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "--proc", "/proc",
-                            "--dev", "/dev", "true"], capture_output=True, text=True, check=False)
+    tried = subprocess.run(["bwrap", "--ro-bind", "/", "/", *CLOSING, "true"],
+                           capture_output=True, text=True, check=False)
     if tried.returncode == 0:
         return ""
     if any(os.path.exists(p) for p in ("/.dockerenv", "/run/.containerenv")):
@@ -209,9 +211,7 @@ class Box:
         env["NO_PROXY"] = env["no_proxy"] = "localhost,127.0.0.1"
         env.pop("TMPDIR", None)     # the box has a /tmp of its own
         home = str(Path.home())
-        out = ["bwrap", "--die-with-parent", "--new-session", "--unshare-all",
-               "--proc", "/proc", "--dev", "/dev",
-               "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", home]
+        out = ["bwrap", *CLOSING, "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", home]
         for path in SYSTEM:
             if os.path.islink(path):
                 out += ["--symlink", os.readlink(path), path]

@@ -106,11 +106,19 @@ Two places block `bubblewrap` until you allow it:
   }
   ```
 
-- **A Docker container** needs three options, and not `--privileged`:
-  `--security-opt systempaths=unconfined`, `--security-opt seccomp=FILE`, where the file is Docker's
-  default filter that also allows `clone`, `clone3`, `unshare`, `setns`, `mount`, `umount2`,
-  `pivot_root` and `sethostname`, and `--security-opt apparmor=NAME`, a profile as above without the
-  path, loaded on the machine.
+- **A Docker container** needs three options, and not `--privileged`. On the machine, save the
+  profile above as `/etc/apparmor.d/iaso-box` with `profile iaso-box flags=(unconfined) {` as its
+  third line, load it the same way, and make Docker's own filter allow what `bubblewrap` needs:
+
+  ```sh
+  curl -fsS https://raw.githubusercontent.com/moby/profiles/main/seccomp/default.json | jq '.syscalls += [{
+    names: ["clone", "clone3", "unshare", "setns", "mount", "umount2", "pivot_root", "sethostname"],
+    action: "SCMP_ACT_ALLOW"}]' > iaso-seccomp.json
+  docker run --security-opt apparmor=iaso-box --security-opt seccomp=iaso-seccomp.json \
+    --security-opt systempaths=unconfined ...
+  ```
+
+IASO changes none of this by itself: it needs administrator rights.
 
 It does see every file of the project folder, also those git ignores, such as an `.env` file: a
 proof may need them. Keep a secret the evaluator must not read outside the project.

@@ -87,9 +87,20 @@ def test_why_bubblewrap_is_refused_names_what_to_do(monkeypatch, container, limi
     assert says in why and why.endswith("end)")     # bwrap's own words, whole
 
 
-def test_a_folder_the_box_shows_already_is_not_put_in_twice(tmp_path) -> None:
-    box = closed.Box(None, tmp_path, [Path("/usr/bin"), tmp_path], [], None)
-    assert list(box.mounts) == [str(tmp_path)]
+@pytest.mark.skipif(bool(closed.missing()), reason=f"NOT TRIED: {closed.missing()}")
+def test_a_linked_python_folder_in_a_system_folder_does_not_break_the_box(
+        tmp_path, monkeypatch) -> None:
+    """uv's Python under /opt, usual in container images."""
+    programs, system = closed.programs(), tmp_path / "opt"
+    (system / "py-3.12.1").mkdir(parents=True)
+    (system / "py-3.12.1" / "said").write_text("hello")
+    (system / "py-3.12").symlink_to(system / "py-3.12.1")
+    monkeypatch.setattr(closed, "SYSTEM", (*closed.SYSTEM, str(system)))
+    env = dict(os.environ)
+    with closed.box([system / "py-3.12", *programs], [], set()) as box:
+        done = subprocess.run(box.argv(["cat", str(system / "py-3.12" / "said")], env), env=env,
+                              capture_output=True, text=True, timeout=60)
+    assert done.stdout == "hello", done.stderr
 
 
 def test_hermes_says_it_cannot_be_closed_off(tmp_path, monkeypatch) -> None:
