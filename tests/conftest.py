@@ -76,6 +76,16 @@ def sketch_settled(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPat
 
 
 @pytest.fixture(autouse=True)
+def messages_by_hand(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """SR-745: a test that writes the message log itself stands in for the prompt hook; a module
+    that tests which lines count says ``CHECKS_MESSAGES``."""
+    if not getattr(request.module, "CHECKS_MESSAGES", False):
+        from iaso import messagelog
+
+        monkeypatch.setattr(messagelog, "known", lambda root, lines: [*lines])
+
+
+@pytest.fixture(autouse=True)
 def owner_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     """The test process stands in for the owner's interactive terminal: every owner-only
     question (``approvals.require_owner``) is answered "y". The guard's own tests

@@ -114,11 +114,19 @@ class IasoPaths:
         return logs
 
     def prompt_lines(self) -> list[str]:
-        """Every line of the prompt logs, the checkout's own last so its entries win."""
+        """The lines of the prompt logs that iaso's hook wrote (SR-745), the checkout's own last
+        so its entries win: any program of the project can add one."""
+        from iaso import messagelog
+
+        return messagelog.known(self.root, self.logged_lines())
+
+    def logged_lines(self) -> list[str]:
+        """Every line of the prompt logs, whoever wrote it: for display and checks only."""
         lines: list[str] = []
         for log in self.prompt_logs:
             try:
-                lines.extend(log.read_text(encoding="utf-8").splitlines())
+                # not splitlines: a pasted U+2028 stands inside a line
+                lines.extend(filter(None, log.read_text(encoding="utf-8").split("\n")))
             except (OSError, UnicodeDecodeError):
                 pass
         return lines

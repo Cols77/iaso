@@ -520,8 +520,8 @@ def taken_over(core: Any, session: str, data: Mapping[str, Any]) -> None:
     """The session ``session`` takes over a loop started on an idea: the owner's words it opened
     on are put in main's message log for it, once they are found again where they were first
     logged. ``ValueError`` when they are not: nobody's say-so stands in for them."""
+    from iaso import messagelog
     from iaso.approvals import is_owner_entry
-    from iaso.hosts.claude_code.prompt import _append_jsonl
     from iaso.paths import state_dir
     from iaso.words import events_of
     from iaso.workcopy import main_root
@@ -544,7 +544,7 @@ def taken_over(core: Any, session: str, data: Mapping[str, Any]) -> None:
     if not found:
         raise ValueError("the owner's words this loop opened on are not in the log")
     main = main_root(Path(core.root))
-    _append_jsonl(state_dir(main) / "session" / "prompts.jsonl",
+    messagelog.append(main, state_dir(main) / "session" / "prompts.jsonl",
                   {**said, "session": session, "at": _now(), "origin": "owner"})
     turn = state_dir(Path(core.root)) / "session" / session / "turn.json"
     if turn.exists():   # the answers of this turn are to the loop's request, not to the brief
@@ -789,13 +789,13 @@ def typed(root: Path | str, entry: Mapping[str, Any]) -> list[str]:
 
 def _keep_in_main(root: Path | str, entry: Mapping[str, Any]) -> None:
     """The message also goes to main's log: the idea outlives the work copy it was typed in."""
-    from iaso.hosts.claude_code.prompt import _append_jsonl
+    from iaso import messagelog
     from iaso.paths import state_dir
     from iaso.workcopy import main_root
 
     main = main_root(Path(root))
     if main.resolve() != Path(root).resolve():
-        _append_jsonl(state_dir(main) / "session" / "prompts.jsonl", entry)
+        messagelog.append(main, state_dir(main) / "session" / "prompts.jsonl", entry)
 
 
 # ------------------------------------------------------------------------------ the commands

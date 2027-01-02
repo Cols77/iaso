@@ -8,7 +8,7 @@ held it there unless a store had it, and another clone or developer has no store
 machine's. The local default branch proves nothing: iaso saves its log there itself.
 
 shortcut: ``refs/remotes/origin`` is git's to move, so a command moving it by hand passes an
-entry off as pushed; upgrade by asking the remote itself."""
+entry off as pushed, on this computer only: the push check asks the remote itself."""
 
 from __future__ import annotations
 

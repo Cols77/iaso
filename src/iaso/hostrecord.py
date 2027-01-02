@@ -157,6 +157,8 @@ def _typed_in_claude(entry: Mapping[str, Any]) -> Iterator[str]:
                             r"</command-args>", text, re.S)
         if command:
             yield f"{command[1]} {command[2]}"
+            # a plugin's command is kept under its full name: /x typed, /plugin:x recorded
+            yield f"/{command[1].rpartition(':')[2]} {command[2]}"
 
 
 def _in_claude(event: Mapping[str, Any]) -> bool | None:
@@ -255,22 +257,39 @@ def look_all(root: Path | str) -> None:
                 _settle(path)
 
 
-def doubt(root: Path | str, entry: Mapping[str, Any]) -> tuple[str, str]:
-    """(``MISSING`` or ``NO_RECORD``, the host) for an entry of the owner's whose event, or that of
-    the answer it cites, this machine kept and the host's record does not hold; else ("", "").
-    An entry from before events were kept names none, and is as it was."""
-    from iaso import ownerstore
-
+def _said(root: Path | str, name: str) -> tuple[str, str]:
+    """The same as ``_settle`` for the event ``name``; ("", "") where none is kept."""
     folder = _folder(root)
-    cited = (entry.get("payload") or {}).get("answer")
+    path = folder / f"{name}.json" if folder is not None and name else None
+    return _settle(path) if path is not None and path.is_file() else ("", "")
+
+
+def doubt(root: Path | str, entry: Mapping[str, Any]) -> tuple[str, str]:
+    """(``MISSING`` or ``NO_RECORD``, the host) for an entry of the owner's, or one of the judge's
+    on their words, whose event or that of an answer or message it rests on this machine kept and
+    the host's record does not hold; else ("", ""). One from before events were kept names none,
+    and is as it was. A message logged more than once needs one of its events."""
+    from iaso import messagelog, ownerstore
+
+    payload = entry.get("payload")
+    payload = payload if isinstance(payload, Mapping) else {}
+    cited = payload.get("answer")
+    rests = [payload.get("prompt_digest"), *(d for k in ("answers", "trail")
+             if isinstance(payload.get(k), list) for d in payload[k])]
+    digests = list(dict.fromkeys(d for d in rests if isinstance(d, str) and d))
     found = ("", "")
-    for one in (entry, cited if isinstance(cited, Mapping) else {}):
+    for one in (entry, cited if isinstance(cited, Mapping) else {},
+                *({"digest": d} for d in digests)):
         receipt = ownerstore._file(root, one) if one.get("digest") else None
+        names = []
         with contextlib.suppress(OSError):
-            name = receipt.read_text("utf-8").strip() if receipt and receipt.is_file() else ""
-            if name and folder is not None and (folder / f"{name}.json").is_file():
-                state, host = _settle(folder / f"{name}.json")
-                if state == MISSING:
-                    return state, host
-                found = (state, host) if state == NO_RECORD else found
+            names = [receipt.read_text("utf-8").strip()] if receipt and receipt.is_file() else \
+                messagelog.events(root, str(one.get("digest") or ""))
+        seen = [s for s in (_said(root, n) for n in names) if s[0]]
+        if seen and all(s[0] != FOUND for s in seen):
+            missing = next((s for s in seen if s[0] == MISSING), None)
+            if missing is not None and missing[1] in HOLDS:
+                return missing
+            if found[0] != MISSING:
+                found = missing or seen[0]
     return found

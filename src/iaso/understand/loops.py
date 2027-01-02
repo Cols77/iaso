@@ -108,13 +108,15 @@ def session_root(roots: list[Path], session: str, agents: Mapping[str, Any] | No
 
 def owner_entries(roots: list[Path], session: str) -> list[Mapping[str, Any]]:
     """The owner's prompts of ``session`` from every checkout's prompt log, deduped by digest."""
+    from iaso import messagelog
     from iaso.approvals import is_owner_entry
 
     seen: dict[str, Mapping[str, Any]] = {}
     for root in roots:
         try:
-            lines = (state_dir(root) / "session" / "prompts.jsonl").read_text(
-                encoding="utf-8").splitlines()
+            lines = messagelog.known(root, (
+                state_dir(root) / "session" / "prompts.jsonl").read_text(
+                encoding="utf-8").split("\n"))
         except (OSError, UnicodeDecodeError):
             continue
         for line in lines:
