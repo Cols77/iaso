@@ -75,7 +75,9 @@ def test_ex4_sonnet_level_everywhere_and_never_a_level_up_by_itself(name: str) -
         opus = [ctx for m, ctx in found if m == "opus"]
         assert len(opus) == 1 and re.search(r"fail|not resolved|retry|again", opus[0], re.I)
     else:                   # SR-514: no run climbs alone
-        assert found and all(m == "sonnet" for m, _ in found)
+        facts = [ctx for m, ctx in found if m == "haiku"]    # only the facts of a case
+        assert len(facts) == (name == "debug-cases") and all("facts" in ctx for ctx in facts)
+        assert found and all(m == "sonnet" for m, ctx in found if ctx not in facts)
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -156,25 +158,42 @@ def test_ex3_run_a_failed_full_run_stops_the_landing() -> None:
         ("Merge main in", "sonnet"), ("Full run", "sonnet"), ("Full run", "opus")]
 
 
+@pytest.mark.sr("SR-328")
 def test_ex4_no_run_goes_a_level_up_by_itself() -> None:
+    """report-99b66b5c: the facts on the small model, then three rounds before the owner's pick."""
     case = {"id": "c1", "kind": "stale-link", "target": "SR-1", "detail": "d"}
-    answers = {"fix c1": [{"resolved": True, "finding": "repinned"}],
-               "verify c1": [{"resolved": False, "finding": "still stale"},
-                             {"resolved": True, "finding": "fresh"}]}
+    answers = {"facts c1": [{"facts": "SR-1 links a file that moved"}],
+               "fix c1": [{"resolved": True, "finding": "repinned"}] * 4,
+               "verify c1": [{"resolved": False, "finding": f"still stale {n}"}
+                             for n in (1, 2, 3)] + [{"resolved": True, "finding": "fresh"}]}
     # SR-514: a benchmark run asks the main session like any other
     ran = run("debug-cases", {"cases": [case], "worktree": "/w", "benchmark": True}, answers)
     assert ran["result"]["resolved"] == [] and len(ran["result"]["questions"]) == 1
-    assert [c["model"] for c in ran["calls"]] == ["sonnet", "sonnet"]
+    assert "still stale 3" in ran["result"]["questions"][0]["question"]
+    assert [c["model"] for c in ran["calls"]] == ["haiku", *["sonnet"] * 6]
+    fixes = [c["prompt"] for c in ran["calls"] if c["label"] == "fix c1"]
+    assert all("SR-1 links a file that moved" in p for p in fixes)
+    assert "still stale" not in fixes[0] and "still stale 2" in fixes[2]
     given = run("debug-cases", {"cases": [case], "worktree": "/w",
-                                "models": {"sonnet": "m1", "opus": "m2"}}, answers)
-    assert [c["model"] for c in given["calls"]] == ["m1", "m1"]
+                                "models": {"haiku": "m0", "sonnet": "m1", "opus": "m2"}}, answers)
+    assert {c["model"] for c in given["calls"]} == {"m0", "m1"}
+
+
+def test_a_case_resolved_in_a_later_round_asks_nothing() -> None:
+    case = {"id": "c1", "kind": "stale-link", "target": "SR-1", "detail": "d"}
+    ran = run("debug-cases", {"cases": [case], "worktree": "/w"}, {
+        "facts c1": [{"facts": "f"}], "fix c1": [{"resolved": True, "finding": "x"}] * 2,
+        "verify c1": [{"resolved": False, "finding": "no"}, {"resolved": True, "finding": "ok"}]})
+    assert ran["result"]["resolved"] == ["c1"] and ran["result"]["questions"] == []
+    assert len(ran["calls"]) == 5
 
 
 def test_a_question_comes_back_and_no_agent_asks_the_owner() -> None:
     case = {"id": "c1", "kind": "stale-link", "target": "SR-1", "detail": "d"}
     asked = {"resolved": False, "finding": "meaning changed",
              "question": {"question": "Which one?", "options": ["a", "b"]}}
-    ran = run("debug-cases", {"cases": [case], "worktree": "/w"}, {"fix c1": [asked]})
+    ran = run("debug-cases", {"cases": [case], "worktree": "/w"},
+              {"facts c1": [{"facts": "f"}], "fix c1": [asked]})
     assert ran["result"]["questions"] == [{"id": "c1", "question": "Which one?",
                                            "options": ["a", "b"]}]
-    assert len(ran["calls"]) == 1
+    assert len(ran["calls"]) == 2

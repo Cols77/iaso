@@ -396,6 +396,22 @@ def _dirty(root: Path) -> set[str]:
     return {item[3:] for item in out.split("\0") if len(item) > 3}
 
 
+def _landed_config(root: Path) -> Any:
+    """The settings as the landing brought them: one only written in main's folder, which any
+    agent there can do, names no program this job starts by itself."""
+    import yaml
+
+    from iaso.config import config_from_mapping
+
+    done = subprocess.run(["git", "show", f"HEAD:{state_dir(root).name}/config.yaml"], cwd=root,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:
+        data = yaml.safe_load(done.stdout) if done.returncode == 0 else None
+    except yaml.YAMLError:
+        data = None
+    return config_from_mapping(data if isinstance(data, dict) else {})
+
+
 def build_after_landing(core: Any) -> list[str]:
     """SR-296, SR-377: run the repository's configured build (``merge.after_landing``) in main,
     once per landing; the paths it changed, and the records whose links to them it repinned,
@@ -406,7 +422,8 @@ def build_after_landing(core: Any) -> list[str]:
     from iaso.background import child_env
 
     root = Path(core.root)
-    argv = [sys.executable if a == "{python}" else a for a in core.config.merge.after_landing]
+    argv = [sys.executable if a == "{python}" else a
+            for a in _landed_config(root).merge.after_landing]
     if not argv:
         return []
     before = _dirty(root)

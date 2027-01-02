@@ -91,8 +91,24 @@ def check_quote(core: Core, prompt: str, quote: str) -> Mapping[str, Any]:
         raise CaptureError(str(exc)) from exc
     if not quote_in_prompt(normalize_text(quote), normalize_text(str(entry["text"]))):
         raise CaptureError("the quote is not a verbatim part of that prompt; the owner's "
-                           "words are never paraphrased into a quote")
+                           "words are never paraphrased into a quote" + _said_in(core, quote))
     return entry
+
+
+def _said_in(core: Core, quote: str) -> str:
+    """Where the words do stand, when exactly one other message holds them (the lean round,
+    2027-01-02: the agent had named an older request and then tried one wording after another)."""
+    from iaso.approvals import prompt_entries, quote_in_prompt
+    from iaso.normalize import normalize_text
+
+    said = normalize_text(quote)
+    found = {str(e.get("digest")): e for e in prompt_entries(core.paths)
+             if quote_in_prompt(said, normalize_text(str(e.get("text") or "")))}
+    if len(found) != 1:
+        return ""
+    (digest, entry), = found.items()
+    return (f". These words stand in another message, of {entry.get('at')}: if that is the "
+            f"request, give --prompt {digest}")
 
 
 def _known(index: Mapping[str, Any], kind: str, item: Mapping[str, Any], name: str) -> None:
@@ -519,7 +535,7 @@ def _check_quotes(core: Core, plan: _Plan, prompt: str | None, named: bool = Tru
         if not quote_in_prompt(normalize_text(str(example["quote"])), text):
             raise CaptureError(f"the quote of example {example['id']} is not a verbatim part "
                                "of that prompt; the owner's words are never paraphrased "
-                               "into a quote")
+                               "into a quote" + _said_in(core, str(example["quote"])))
         example["prompt"] = prefix
     for example in added:  # an update keeps earlier examples' quotes as they were
         if quote_in_prompt(normalize_text(str(example["quote"])), text):
