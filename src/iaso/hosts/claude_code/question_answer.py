@@ -164,7 +164,9 @@ def handle(ctx: HookContext) -> HookOutput | None:
                         "purpose": "unclassified",
                         "point": item["question"],
                         "options": shown, "answer": answer, "via": "question-tool",
-                        "lineage": 1, **({"note": note} if note else {})})
+                        "lineage": 1, **({"note": note} if note else {}),
+                        **({"preview": True} if any(isinstance(o, dict) and o.get("preview")
+                                                    for o in item.get("options") or []) else {})})
         if unassigned:
             entries[-1].update(unassigned=True, presentations=possible, host_question_id=None)
         if item.get("response_question_id") is not None:

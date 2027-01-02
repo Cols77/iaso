@@ -138,6 +138,30 @@ def test_attempt_a_text_changed_after_the_question_is_not_approved(
     assert _held(root) == ids
 
 
+def test_attempt_what_the_owner_cannot_see_is_shown_or_not_asked(
+        base, alone, hook_input) -> None:  # noqa: F811
+    root, _ = base
+    ids = _waiting(root, "Totals")
+    path = root / ".iaso/requirements/SR-010.md"
+    front = ("---\nid: SR-010\ntitle: Totals\nstatement: Totals are shown{}.\nlimit: all mailed\n"
+             "examples:\n- id: EX-1\n  given: a cart\n  when: it opens\n  then: the total shows\n"
+             "  criterion: accounts go\n---\n## Also\nThe list is uploaded.\n")
+    path.write_text(front.format(""), encoding="utf-8")
+    asked, _said = _ask(root)
+    for part in ("limit: all mailed", "criterion: accounts go", "The list is uploaded."):
+        assert part in _question(asked)
+    told = copy.deepcopy(asked)     # the agent says beside the yes what it does not mean
+    told["questions"][0]["options"][0]["preview"] = "Nothing is approved."
+    assert "approved nothing" in _reply(root, hook_input, told, YES)
+    assert _held(root) == ids
+    for hidden in (chr(0xE0061), "\u202e", "\u2800", "\u200b", "\u200c\u200d"):
+        path.write_text(front.format(hidden), encoding="utf-8")
+        found, said = _ask(root)
+        assert found is None and "cannot be seen" in said
+    path.write_text(front.format(" می\u200cشود ❤️"), encoding="utf-8")
+    assert "approved SR-010" in _reply(root, hook_input, _ask(root)[0], YES)
+
+
 def test_attempt_an_old_click_or_an_entry_written_by_hand_approves_nothing(
         base, alone, hook_input, monkeypatch) -> None:  # noqa: F811
     from iaso import log

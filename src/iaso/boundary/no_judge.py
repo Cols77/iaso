@@ -5,6 +5,7 @@ mistake in a shared path could turn that click into an approval of unread texts.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -49,41 +50,75 @@ def asked(logged: Mapping[str, Any]) -> bool:
     return str(logged.get("question") or "").startswith(HEAD)
 
 
+def _said(value: Any, name: str) -> Iterable[str]:
+    """Every line of ``value``, a field of a record, each under its ``name``."""
+    if isinstance(value, Mapping):
+        if set(value) == {"id", "given", "when", "then"}:
+            yield "{id}: given {given}, when {when}, then {then}".format(**value)
+            return
+        own = f"{name} {value['id']}" if "id" in value else name
+        for key, part in value.items():
+            if key != "id":
+                yield from _said(part, f"{own} {key}")
+    elif isinstance(value, list):
+        for part in value:
+            yield from _said(part, name)
+    elif value not in (None, ""):
+        yield f"{name}: {value}"
+
+
 def _in_full(core: Any, record_id: str) -> str:
-    from iaso.readback import record_lines
+    """All the yes approves: every field the record's hash covers and the text under them, so
+    nothing can be approved without being shown."""
+    from iaso.model import UNHASHED
 
     record = core.index()[record_id]
-    lines = [line.removeprefix(record_id).lstrip(":/ ") for line in record_lines(record)]
-    if record.kind == "decision":
-        lines.insert(0, str(record.fields.get("question") or ""))
-    elif record.kind == "requirement":
-        lines.append("Checked by: " + str((record.fields.get("proof") or {}).get("plan")
-                                          or "no proof is named"))
+    lines = [line for key, value in record.fields.items() if key not in {*UNHASHED, "id", "title"}
+             for line in _said(value, key)]
+    lines += record.body.splitlines()
+    if record.kind == "requirement":    # not in the hash: a plan may change after the yes
+        lines.append("Checked by (this line may change later without your yes): "
+                     + str((record.fields.get("proof") or {}).get("plan") or "no proof is named"))
     return "\n".join([f"- {' '.join(record.title.split())} ({record_id}) "
                       f"[{one_question._code(record_id, record.hash)}]",
                       *(f"  {' '.join(line.split())}" for line in lines if line.strip())])
 
 
-def texts(core: Any, ids: Iterable[str]) -> tuple[list[str], list[str]]:
-    """The questions, each of a few records in full, and the records too long for one. Left out as
-    in the other question: what was replaced, waits on a choice, or a judge once found wrong."""
+# blank or unseen although Python calls them printable, and a lone joiner, which scripts need
+_BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0e"
+                    "\uffa0\U000e0100-\U000e01ef]")
+_JOINER = re.compile("(?<=[^\u200c\u200d])[\u200c\u200d](?=[^\u200c\u200d])")
+
+
+def _unseen(row: str) -> bool:
+    """Whether ``row`` holds a character the owner would not see."""
+    return bool(_BLANK.search(row)) or not _JOINER.sub("", row.replace("\n", "")).isprintable()
+
+
+def texts(core: Any, ids: Iterable[str]) -> tuple[list[str], list[tuple[str, str]]]:
+    """The questions, each of a few records in full, and the records no question can show, with
+    why. Left out as in the other question: what was replaced, waits on a choice, or a judge once
+    found wrong."""
     ids = list(ids)
     rows, unread, _ = one_question._sort(core, ids)
     read = "\n".join(rows)
     parts: list[list[str]] = []
-    long = []
+    unshown = []
     for i in ids:
         if i not in unread and one_question._code(i, core.index()[i].hash) not in read:
             continue
         row = _in_full(core, i)
-        if len(row) > FULL_MAX:
-            long.append(i)
+        if _unseen(row):
+            unshown.append((i, "its text holds characters that cannot be seen. Remove them"))
+        elif len(row) > FULL_MAX:
+            unshown.append((i, f"its text is over {FULL_MAX} characters, too long to show in one "
+                               "question. Say it in less, or split it"))
         elif parts and len(parts[-1]) < one_question.SHOWN \
                 and len("\n".join([*parts[-1], row])) <= FULL_MAX:
             parts[-1].append(row)
         else:
             parts.append([row])
-    return ["\n".join([HEAD, *part, TAIL]) for part in parts], long
+    return ["\n".join([HEAD, *part, TAIL]) for part in parts], unshown
 
 
 def ask(core: Any, base: str | None, session: str) -> tuple[dict[str, Any] | None, list[str]]:
@@ -94,10 +129,9 @@ def ask(core: Any, base: str | None, session: str) -> tuple[dict[str, Any] | Non
         return None, ["iaso: no judge is set up here and the landing is not held for it: nothing "
                       "is asked, and the requirements wait"]
     waiting = one_question.waiting(core, base)
-    found, long = texts(core, waiting)
+    found, unshown = texts(core, waiting)
     said = one_question.left_out(one_question._sort(core, waiting)[2] + [
-        (core.index()[i].title, f"its text is over {FULL_MAX} characters, too long to show in one "
-         "question. Say it in less, or split it") for i in long])
+        (core.index()[i].title, why) for i, why in unshown])
     if not found:
         return None, [*said, "iaso: no requirement to ask about"]
     if len(found) > CALL_MAX:

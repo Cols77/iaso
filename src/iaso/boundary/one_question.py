@@ -154,7 +154,9 @@ def codes_of(payload: Mapping[str, Any], head: str, tail: str,
     text = str(payload.get("question") or "")
     codes = _ROW.findall(text)
     texts = [line for line in text.splitlines() if line.startswith("  ")]
-    ours = (text.startswith(head + "\n- ") and text.endswith("\n" + tail)
+    # a preview the agent added could say beside the yes that it means something else
+    ours = (not payload.get("preview")
+            and text.startswith(head + "\n- ") and text.endswith("\n" + tail)
             and len(text.splitlines()) == len(codes) + len(texts) + 2)
     return codes if ours and payload.get("answer") == options[0]["label"] \
         and payload.get("options") == options else None
