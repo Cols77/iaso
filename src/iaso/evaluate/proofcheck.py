@@ -87,8 +87,12 @@ your working folder: {"verdict": "verified" | "not verified" | "could not check"
 "summary": "<what you saw, or what was not shown, or why you could not check>"}. Anything else \
 you noticed, outside what the requirements, their examples and the proof ask, goes in "remarks": \
 ["<one sentence each>"] and not in the summary. What they do ask and you did not see work is \
-never a remark: then the verdict is not "verified". A "not \
-verified" is the code's fault, and stays so whenever you are unsure. Only when no correct code \
+never a remark: then the verdict is not "verified". With "not verified", say what is at fault. \
+When you saw the code do something else than it is asked, or not do it, add "code_fault": "<one \
+sentence: what it does instead, and where>"; that is the answer too when you doubt between the \
+code and an example. When you only did not see it happen, as your case never gave it the chance or \
+had settled beforehand what it was to leave open, run a better case first; where it still does not \
+show and you saw nothing wrong, name no fault. Only when no correct code \
 could meet one example as it is written (its arithmetic is wrong, it contradicts the requirement \
 or another example, or it asks for something impossible), you saw the behaviour the requirement \
 asks for work, and nothing else is wrong, add "example_fault": {"requirement": "<its id>", \
@@ -195,7 +199,7 @@ class Verdict:
     check: str = ""       # SR-472: the guided check's script, in the repository once kept
     expect: str = ""
     failure: str = ""
-    fault: dict[str, str] = field(default_factory=dict)   # SR-727: an example held at fault
+    fault: dict[str, str] = field(default_factory=dict)   # SR-727: an example's, or the ``code``'s
     remarks: tuple[str, ...] = ()       # beside a "verified": what lies outside what was asked
 
 
@@ -811,7 +815,8 @@ def record(core: Any, members: dict[str, list[str]], given: dict[str, str],
                          "failure": getattr(v, "failure", "")})
         done = fault.correct(core, said) if said else ""
         for row in rows[-len(members[v.name]):]:
-            row.update(fault=done, against=against, remarks=v.remarks)
+            row.update(fault=done, against=against, code=v.fault.get("code", ""),
+                       remarks=v.remarks)
         if limited:   # DEC-620: the limit is filed as a defect, once per evaluator run
             from iaso import debug
 
@@ -826,7 +831,11 @@ def lines(rows: list[dict[str, Any]]) -> list[str]:
     noted: dict[str, None] = {}     # one evaluator's remarks stand on each row it judged
     for r in rows:
         i, why = r["id"], r["summary"]
-        code = "at fault: the code" + (f" ({r['against']})" if r.get("against") else "")
+        # said as it is: agents told "the code" went on to repair code that works (2027-01-02)
+        named = r.get("against") or r.get("code")
+        code = f"at fault: the code ({named})" if named else (
+            "the evaluator named no fault: see first whether the code, its trial or what stands "
+            "around it kept this from being shown")
         if r["verdict"] == "verified":
             out.append(f"iaso: {i} verified: {why} (evidence: {r['report']}); the proof is "
                        "confirmed: tell the owner this verdict, that it is confirmed (not "
@@ -835,7 +844,7 @@ def lines(rows: list[dict[str, Any]]) -> list[str]:
         elif r["verdict"] == "not verified" and r.get("fault"):   # SR-727
             out.append(f"iaso: {i} not verified: {why}; {r['fault']}")
         elif r["verdict"] == "not verified" and r["retry_left"]:
-            out.append(f"iaso: {i} not verified: {why}; {code}; fix it and run iaso "
+            out.append(f"iaso: {i} not verified: {why}; {code}; repair that and run iaso "
                        f"evaluate proof {i} again; the owner is not asked")
         elif r["verdict"] == "not verified":
             out.append(f"iaso: {i} still not verified after the retry: tell the owner in one "
