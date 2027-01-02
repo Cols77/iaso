@@ -183,4 +183,4 @@ def test_sr413_ex6_the_row_names_the_record_the_judge_could_not_settle(
     down = judges(world)["down"]["model"]
     assert down["ran"] is True
     assert "an unusable answer" in down["line"]
-    assert f'"{core.index()["SR-001"].title}"' in down["line"]
+    assert f'"{core.index()["INT-001"].title}"' in down["line"]
