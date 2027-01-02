@@ -4,6 +4,7 @@ merged, in no other, and they still run when the Python that installed them is g
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -105,3 +106,41 @@ def test_the_hook_runs_the_iaso_on_path_when_its_python_is_gone(repo: Path, tmp_
     done = _merge(repo, two_step, PATH=f"{other.parent}{os.pathsep}{os.environ['PATH']}")
     assert done.returncode != 0
     assert "found: merge-check --hook " in done.stderr + done.stdout
+
+
+def test_a_folder_our_git_does_not_list_never_runs_its_own_code(own: Path, tmp_path: Path) -> None:
+    """Any folder's ``.git`` can point at the repository or at one of its work copies."""
+    _install(own, sys.executable)
+    tree = _tree(own, tmp_path)
+    assert OWN in _merge(tree, False).stderr                # a real work copy does
+    git(tree, "merge", "--abort")
+    forged = tmp_path / "forged"
+    shutil.copytree(tree / "src", forged / "src")
+    for where in (own / ".git", own / ".git" / "worktrees" / "wt"):
+        (forged / ".git").write_text(f"gitdir: {where}\n", encoding="utf-8")
+        done = subprocess.run(["sh", str(premerge.hook_path(own))], cwd=forged, text=True,
+                              capture_output=True)
+        assert OWN not in done.stderr + done.stdout
+    (forged / ".git").unlink()
+    (forged / ".git" / "refs").mkdir(parents=True)
+    (forged / ".git" / "objects").mkdir()
+    for name, said in (("HEAD", "ref: refs/heads/main"), ("commondir", str(own / ".git")),
+                       ("gitdir", str(forged / ".git"))):
+        (forged / ".git" / name).write_text(said + "\n", encoding="utf-8")
+    done = subprocess.run(["sh", str(premerge.hook_path(own))], cwd=forged, text=True,
+                          capture_output=True)
+    assert OWN not in done.stderr + done.stdout
+
+
+def test_the_hook_of_this_morning_learns_to_look_at_the_list(own: Path, tmp_path: Path) -> None:
+    """The first guard is renewed for the same repository, whatever iaso renews it."""
+    _install(own, sys.executable)
+    path, new = premerge.hook_path(own), premerge._tree_code()
+    text = path.read_text(encoding="utf-8")
+    common = (own / ".git").as_posix()
+    first = ('[ "$(git rev-parse --path-format=absolute --git-common-dir)" = ' + common
+             + " ] && {\n" + premerge._TREE_CODE + "}\n")
+    path.write_text(text.replace(new, first), encoding="utf-8")
+    assert path.read_text(encoding="utf-8") != text
+    premerge.refresh_hook_code(own)
+    assert path.read_text(encoding="utf-8") == text
