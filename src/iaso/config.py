@@ -239,7 +239,9 @@ class UnderstandConfig:
 # SR-464: what each level runs on a provider whose models are not the level names themselves
 PROVIDER_DEFAULTS: dict[str, dict[str, str]] = {
     "codex": {"haiku": "gpt-6-luna", "sonnet": "gpt-6.2-sol", "opus": "gpt-6.2-astra",
-              "fable": "gpt-6.2-astra"}}
+              "fable": "gpt-6.2-astra"},
+    # DEC-698: Hermes knows no level names and refuses a call without a model (report-482c4deb)
+    "hermes": dict.fromkeys(LEVELS, "nvidia/nemotron-3-ultra-550b-a55b:free")}
 
 
 def model_of(config: Config, level: str, provider: str | None = None) -> str:
@@ -253,8 +255,8 @@ def model_of(config: Config, level: str, provider: str | None = None) -> str:
     if chosen:
         return str(chosen)
     mapped = understand.levels.get(level, level)
-    if mapped == level and provider in PROVIDER_DEFAULTS:
-        return PROVIDER_DEFAULTS[provider][level]
+    if mapped in LEVELS and provider in PROVIDER_DEFAULTS:   # a level may name another level
+        return PROVIDER_DEFAULTS[provider][mapped]
     return mapped
 
 

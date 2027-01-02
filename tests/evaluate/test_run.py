@@ -581,6 +581,27 @@ def test_the_codex_and_hermes_scratch_takes_the_tasks_edits_and_no_hand_edit_of_
     assert "iaso capture" in shell(f"echo x > {record}")
 
 
+@pytest.mark.sr("SR-477")
+@pytest.mark.parametrize("paid", [True, False])
+def test_report_482c4deb_a_hermes_case_spends_no_more_than_its_project_may(
+        tmp_path, monkeypatch, capsys, paid):
+    from iaso.config import LEVELS, load_config, model_of
+    from iaso.evaluate import hermes_host
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
+    host = tmp_path / "host"
+    (host / ".iaso").mkdir(parents=True)
+    (host / ".iaso" / "config.yaml").write_text(
+        f"understand:\n  paid_fallback: {str(paid).lower()}\n", encoding="utf-8")
+    config = load_config(run.scratch_repo(tmp_path / "s", host=host, agent="hermes",
+                                          judge_model="x/y:free"))
+    assert config.understand.paid_fallback is paid
+    assert {model_of(config, level, "hermes") for level in LEVELS} == {"x/y:free"}
+    capsys.readouterr()
+    assert hermes_host.paid_allowed(host) is paid       # a free run says what still costs
+    assert ("still ask heygen/" in capsys.readouterr().out) is not paid
+
+
 def test_the_scratch_hook_matches_the_tools_and_time_limit_the_plugin_does(tmp_path):
     from iaso.hosts.claude_code import install
 

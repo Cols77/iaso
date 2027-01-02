@@ -91,7 +91,8 @@ class HermesCliDelegate:
         deadline = None if timeout_s is None else time.monotonic() + timeout_s
         failure: DispatchError | None = None
         # a free model that fails is followed by the other free ones, then the paid one (DEC-698)
-        for tried in (openrouter.chain(model, self.paid_fallback) if "/" in model else [model]):
+        models = openrouter.chain(model, self.paid_fallback) if "/" in model else [model]
+        for tried in models:
             left = (timeout_s if failure is None or deadline is None
                     else deadline - time.monotonic())
             if left is not None and left <= 0:
@@ -103,6 +104,9 @@ class HermesCliDelegate:
                 continue
             self.used_model = tried
             return text
+        if failure and len(models) > 1:
+            raise DispatchError(failure.step, f"no model answered through Hermes "
+                                f"(asked {', '.join(models)}): {failure.message}") from failure
         raise failure or timed_out(timeout_s or 0)
 
     def _once(self, command: list[str], model: str, env: dict[str, str],
