@@ -24,6 +24,11 @@ from iaso.evaluate import run as runmod
 from iaso.paths import state_dir
 
 VERDICTS = ("verified", "not verified", "could not check")
+# benchmark round lean, 2027-01-02: two remarks repaired after a "verified" cost 28 more minutes
+REMARKS = ("iaso: the evaluator also noticed what follows. It is outside what was asked and the "
+           "landing does not need it: list it for the owner in your final message. Changing the "
+           "code for it now makes the proof stale and costs a new check; do that only for a real "
+           "fault in what was asked, and say so")
 TREE_NOT_HELD = "the evaluator changed the built tree"   # DEC-471
 
 BRIEF = """\
@@ -78,7 +83,10 @@ repository. Judge everything else as strictly as ever.
 Be strict: verified only when you saw what the proof states. End by writing verdict.json in \
 your working folder: {"verdict": "verified" | "not verified" | "could not check", \
 "checked": "<what your case checked, in one or two sentences>", \
-"summary": "<what you saw, or what was not shown, or why you could not check>"}. A "not \
+"summary": "<what you saw, or what was not shown, or why you could not check>"}. Anything else \
+you noticed, outside what the requirements, their examples and the proof ask, goes in "remarks": \
+["<one sentence each>"] and not in the summary. What they do ask and you did not see work is \
+never a remark: then the verdict is not "verified". A "not \
 verified" is the code's fault, and stays so whenever you are unsure. Only when no correct code \
 could meet one example as it is written (its arithmetic is wrong, it contradicts the requirement \
 or another example, or it asks for something impossible), you saw the behaviour the requirement \
@@ -187,6 +195,7 @@ class Verdict:
     expect: str = ""
     failure: str = ""
     fault: dict[str, str] = field(default_factory=dict)   # SR-727: an example held at fault
+    remarks: tuple[str, ...] = ()       # beside a "verified": what lies outside what was asked
 
 
 def subject(record: Any) -> str:
@@ -268,6 +277,21 @@ def _read_verdict(workspace: Path) -> tuple[str, str, str, bool]:
     if verdict not in VERDICTS or not summary:
         return "could not check", "the evaluator wrote no valid verdict.json", "", False
     return verdict, summary, checked, limit and verdict == "could not check"
+
+
+def texts(value: Any) -> tuple[str, ...]:
+    """The texts of a list an evaluator wrote, each on one line."""
+    return tuple(" ".join(v.split()) for v in value if isinstance(v, str) and v.strip()) \
+        if isinstance(value, list) else ()
+
+
+def _read_remarks(workspace: Path) -> tuple[str, ...]:
+    try:
+        data, _ = json.JSONDecoder().raw_decode(
+            (workspace / "verdict.json").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return ()
+    return texts(data.get("remarks")) if isinstance(data, dict) else ()
 
 
 def _read_check(workspace: Path) -> tuple[str, str, str]:
@@ -495,7 +519,8 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
         check, expect, failure = _read_check(workspace) if verdict == "could not check" \
             else ("", "", "")
         return Verdict(name, verdict, summary, Path(), checked, limit, check, expect, failure,
-                       fault.read(workspace) if verdict == "not verified" else {})
+                       fault.read(workspace) if verdict == "not verified" else {},
+                       _read_remarks(workspace) if verdict == "verified" else ())
     finally:
         from iaso.understand.recover import forget_sessions_under
 
@@ -540,7 +565,9 @@ def _report(folder: Path, stamp: str, v: Verdict) -> Verdict:
         else:
             check = str(script)
     _own_write(path, f"# {v.name}: the evaluator's verdict\n\nVerdict: {v.verdict}\n\n"
-                     f"Checked: {v.checked or 'not stated'}\n\nSaw: {summary}\n")
+                     f"Checked: {v.checked or 'not stated'}\n\nSaw: {summary}\n"
+                     + ("\nOutside what was asked:\n" + "".join(f"- {r}\n" for r in v.remarks)
+                        if v.remarks else ""))
     return replace(v, summary=summary, report=path, check=check)
 
 
@@ -726,7 +753,7 @@ def record(core: Any, members: dict[str, list[str]], given: dict[str, str],
                          "failure": getattr(v, "failure", "")})
         done = fault.correct(core, said) if said else ""
         for row in rows[-len(members[v.name]):]:
-            row.update(fault=done, against=against)
+            row.update(fault=done, against=against, remarks=v.remarks)
         if limited:   # DEC-620: the limit is filed as a defect, once per evaluator run
             from iaso import debug
 
@@ -737,7 +764,8 @@ def record(core: Any, members: dict[str, list[str]], given: dict[str, str],
 
 def lines(rows: list[dict[str, Any]]) -> list[str]:
     """SR-397, SR-398: what the agent does next, one line per proof."""
-    out = []
+    out: list[str] = []
+    noted: dict[str, None] = {}     # one evaluator's remarks stand on each row it judged
     for r in rows:
         i, why = r["id"], r["summary"]
         code = "at fault: the code" + (f" ({r['against']})" if r.get("against") else "")
@@ -745,6 +773,7 @@ def lines(rows: list[dict[str, Any]]) -> list[str]:
             out.append(f"iaso: {i} verified: {why} (evidence: {r['report']}); the proof is "
                        "confirmed: tell the owner this verdict, that it is confirmed (not "
                        "pending their acceptance) and where the evidence is; ask nothing")
+            noted.update(dict.fromkeys(r.get("remarks") or ()))
         elif r["verdict"] == "not verified" and r.get("fault"):   # SR-727
             out.append(f"iaso: {i} not verified: {why}; {r['fault']}")
         elif r["verdict"] == "not verified" and r["retry_left"]:
@@ -764,6 +793,8 @@ def lines(rows: list[dict[str, Any]]) -> list[str]:
                 f"command, then iaso proof {i} --guided SCRIPT --expect ... --failure ...")
             out.append(f"iaso: {i} could not be checked: {why}{filed}. The merge waits; "
                        f"{run_it}, then iaso proof {i} --ask and ask the owner")
+    if noted:
+        out += [REMARKS, *(f"  - {remark}" for remark in noted)]
     return out
 
 

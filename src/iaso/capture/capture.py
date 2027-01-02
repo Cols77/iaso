@@ -448,16 +448,36 @@ UNCHECKED_NOTE = ("quote not checked (no --prompt): it is kept as the agent's qu
                   "<digest> of the owner's logged prompt")
 
 
-def _check_quotes(core: Core, plan: _Plan, prompt: str | None) -> bool:
+def _answers(intent: Mapping[str, Any]) -> bool:
+    """The intent quotes an answer, which is in no message."""
+    return bool(intent.get("question")) or is_short_answer(intent["quote"])
+
+
+def quoted_request(core: Core, prompt: str | None, quote: str | None,
+                   question: str | None = None) -> str | None:
+    """The request ``quote`` counts for, checked to hold it: ``prompt``, or the open loop's own
+    when none is given. None: no quote, or nothing to check it against."""
+    from iaso.understand.cmd_intent import request_for
+
+    found = request_for(core, prompt) if quote else None
+    if not found or not prompt and _answers({"quote": quote, "question": question}):
+        return None
+    return str(check_quote(core, found, str(quote))["digest"])
+
+
+def _check_quotes(core: Core, plan: _Plan, prompt: str | None, named: bool = True) -> bool:
     """Check every quote the document stores as the owner's words against the logged
     prompt (before anything is written), and pin each example or decision quote to that
     prompt (``prompt`` on it; R8 A: triage counts only verified words). Returns whether
-    a quote was left unchecked: no ``--prompt`` was given."""
+    a quote was left unchecked: no ``--prompt`` was given and no loop is open, or the quote is
+    a short answer and the prompt is the loop's own, not ``named``."""
     examples = [e for item in plan.requirements for e in item["fields"]["examples"]
                 if e.get("quote")]
     added = [e for _, changes in plan.updates for e in changes.get("examples") or []
              if e.get("quote") and not e.get("prompt")]
     decisions = [d["fields"] for d in plan.decisions if d["fields"].get("quote")]
+    if not named and plan.intent is not None and _answers(plan.intent):
+        prompt = None
     if not prompt:
         return plan.intent is not None or bool(examples) or bool(added)
     from iaso.approvals import quote_in_prompt
@@ -508,6 +528,11 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
     """Write the read-back ``doc`` as proposed records; see the module docstring."""
     plan = _Plan(core, doc)
     from iaso import access, levels, stages
+    from iaso.understand.cmd_intent import request_for
+
+    named = prompt_digest is not None
+    if plan.intent is not None or not doc.get("answer_links"):  # those name the request answered
+        prompt_digest = request_for(core, prompt_digest)
 
     got = stages.active(core.root)   # SR-593/DEC-876: capture writes records at clarify and plan
     allowed = next(r for r in access.ROWS if r.name == "records").stages
@@ -543,7 +568,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             targets.append((plan.intent_ref, str(held.fields.get("prompt") or "") if held
                             else str(prompt_digest or "")))
         require_pick(core, targets)   # SR-396 EX-3: the pick is the owner's, in this loop
-    unchecked = _check_quotes(core, plan, prompt_digest)
+    unchecked = _check_quotes(core, plan, prompt_digest, named)
     if prompt_digest:
         from iaso.approvals import find_prompt
 

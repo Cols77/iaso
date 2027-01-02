@@ -91,6 +91,24 @@ def test_sr397_ex1_verified_records_evidence_and_confirms(core) -> None:
     assert "the proof is confirmed" in line and "not pending their acceptance" in line
 
 
+def test_what_lies_outside_what_was_asked_is_listed_apart(core) -> None:
+    """Benchmark round lean, 2027-01-02: two remarks repaired after a "verified" cost a new
+    check of 28 minutes."""
+    def fake(binary, scratch, message, **kw):
+        (scratch / "verdict.json").write_text(json.dumps({
+            "verdict": "verified", "summary": "saw it work",
+            "remarks": ["the help text has\na typo", "", 3]}), encoding="utf-8")
+        return {"text": "done", "session_id": "s", "capped": False, "error": ""}
+
+    rows = go(core, ["SR-001", "SR-002"], fake)
+    said = proofcheck.lines(rows)
+    assert said[-2] == proofcheck.REMARKS and said[-1] == "  - the help text has a typo"
+    assert "typo" not in "".join(said[:-2])
+    assert "- the help text has a typo" in Path(rows[0]["report"]).read_text(encoding="utf-8")
+    assert "never a remark" in proofcheck.BRIEF     # what was asked and failed is a failure
+    assert proofcheck.REMARKS not in proofcheck.lines(go(core, ["SR-001"], Fake()))
+
+
 @pytest.mark.parametrize("fake", [Fake({"SR-001": None}),
                                   Fake({"SR-001": ("could not check",
                                                    "needs the owner's screen")})])
