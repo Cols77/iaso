@@ -33,6 +33,9 @@ sha256 of the owner's message: `message_digest` in `{iaso} clarify --wait --json
 ```
 
 - `quote` is the owner's words, verbatim; an example's `quote` is the words it rests on.
+- To add requirements or decisions to an intent that exists, name it alone: `"intent":
+  "INT-###"`, with no quote and no readback. To change the intent itself, put
+  `{"id": "INT-###", ...}` under `updates`; one document can do both.
 - Give edge cases their own examples (here `a = 0`).
 - `proof` is how the owner will see it working, matched to what changed: `kind` is
   `live-session` (anything drawn on screen), `hook`, `command` or `other`. Record the evidence
