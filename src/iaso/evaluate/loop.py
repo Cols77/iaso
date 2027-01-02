@@ -27,7 +27,7 @@ def _repin(root: Path, link: str) -> str:
     """``iaso repin --after-tests``: "" once repinned, else why it was refused."""
     import sys
 
-    done = subprocess.run([sys.executable, "-m", "iaso", "repin", "--after-tests", link],
+    done = subprocess.run([sys.executable, "-P", "-m", "iaso", "repin", "--after-tests", link],
                           cwd=root, capture_output=True, text=True, encoding="utf-8",
                           errors="replace")
     out = (done.stdout + done.stderr).strip().splitlines()

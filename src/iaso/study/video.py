@@ -153,7 +153,7 @@ def render(root: Path, slug: str, clip: str, scene: Path) -> None:
     _set(root, slug, clip, "rendering", "", revisions)
     from iaso.background import launch
 
-    launch([sys.executable, "-m", "iaso", "study", "render-job", slug, "--clip", clip,
+    launch([sys.executable, "-P", "-m", "iaso", "study", "render-job", slug, "--clip", clip,
             "--root", str(root)], root=root, kind="render", job="render")
 
 

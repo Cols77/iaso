@@ -50,7 +50,7 @@ def _start(root: Path, token: str) -> str:
     from iaso.background import launch
 
     child = launch(  # kind "room": the sweep leaves it to run as long as it lives (INT-160)
-        [sys.executable, "-m", "iaso", "ui", "--root", str(root), "--port", "0",
+        [sys.executable, "-P", "-m", "iaso", "ui", "--root", str(root), "--port", "0",
          "--token-stdin"], root=root, kind="room", stdin=subprocess.PIPE,
         stdout=subprocess.PIPE, env=env, text=True)
     assert child.stdin is not None and child.stdout is not None

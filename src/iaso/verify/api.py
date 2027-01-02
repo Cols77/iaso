@@ -53,7 +53,7 @@ def spawn_map_build(root: Path) -> bool:
 def map_build_argv(root: Path | str) -> list[str]:
     import sys
 
-    return [sys.executable, "-m", "iaso", "map", "--root", str(root)]
+    return [sys.executable, "-P", "-m", "iaso", "map", "--root", str(root)]
 
 
 def _pending_dict(pending: FullPending) -> dict[str, Any]:

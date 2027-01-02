@@ -267,7 +267,7 @@ def after_shell(root: Path, session: str, data: Mapping[str, Any]) -> list[str]:
     if stale.load_linkmap(top) is None and len(
             os.listdir(state_dir(top) / "requirements")) > MANY:   # a new copy, never read there
         first = subprocess.Popen(
-            [sys.executable, "-m", "iaso", "context", "edit", names[0], "--root", str(top)],
+            [sys.executable, "-P", "-m", "iaso", "context", "edit", names[0], "--root", str(top)],
             cwd=top, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, start_new_session=True)
         try:

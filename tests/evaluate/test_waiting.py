@@ -159,5 +159,5 @@ def test_the_check_gets_the_call_s_options_and_its_own_process(repo, monkeypatch
     (repo / ".iaso/cache/proof-checks").mkdir(parents=True)
     waiting.start(repo, ["SR-001"], ["--max-minutes", "2"])
     argv, kw = seen[0]
-    assert argv[3:] == ["evaluate", "proof-run", "SR-001", "--root", str(repo),
+    assert argv[4:] == ["evaluate", "proof-run", "SR-001", "--root", str(repo),
                         "--max-minutes", "2"] and kw["job"] == "SR-001"

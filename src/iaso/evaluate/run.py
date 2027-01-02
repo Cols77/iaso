@@ -261,7 +261,7 @@ def _stand_in(folder: Path, ask: dict[str, str] | None) -> tuple[list[str], list
     iaso_src = str(Path(ask_server.__file__).resolve().parents[2])
     servers = folder / "mcp.json"
     servers.write_text(json.dumps({"mcpServers": {ask_gate.STAND_IN_SERVER: {
-        "command": sys.executable, "args": ["-m", "iaso.evaluate.ask_server"],
+        "command": sys.executable, "args": ["-P", "-m", "iaso.evaluate.ask_server"],
         "env": {ask_server.CONFIG_ENV: str(config), "PYTHONPATH": iaso_src}}}}),
         encoding="utf-8")
     line = (f"\n\nTo ask the owner a question, call the {ask_gate.STAND_IN_TOOL} tool; the owner "
@@ -321,7 +321,7 @@ def _codex_stand_in(folder: Path, ask: dict[str, str]) -> list[str]:
     name = f"mcp_servers.{ask_gate.STAND_IN_SERVER}"
     inline = "{" + ", ".join(f"{k} = {_toml(v)}" for k, v in env.items()) + "}"
     return ["-c", f"{name}.command={_toml(sys.executable)}",
-            "-c", f'{name}.args=["-m", "iaso.evaluate.ask_server"]',
+            "-c", f'{name}.args=["-P", "-m", "iaso.evaluate.ask_server"]',
             "-c", f"{name}.env={inline}",
             "-c", f"{name}.env_vars={_toml(PROXY_VARS)}",
             # a headless call has nobody to approve the tool: this one tool server is allowed

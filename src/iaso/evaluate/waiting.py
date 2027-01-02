@@ -70,8 +70,9 @@ def start(root: Path, ids: Sequence[str], options: Sequence[str]) -> None:
 
     path = _file(root, ids)
     with path.with_suffix(".log").open("wb") as log:
-        launch([sys.executable, "-m", "iaso", "evaluate", "proof-run", *ids, "--root", str(root),
-                *options], root=root, kind="proof-check", job=" ".join(ids), stdout=log, stderr=log)
+        launch([sys.executable, "-P", "-m", "iaso", "evaluate", "proof-run", *ids, "--root",
+                str(root), *options], root=root, kind="proof-check", job=" ".join(ids),
+               stdout=log, stderr=log)
 
 
 def run(root: Path, ids: Sequence[str], work: Callable[[], tuple[str, int]]) -> int:
