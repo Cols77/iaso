@@ -194,7 +194,7 @@ def test_codex_proof_classifies_split_stream_storage_failure(
 
     assert row["verdict"] == "could not check"
     assert row["limit"] is limited, row["summary"]
-    assert bool(flags) is limited
+    assert not flags       # SR-397: the evaluator's own limit is told, never filed
     if _CODEX_DENIAL in stdout or _CODEX_DENIAL in stderr:
         assert _CODEX_DENIAL in row["summary"]
     if not limited:
