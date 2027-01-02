@@ -798,10 +798,12 @@ def _checked(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
     collisions = _collisions(core)
     main = ours == default_branch_of(root)   # DEC-271: tests, questions, proofs hold main only
     stale_links, untested_links = _link_problems(core, base, paths, index)
+    from iaso import unread
     from iaso.validate import validate
 
     findings = validate(core)   # one pass, shared by both checks (it re-reads the log chain)
-    validate_errors = _errors(core, base, findings)
+    validate_errors = _errors(core, base, findings) + [
+        f"  {line}" for line in unread.added(core, base, paths)]
     contradictions, contradiction_notes, judge_note = _contradictions(core, base, paths, index,
                                                                       findings)
     questions = open_questions_on(core, required)

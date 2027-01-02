@@ -760,6 +760,10 @@ def _unshown(core: Any, record: Any, early: Early) -> str:
     question = " ".join(str(record.fields.get("question") or "").split())
     if question not in _own_questions(early, question):
         odd.append("question")
+    if any(link.target.record and (link.kind == "supersedes" or link.kind == "decides"
+                                   and link.target.record != early.record)
+           for link in record.links):      # SR-747: a pick would cover it too
+        odd.append("what it replaces or settles")
     return ", ".join([*odd, *(["the text below"] if record.body.strip() else [])])
 
 

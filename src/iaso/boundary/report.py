@@ -17,6 +17,7 @@ source holds a merge into the default branch from a branch no loop closed (SR-20
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -190,16 +191,22 @@ def _unapproved_sets(core: Any, base: str, paths: Sequence[str]) -> list[dict[st
             return True     # not there before: added
         return not same_record(before, (Path(core.root) / path).read_text(encoding="utf-8"))
 
-    by: dict[str, list[str]] = {}
+    replacers: dict[str, list[str]] = {}
     for record in index.values():
         for link in record.links:
             if link.kind == "supersedes" and link.target.record:
-                by.setdefault(link.target.record, []).append(record.id)
+                replacers.setdefault(link.target.record, []).append(record.id)
+
+    def unsaid(record_id: str) -> list[str]:
+        """The approved records whose approval is from before they said they replace this one:
+        else an agent could add that to an approved record, and free this one."""
+        return [r for r in replacers.get(record_id, ()) if _set_confirmed(core, [r])
+                and not _approved_with(core, index[r], f"supersedes {record_id}")]
 
     def approved(record_id: str, seen: tuple[str, ...] = ()) -> bool:
         if _set_confirmed(core, [record_id]):
             return True
-        later = by.get(record_id)
+        later = [r for r in replacers.get(record_id, ()) if r not in unsaid(record_id)]
         return bool(later) and record_id not in seen and all(
             approved(r, (*seen, record_id)) for r in later)
 
@@ -208,16 +215,55 @@ def _unapproved_sets(core: Any, base: str, paths: Sequence[str]) -> list[dict[st
         current = list(dict.fromkeys([*members(core, anchor), *linked_members]))
         # each member on its own approval: the judge approves them one by one (SR-248 EX-10)
         whole = reworded(anchor)
-        waiting = [m for m in current if (whole or reworded(m)) and not approved(m)]
+        # what the landing waits for is a new reading of the record that now says it replaces m
+        waiting = list(dict.fromkeys(
+            i for m in current if (whole or reworded(m)) and not approved(m)
+            for i in unsaid(m) or [m]))
         if waiting:
             out.append({"set": anchor, "title": index[anchor].title, "waiting": waiting})
     return out
 
 
+def _approved_with(core: Any, record: Any, link: str) -> bool:
+    """Whether a valid approval of ``record`` as it is covers ``link``: it notes it, or, for one
+    from before approvals noted links, the record had it in the commit that saved the approval."""
+    from iaso.confirm import added_links, checked, pinned_through_renumbers
+
+    return any(
+        link not in added_links(core, record, item) if isinstance(item.get("links"), list)
+        else link in _links_when_saved(core, entry, record.id)
+        for entry, problem, items in pinned_through_renumbers(core, checked(core, ()))
+        if problem is None and entry.kind == "approval"
+        for item in items if (item.get("id"), item.get("hash")) == (record.id, record.hash))
+
+
+def _links_when_saved(core: Any, entry: Any, record_id: str) -> list[str]:
+    """shortcut: a record that got another number since has none here: it is read once more."""
+    from iaso.merge import GitError, _git
+    from iaso.model import RecordError, parse_record
+    from iaso.paths import state_dir
+    from iaso.trace import record_links
+
+    folder = state_dir(Path(core.root)).name
+    try:
+        # by its time, since an archive drops its name; the first commit that had it, since taking
+        # it out and adding it again proves nothing
+        saved = _git(core, "log", "--ignore-missing", "HEAD", "MERGE_HEAD",
+                     "--diff-filter=A", "--format=%H", "--",
+                     f"{folder}/log/approval/{re.sub('[-:]', '', entry.at)[:15]}*").split()[-1:]
+        found = _git(core, "grep", "-l", f"^id: {record_id}$", *saved, "--",
+                     f"{folder}/*.md").split() if saved else []
+        return [link for path in found
+                for link in record_links(parse_record(_git(core, "show", path), path))]
+    except (GitError, OSError, RecordError):
+        return []
+
+
 def _set_confirmed(core: Any, members: Sequence[str]) -> bool:
     """Whether a valid approval, not revoked since, pins every member's current hash (an
-    approval a renumber carried pins the renumbered member: R17)."""
-    from iaso.confirm import checked, pinned_through_renumbers
+    approval a renumber carried pins the renumbered member: R17) and notes each link to another
+    record it has now."""
+    from iaso.confirm import added_links, checked, pinned_through_renumbers
 
     index = core.index()
     want = {m: index[m].hash for m in members if m in index}
@@ -228,7 +274,9 @@ def _set_confirmed(core: Any, members: Sequence[str]) -> bool:
     for entry, problem, items in pinned_through_renumbers(core, pairs):
         if problem is not None:
             continue
-        pinned = {str(r.get("id")): str(r.get("hash")) for r in items}
+        pinned = {str(r.get("id")): str(r.get("hash")) for r in items
+                  if entry.kind != "approval" or not (r.get("id") in want and added_links(
+                      core, index[str(r["id"])], r))}
         if entry.kind == "approval" and all(pinned.get(m) == h for m, h in want.items()):
             confirmed = True
         elif entry.kind == "revocation" and any(pinned.get(m) == h for m, h in want.items()):
@@ -365,6 +413,7 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
     changes and trailers, the commits it brought (their proofs) and the log entries it
     changed; when every commit of the range landed that way, full verification is not
     pending: nothing pushed awaits the suite."""
+    from iaso import unread
     from iaso.boundary.fidelity import decider_scores, fidelity_rows, repinned_unjudged
     from iaso.boundary.fullrun import full_run, record_merge_evidence
     from iaso.boundary.gates import claims_gate, link_rows, stale_fix
@@ -426,7 +475,8 @@ def merge_report(core: Any, base: str, *, run_full: bool = True,
 
     problems, base_digests = log_integrity(
         core, base, only=None if coverage is None else set(paths))
-    integrity = list(problems) + _validation_errors(core)
+    integrity = list(problems) + _validation_errors(core) + [
+        f"{VALIDATE_HOLD}{line}" for line in unread.added(core, fork, paths)]
     loose = [f"{UNTRACED_HOLD}{p}: no requirement owns it and no intent loop closed "
              "this branch; record a requirement linked implemented_by it"
              for p in untraced] if (into_default or preview) and _untraced_holds(

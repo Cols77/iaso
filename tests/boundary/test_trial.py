@@ -56,6 +56,7 @@ from iaso.capture import proof
 from iaso.capture.capture import capture
 from iaso.contracts import Target
 from iaso.hosts.claude_code import pretool
+from iaso.trace import record_links
 
 pytestmark = pytest.mark.sr("SR-706", "SR-707")
 RULES = {"links": "turn.links", "stages": "guard.stage", "wording": "ask.version",
@@ -675,7 +676,7 @@ def _judged(root: Path, record_id: str, verdict: str = "supported", *beyond: str
         core.log_append("events", "verdict", {
             "id": record_id, "hash": core.index()[record_id].hash, "verdict": verdict,
             "beyond": list(beyond), "contradicts": ["x"] if verdict == "contradicts" else [],
-            "session": "s1"})
+            "links": record_links(core.index()[record_id]), "session": "s1"})
 
 
 def _ask(root: Path) -> tuple[Any, str]:
@@ -777,6 +778,29 @@ def test_the_one_question_leaves_out_what_a_yes_must_not_settle(
                        ("Two versions", "choice between two versions")):
         assert f"- {title} [" not in text
         assert any(f'"{title}"' in line and why in line for line in said.splitlines()), title
+
+
+@pytest.mark.sr("SR-747")
+def test_a_yes_covers_what_the_question_said_of_other_records(
+        base, running, hook_input) -> None:  # noqa: F811
+    from iaso.contracts import Target
+
+    root, _ = base
+    ids = _waiting(root, "Newer")
+    _judged(root, ids[0])
+    before, _said = _ask(root)
+    assert "Newer" in before["questions"][0]["question"]
+    open_core(root).add_link(ids[0], "supersedes", Target(record="SR-002"))
+    _reply(root, hook_input, before)        # an attempt: the link came after the question
+    assert open_core(root).status(ids)[ids[0]].confirmation == "proposed"
+    asked, said = _ask(root)
+    assert asked is None and "the judge reads 1 of them first" in said
+    _judged(root, ids[0])
+    asked, _said = _ask(root)
+    title = open_core(root).index()["SR-002"].title
+    assert f"]: replaces {title}\n" in asked["questions"][0]["question"]
+    assert ids[0] in _reply(root, hook_input, asked)
+    assert open_core(root).status(ids)[ids[0]].confirmation == "confirmed"
 
 
 def test_a_requirement_with_only_an_unsaid_safeguard_is_listed_with_its_gap(

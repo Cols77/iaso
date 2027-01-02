@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from iaso.contracts import LogEntry
 from iaso.normalize import sha256_bytes, sha256_text
-from iaso.trace import owning_ends
+from iaso.trace import owning_ends, record_links
 
 if TYPE_CHECKING:
     from iaso.api import Core
@@ -260,7 +260,9 @@ def _records(core: Core, ids: Iterable[str]) -> list[dict[str, Any]]:
         if record is None:
             raise ApprovalError(f"no record {record_id}")
         if all(r["id"] != record_id for r in out):
-            item: dict[str, Any] = {"id": record_id, "hash": record.hash}
+            # the links to other records are not in the hash: one added later is not approved
+            item: dict[str, Any] = {"id": record_id, "hash": record.hash,
+                                    "links": record_links(record)}
             ends = owning_ends(record)
             if ends:  # what the requirement owns as approved: the merge boundary asks
                 item["ends"] = ends  # again for an end added later (a widened requirement)
