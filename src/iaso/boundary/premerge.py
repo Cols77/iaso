@@ -1784,6 +1784,10 @@ def owner_lines(report: Any) -> list[str]:
                           *_capped(proofs)])]
 
 
+MAIN_ONLY = ("failing_tests", "verify_lines", "failing", "unverified", "regressions", "proofs",
+             "questions", "unapproved_sets")     # DEC-271: listed elsewhere, held in main only
+
+
 def hold_lines(report: Any, into: str) -> list[str]:
     """The questions, failing tests and unproven deliveries that hold a merge (SR-260 EX-28,
     EX-30), by title (a premerge or a merge-check report); a question also in its own words,
@@ -1851,6 +1855,37 @@ def _capped(rows: Sequence[str]) -> list[str]:
     return out
 
 
+def holding_line(report: Any) -> list[str]:
+    """What holds (a premerge or a merge-check report), in one line: each check with its first
+    row. Above it stand what holds nothing and what each section asks for."""
+    from iaso import levels
+    from iaso.let_through import HOLDS, _said
+
+    if not report.exit:
+        return []
+    main = report.into_default
+    integrity = getattr(report, "integrity", None)      # a merge-check report: untraced is there
+    rows: dict[str, list[str]] = {"": list(map(_said, integrity or ()))}
+    for name, check in HOLDS.items():
+        found = list(getattr(report, name, ()) or ())
+        if name == "outside":
+            found = [p for p in found if main and _record_file(p)]
+        if name in MAIN_ONLY and not main or name == "untraced" and integrity is not None:
+            found = []
+        rows.setdefault(levels.CHECKS[check], []).extend(filter(None, map(_said, found)))
+    for what, name in (("two records with one ID", "collisions"),
+                        ("two records with one ID", "id_collisions"),
+                        ("record files git left unmerged", "unmerged"),
+                        ("records iaso cannot read", "unreadable"),
+                        ("files left out of the commit", "unstaged"),
+                        ("a conflict settled just now", "settled")):
+        rows[what] = [*rows.get(what, ()), *map(_said, getattr(report, name, ()) or ())]
+    said = [(f"{what}: " if what else "") + found[0]
+            + (f" and {len(found) - 1} more" if len(found) > 1 else "")
+            for what, found in rows.items() if found]
+    return [f"iaso: what holds it: {'; '.join(said)}"] if said else []
+
+
 def render(report: PremergeReport) -> list[str]:
     """The owner's lines: each holding section with its plain-word pointer, then
     ``MERGE_HELD`` when the merge is held."""
@@ -1906,6 +1941,7 @@ def render(report: PremergeReport) -> list[str]:
     if holding:
         out.append(owner_text.PREMERGE_OUTSIDE_HEADER)
         out.extend(_capped([owner_text.PREMERGE_OUTSIDE.format(path=path) for path in holding]))
+    out.extend(holding_line(report))    # with the next one the end: who reads only that, has it
     if report.exit and report.operation == "fast-forward":
         out.append(owner_text.FF_UNDONE.format(merging=report.merging, into=report.into))
     elif report.exit:

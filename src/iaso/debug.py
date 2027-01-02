@@ -853,10 +853,10 @@ def _list(root: Path | str, as_json: bool) -> int:
 
         emit({"cases": found, "open": still, "resolved": resolved}, True)
         return 0
-    print(f"iaso: debug: {len(found)} cases, {still} open, {resolved} resolved"
-          + ("; iaso debug run reruns the open ones" if still else ""))
     for c in found:
         print(f"  {c['case']}: {c['state']}: {c['what']} (filed by {c['filed_by']})")
+    print(f"iaso: debug: {len(found)} cases, {still} open, {resolved} resolved"
+          + ("; iaso debug run reruns the open ones" if still else ""))
     return 0
 
 
@@ -1141,10 +1141,10 @@ def run(command: str, argv: list[str]) -> int:
     if args.as_json:
         emit({"cases": found, "resolved": resolved}, True)
     else:
-        print(LINE.format(n=len(found), resolved=resolved, open=len(found) - resolved))
         for c in found:
             by = f" (filed by {c['filed_by']})" if c.get("filed_by") else ""
             print(f"  {c['case']}: {c['state']}: {c['what']}{by}")
+        print(LINE.format(n=len(found), resolved=resolved, open=len(found) - resolved))
     return 1 if resolved < len(found) else 0
 
 
