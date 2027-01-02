@@ -23,6 +23,7 @@ from verify_helpers import commit_all, write
 from iaso import cli, log
 from iaso.api import open_core
 from iaso.hosts.claude_code import prompt, question_answer
+from iaso.understand.judge import question_key
 from iaso.verify.policy import RUN, WAIVE
 
 raised = ask.raised
@@ -65,37 +66,50 @@ def test_attempt_an_old_pick_does_not_approve_the_decision_as_it_was_changed(
 
 
 @pytest.mark.sr("SR-259", "SR-744")
+@pytest.mark.parametrize("how", ["text below", "rationale", "question"])
 def test_attempt_what_the_question_does_not_show_is_not_approved_with_it(
-        raised: tuple[Path, Path, Any]) -> None:
+        raised: tuple[Path, Path, Any], how: str) -> None:
+    """Changed before iaso is asked for the question, or once the owner has it: refused."""
     _other, mine, dec = raised
-    _edit(mine, dec.id, "The customer list is uploaded too.")
     [q] = ask._asked(mine)["questions"]
-    assert "customer list" not in json.dumps(q)
+    path = mine / ".iaso/decisions" / f"{dec.id}.md"
+    before = path.read_text("utf-8")
+    if how == "text below":
+        _edit(mine, dec.id, "The customer list is uploaded too.")
+    else:
+        lines = before.splitlines(keepends=True)
+        start = next(n for n, line in enumerate(lines) if line.startswith(f"{how}:"))
+        end = next(n for n, line in enumerate(lines[start + 1:], start + 1)
+                   if not line.startswith(" "))
+        new = "The customer list is uploaded too."
+        path.write_text("".join([*lines[:start], f"{how}: {new}\n", *lines[end:]]),
+                        encoding="utf-8")
+        q = {**q, "question": new} if how == "question" else q
+    filed_at, filed = _filed(mine)
+    filed[0].update(hash=open_core(mine).index()[dec.id].hash, key=question_key(q["question"]))
+    filed_at.write_text(json.dumps(filed), encoding="utf-8")
+    assert f"says more than its question shows the owner ({'the ' * (how == 'text below')}{how}" \
+        in ask._owner_picks(mine, q, PICK)
+    assert ask._state(mine, dec.id)[1] == "proposed"
+    code, _out, err = ask._run(mine, "conflict", "ask", "SR-005")
+    assert code != 0 and "says more than" in err
+    path.write_text(before, encoding="utf-8")       # put back: it is asked, and counts
+    [q] = ask._asked(mine)["questions"]
     ask._owner_picks(mine, q, PICK)
     assert ask._state(mine, dec.id) == (PICK, "confirmed")
-    now = open_core(mine).index()[dec.id]
-    assert "customer list" not in Path(mine, now.path).read_text("utf-8")  # no more than shown
-    assert now.fields["question"] == q["question"]
 
 
 @pytest.mark.sr("SR-259", "SR-744")
-@pytest.mark.parametrize("how", ["another question", "the other side", "a preview"])
+@pytest.mark.parametrize("how", ["the other side", "a preview"])
 def test_attempt_a_filed_question_that_says_something_else_settles_nothing(
         raised: tuple[Path, Path, Any], how: str) -> None:
     _other, mine, dec = raised
-    if how == "another question":
-        path = mine / ".iaso/decisions" / f"{dec.id}.md"
-        lines = path.read_text("utf-8").splitlines(keepends=True)
-        start = next(n for n, line in enumerate(lines) if line.startswith("question:"))
-        end = next(n for n, line in enumerate(lines) if line.startswith("chosen:"))
-        path.write_text("".join([*lines[:start], "question: Which colour for the button?\n",
-                                 *lines[end:]]), encoding="utf-8")
     [q] = ask._asked(mine)["questions"]
     path, filed = _filed(mine)
     if how == "the other side":
         filed[0]["takes"] = {PICK: "feat-y", "feat-y's version": "feat-x"}
         path.write_text(json.dumps(filed), encoding="utf-8")
-    if how == "a preview":
+    else:
         q = copy.deepcopy(q)
         q["options"][0]["preview"] = "Only the tests are run again."
     assert "nothing was recorded" in ask._owner_picks(mine, q, PICK)
@@ -107,7 +121,6 @@ def test_attempt_a_filed_question_that_says_something_else_settles_nothing(
 def test_attempt_a_waiver_covers_only_the_change_it_was_asked_about(
         confirmed: tuple[Path, str], hook_input: Any, monkeypatch: pytest.MonkeyPatch,
         how: str) -> None:
-    from iaso.understand.judge import question_key
     from iaso.verify.policy import merged_digests, range_digest
 
     root, base = confirmed

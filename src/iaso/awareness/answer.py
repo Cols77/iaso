@@ -146,6 +146,12 @@ _QUESTION = re.compile(r'Branch (?P<branch>.+?) says "(?P<theirs>.*)"; this requ
                        r'"(?P<ours>.*)": which one, or both\?$', re.DOTALL)
 
 
+# the question of an edit that was refused because another branch holds the record
+# (``edit_conflict._question``)
+_EDIT_QUESTION = re.compile(r'Which version of ".+" should we keep\? (?P<here>\S+) proposes ".*"\. '
+                            r'(?P<branch>\S+) proposes ".*"\.', re.DOTALL)
+
+
 def _asked_texts(fields: Mapping[str, Any], raised_on: str, other: str) -> dict[str, str]:
     """Each branch's words as the decision asked them (``owner_text.EARLY_QUESTION``: the
     other branch's version, then the raising request's), for a decision written before it
@@ -414,7 +420,7 @@ def record_answer(core: Any, early: Early, key: str, *, by: str, quote: str | No
                   note: str = "", answer: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Write the owner's choice into the decision and pin it with one approval. ``answer``
     (``by="owner-answer"``): the logged question-tool answer it cites (``confirm``)."""
-    from iaso.capture.records import repin_own_source
+    from iaso.capture.records import rewrite
     from iaso.normalize import sha256_text
 
     current = _current(core)
@@ -429,15 +435,7 @@ def record_answer(core: Any, early: Early, key: str, *, by: str, quote: str | No
         block["texts"] = dict(early.texts)
     if early.differ:
         block["differ"] = dict(early.differ)
-    # only what the question showed: nothing else in the file is approved with it
-    title = index[early.record].title if early.record in index else ""
-    core.write_record("decision", {
-        "title": f"{early.record} {title}: which version holds",
-        "question": str(record.fields.get("question") or ""), "chosen": chosen,
-        "alternatives": alternatives, "matters": True,
-        "rationale": "The owner chose between the two versions in the question.",
-        FIELD: block}, "", record_id=early.dec)
-    repin_own_source(core, early.dec)
+    rewrite(core, record, {"chosen": chosen, "alternatives": alternatives, FIELD: block})
     from iaso.approvals import approval_items
 
     payload: dict[str, Any] = {
@@ -487,6 +485,9 @@ def _stated(core: Any, prompt_at: str) -> Mapping[str, Any]:
 EARLY_NOT_APPLIED = ('iaso: {dec}: the owner\'s answer "{answer}" is not one of the question\'s '
                      "options, or the conflict changed since it was asked: nothing was recorded; "
                      "ask it again as `iaso conflict ask {dec}` prints it")
+EARLY_HOLDS_MORE = ("iaso: {dec} says more than its question shows the owner ({more}): a pick "
+                    "would approve it unread, so nothing was recorded. Put {dec} back to what iaso "
+                    "wrote, then ask again with `iaso conflict ask {dec}`")
 EARLY_UNBACKED = ("iaso: refused: {dec} asks the owner which version of {id} holds; only their "
                   "answer settles it: ask it as `iaso conflict ask {dec}` prints it, through the "
                   "question tool; choose nothing yourself")
@@ -617,6 +618,8 @@ def ask(core: Any, ref: str, session: str) -> dict[str, Any]:
         if _settled(core, early.dec):
             raise AnswerError(answer_line(core, early, early.chosen_key or BOTH))
     record = core.index()[early.dec]
+    if more := _unshown(core, record, early):
+        raise AnswerError(EARLY_HOLDS_MORE.format(dec=early.dec, more=more))
     question = " ".join(str(record.fields.get("question") or "").split())
     sides = [early.other, early.raised_on, BOTH]
     options = filed_options(early)
@@ -679,6 +682,10 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
             where = where or (core if Path(root) == Path(core.root) else open_core(root))
             record = where.index().get(dec)
             early = early_of(record)
+            more = _unshown(where, record, early) if early is not None else ""
+            if more:
+                lines.append(EARLY_HOLDS_MORE.format(dec=dec, more=more))
+                continue
             if early is None or not _asks(record, early, entry, str(take)) \
                     or _used(where, dec, digests[n] if n < len(digests) else "") \
                     or (record.hash != hit.get("hash")
@@ -705,12 +712,39 @@ def _asks(record: Any, early: Early, entry: Mapping[str, Any], take: str) -> boo
     The filed question says what to ask; an agent can write it, so it settles none of this."""
     from iaso.understand.judge import question_key
 
-    question = " ".join(str(record.fields.get("question") or "").split())
-    asked = _QUESTION.fullmatch(question)
-    return bool(asked and asked["branch"] == early.other and not entry.get("preview")
+    question = str(record.fields.get("question") or "")
+    return bool(not entry.get("preview")
                 and question_key(str(entry.get("question") or "")) == question_key(question)
                 and _shown_as(entry.get("options"), _shown(filed_options(early)))
                 and take in (*early.branches, BOTH) and option(take) == entry.get("answer"))
+
+
+def _unshown(core: Any, record: Any, early: Early) -> str:
+    """What the decision holds that is not iaso's: a question in other words, or a part its
+    question does not show and a pick would approve unread. The parts' names, or "".
+    shortcut: ``early.texts`` past the clip the options show is not compared; compare it with the
+    two versions once an agent acts on those words and not on the version picked."""
+    from iaso.awareness.early import raised_as
+    from iaso.capture.records import title_or
+
+    target = core.index().get(early.record)
+    own = raised_as(early.record, target.title if target is not None else "", early.other)
+    # a decision raised by a refused edit holds the pick as its quote, and its question as title
+    edit = {"title": record.fields.get("question"), "rationale": None,
+            "quote": record.fields.get("chosen")}
+    own = {**own, "title": title_or(own["title"], "")}
+    said = {k: " ".join(str(v).split()) for k, v in record.fields.items() if v}
+    known = {"id", "question", "chosen", "alternatives", "matters", FIELD}
+    parts = {k: v for k, v in said.items() if k not in known}
+    for shape in (own, edit):
+        odd = [k for k, v in parts.items() if v != " ".join(str(shape.get(k) or "").split())]
+        if not odd:
+            break
+    question = " ".join(str(record.fields.get("question") or "").split())
+    asked = _QUESTION.fullmatch(question) or _EDIT_QUESTION.fullmatch(question)
+    if not asked or asked["branch"] != early.other:
+        odd.append("question")
+    return ", ".join([*odd, *(["the text below"] if record.body.strip() else [])])
 
 
 def _used(core: Any, dec: str, digest: str) -> bool:
