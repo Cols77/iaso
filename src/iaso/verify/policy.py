@@ -172,6 +172,24 @@ RUN = "Run the full suite now"
 WAIVER_QUESTIONS_FILE = "waiver_questions.json"
 
 
+WAIVER_OPTIONS = [
+    {"label": RUN, "description": "the merge waits until a full run passes"},
+    {"label": WAIVE, "description": "the merge goes ahead without the full run; any later edit "
+     "brings this question back"}]
+
+
+def waiver_question(core: Any, digest: Any, also: Any) -> str:
+    """The run-or-waive question about the change with these digests, which its code stands for:
+    a waiver covers what the owner was shown, never what the file the agent can write says."""
+    from iaso.normalize import canonical_json, sha256_bytes
+    from iaso.verify import open_verify
+
+    reasons = ", ".join(open_verify(core).full_pending().reasons) or "the full run is pending"
+    code = sha256_bytes(canonical_json([digest, *also])).removeprefix("sha256:")[:12]
+    return (f"The full test suite has not run on this change ({reasons}). Run it now, or waive "
+            f"it for this exact change [{code}]?")
+
+
 def ask_waiver(core: Any, base: str, session: str) -> dict[str, Any]:
     """File the owner's run-or-waive question for the change from the merge base of ``base``
     as a pending ``{key, diff_digest}`` in the session's ``waiver_questions.json`` and return
@@ -181,31 +199,24 @@ def ask_waiver(core: Any, base: str, session: str) -> dict[str, Any]:
 
     from iaso.understand import files
     from iaso.understand.judge import question_key
-    from iaso.verify import open_verify
 
     fork = subprocess.run(["git", "merge-base", base, "HEAD"], cwd=core.root,
                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if fork.returncode != 0:
         raise ValueError(f"cannot find the merge base of {base} and HEAD")
     digest = range_digest(core.root, fork.stdout.strip())
-    reasons = ", ".join(open_verify(core).full_pending().reasons) or "the full run is pending"
-    question = (f"The full test suite has not run on this change ({reasons}). Run it now, "
-                "or waive it for this exact change?")
+    also = merged_digests(core.root, base)
+    question = waiver_question(core, digest, also)
     key = question_key(question)
     path = files.session_dir(core.root, session) / WAIVER_QUESTIONS_FILE
     raw = files.read_json(path)
     kept = [q for q in raw if isinstance(q, dict) and q.get("key") != key] \
         if isinstance(raw, list) else []
     files.write_json_atomic(path, [*kept, {"key": key, "diff_digest": digest,
-                                           "also": merged_digests(core.root, base)}])
-    from iaso.launcher import cli
-
+                                           "also": also}])
     return {"questions": [{
         "question": question, "header": "Full run", "multiSelect": False,
-        "options": [{"label": RUN, "description": "the merge waits until a full run passes "
-                     f"({cli()} merge-check --run runs it once)"},
-                    {"label": WAIVE, "description": "the merge goes ahead without the full "
-                     "run; any later edit brings this question back"}]}]}
+        "options": WAIVER_OPTIONS}]}
 
 
 def waive(core: Any, diff_digest: str, reason: str, also: Any = ()) -> Any:

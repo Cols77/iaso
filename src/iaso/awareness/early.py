@@ -911,6 +911,13 @@ def _entry(conflict: EarlyConflict, decision: Any) -> dict[str, Any]:
     return entry
 
 
+def raised_as(record: str, title: str, branch: str) -> dict[str, str]:
+    """What iaso writes in an early decision beside its question and its two versions."""
+    return {"title": f"{record} {title}: which version holds",
+            "rationale": f"Raised at capture (R17): branch {branch} has this requirement in "
+                         "flight; asked once for both."}
+
+
 def raise_conflicts(core: Any, conflicts: Sequence[EarlyConflict], *,
                     intent: str | None) -> list[dict[str, Any]]:
     """Record each conflict once as a proposed decision that matters (it decides the
@@ -946,11 +953,8 @@ def raise_conflicts(core: Any, conflicts: Sequence[EarlyConflict], *,
                                             me.branch: conflict.differ[1]}
         record = decide(core, question(conflict), mine,
                         [theirs, text.EARLY_BOTH], matters=True, decides=decides,
-                        derives_from=derives,
-                        rationale=(f"Raised at capture (R17): branch {conflict.branch} has "
-                                   f"this requirement in flight; asked once for both."),
-                        title=f"{conflict.record} {conflict.title}: which version holds",
-                        extra=extra)
+                        derives_from=derives, extra=extra,
+                        **raised_as(conflict.record, conflict.title, conflict.branch))
         index = core.index()
         entries.append(_entry(conflict, record))
     return entries
