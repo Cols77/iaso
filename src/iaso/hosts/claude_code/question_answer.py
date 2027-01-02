@@ -209,12 +209,12 @@ def _read_short(entry: dict, found: dict | None) -> bool:
 def _keep(ctx: HookContext, entries: list[dict], questions: list) -> None:
     """Case hook-question-answer-e98405d1: the answers wait in the owner store until they are
     logged (``_settled``); a cut or an error says so, to the owner and the agent."""
-    from iaso import ownerstore
+    from iaso import hostrecord, ownerstore
 
     try:
         path = ownerstore.keep_answer(ctx.root, {
             "root": str(ctx.root), "session": ctx.session_id, "entries": entries,
-            "questions": questions})
+            "questions": questions, "event": hostrecord.EVENT})
     except OSError as exc:
         log_error(ctx.root, ctx.name, f"the answer could not be kept before logging it: {exc}")
         return
@@ -241,7 +241,7 @@ def finish_kept(ctx: HookContext) -> list[str]:
     copy. Only the prompt and question-answer hooks call it: what is logged is the owner's
     word (SR-537). Returns the lines for this session's agent; another's wait for its next
     message (``agent_notes.json``). One that fails stays kept for the next hook."""
-    from iaso import ownerstore
+    from iaso import hostrecord, ownerstore
     from iaso.hosts.claude_code.stop import queue_notes
     from iaso.paths import holds_records
 
@@ -273,7 +273,8 @@ def finish_kept(ctx: HookContext) -> list[str]:
         ctx.keep([*before, owner_text.ANSWER_KEPT])
         limit = min(KEPT_S, time_left_s(ctx)) if tries < KEPT_TRIES - 1 else 0.0
         try:
-            lines = _process(own, entries, limit, given)
+            with hostrecord.heard(held.get("event")):
+                lines = _process(own, entries, limit, given)
         except Exception:  # noqa: BLE001 - it stays kept, and this hook's own work goes on
             import traceback
 

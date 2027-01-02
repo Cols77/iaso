@@ -838,7 +838,8 @@ def _checked(core: Any, base: str, heads: Sequence[tuple[str, str]], *,
                             untested_links=tuple(untested_links),
                             validate_errors=tuple(validate_errors), untraced=tuple(untraced),
                             owner_holds=tuple(owner),
-                            let_through=(*other_lines(core, paths),
+                            let_through=(*host_lines(root, base, tip or "HEAD"),
+                                         *other_lines(core, paths),
                                          *_unapproved_lines(core, base, paths, index)),
                             contradictions=tuple(contradictions),
                             contradiction_notes=tuple(contradiction_notes),
@@ -904,6 +905,11 @@ PROOF_WHAT = {
                        "the evaluator checks it again: iaso evaluate proof {record}"),
     "proof-confirmed": ("owner's yes to the proof", _ASK),
     "proof-sandbox-allowed": ("owner's yes to landing it unseen", _ASK + "-sandbox")}
+
+
+NOT_SAID = ("  {kind} entry {path} says it is the owner's, and {host}'s own record of that "
+            "conversation does not hold the answer or message it rests on, so a program may have "
+            "made it up; " + PUT_BACK + ", then ask the owner again")
 
 
 OWNER_GONE = ("is the owner's, and this takes it away, so an earlier word of theirs could count "
@@ -985,7 +991,7 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
     at the landing, or at the first push, so it holds none (EX-4). An approval of the judge's
     needs its receipt too (SR-710): a script can log the answer it cites as well. So does what
     settles a proof (``ownerstore.proves``, SR-721): the evaluator's yes and the owner's."""
-    from iaso import ownerstore, signing
+    from iaso import hostrecord, ownerstore, signing
 
     root = Path(root)
     out: dict[str, str] = {}
@@ -1021,6 +1027,9 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
                                           again=again.format(record=record))
             if signer := signing.signer(signing.beside(root, path.removeprefix(".iaso/log/"), tip)):
                 out[path] += SIGNED_BY.format(signer=signer)
+        elif entry and _host_doubts(root, entry):      # SR-745
+            out[path] = NOT_SAID.format(kind=entry.get("kind"), path=path, host=hostrecord.CLAUDE,
+                                        base=_against(base))
     for start in (base,) if starts is None else starts:
         for path, _, before, entry in _changed_entries(root, start, tip, "MTD"):
             if not path:
@@ -1134,6 +1143,31 @@ def owner_holds(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str] 
     return out
 
 
+def _host_doubts(root: Path, entry: Mapping[str, Any]) -> bool:
+    """The host's own record lacks the answer or message this entry rests on, where that holds."""
+    from iaso import hostrecord
+
+    state, host = hostrecord.doubt(root, entry)
+    return state == hostrecord.MISSING and host in hostrecord.HOLDS
+
+
+def host_lines(root: Path, base: str, tip: str) -> list[str]:
+    """SR-745: the new entries of the owner's that count and that no host's record confirms: there
+    is none to look in, or it is one whose real clicks nobody has seen in it yet."""
+    from iaso import hostrecord
+
+    out = []
+    for path, _, _, entry in _changed_entries(root, base, tip, "AMT"):
+        if path and entry and entry is not _UNREAD and not _host_doubts(root, entry):
+            state, host = hostrecord.doubt(root, entry)
+            if state:
+                out.append(f"  {entry.get('kind')} entry {path} counts as the owner's: " + (
+                    f"{host}'s own record of the conversation does not show it, which is only a "
+                    "hint there" if state == hostrecord.MISSING else
+                    "no record of that conversation was there to confirm it"))
+    return out
+
+
 def put_back(root: Path, base: str = "") -> int:
     """SR-539 EX-25 to EX-27: ``merge-check --put-back``. Every entry ``owner_entries`` holds on
     this work branch is set back to what the branch started from (its merge base with ``base``,
@@ -1177,7 +1211,7 @@ def put_back(root: Path, base: str = "") -> int:
         entry = there.get((tree, path)) or {}
         blob = (_git(root, "rev-parse", "-q", "--verify", f"{tree}:{path}") or "").strip()
         if blob and blob not in started and _owners_word(entry) \
-                and ownerstore.recorded(root, entry):
+                and ownerstore.recorded(root, entry) and not _host_doubts(root, entry):
             stops.append(f"  {path} is really the owner's, and is only on this branch")
         elif set(git(root, "log", "--full-history", "--format=%ae", f"{fork}..HEAD", "--",
                      path).split()) - {me}:

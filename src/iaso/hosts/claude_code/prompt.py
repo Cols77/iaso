@@ -95,15 +95,17 @@ def log_prompt(ctx: HookContext, text: str, origin: str = "") -> str:
     digest = "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
     marked, from_name = prompt_origin(text)   # SR-168: as the host marked it
     origin = origin or marked
-    _append_jsonl(ctx.session_dir / "prompts.jsonl",
-                  {"digest": digest, "session": ctx.session_id, "at": _utc_now(),
-                   # R13 Q4: "hook" only from a host's prompt hook; `iaso turn start`
-                   # (the agent records the message itself) passes via "turn"
-                   "text": text, "via": str(ctx.extra.get("via") or "hook"),
-                   # which host's hook logged it: a hook-logged prompt from a host proves
-                   # that host's prompt hook runs (approvals.host_logs_prompts)
-                   "host": str(ctx.extra.get("host") or "claude-code"), "origin": origin,
-                   **({"from_name": from_name} if from_name else {})})
+    from iaso import messagelog
+
+    messagelog.append(ctx.root, ctx.session_dir / "prompts.jsonl", {
+        "digest": digest, "session": ctx.session_id, "at": _utc_now(),
+        # R13 Q4: "hook" only from a host's prompt hook; `iaso turn start`
+        # (the agent records the message itself) passes via "turn"
+        "text": text, "via": str(ctx.extra.get("via") or "hook"),
+        # which host's hook logged it: a hook-logged prompt from a host proves
+        # that host's prompt hook runs (approvals.host_logs_prompts)
+        "host": str(ctx.extra.get("host") or "claude-code"), "origin": origin,
+        **({"from_name": from_name} if from_name else {})})
     turn_path = ctx.session_dir / ctx.session_id / "turn.json"
     if origin not in ("owner", "iaso"):   # a peer's message starts no turn of the owner's ...
         turn = read_json(turn_path)
@@ -605,6 +607,9 @@ def _handle(ctx: HookContext, *, verify: Any = LAZY, backend: Any = LAZY) -> Hoo
     trace = untraced_line(emitter, untraced_queued(ctx, core), core)
     tail = [line for line in (trace, stage_line(ctx), stale_before_line(ctx)) if line]
     tail += agent_notes(ctx)
+    from iaso import messagelog
+
+    tail += [Line(line) for line in messagelog.not_theirs(core.paths)]      # SR-745
     # oneshot: escalation_lines advanced the queue offset past them already
     queued = [Line(line, oneshot=True) for line in escalations]
     ctx.keep([*understood, *emitter.add([*queued, *tail], commit=False)])
