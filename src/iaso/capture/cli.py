@@ -133,6 +133,7 @@ def _judge(core: Any, record_id: str, prompt: str | None = None) -> None:
 
 
 def cmd_new(command: str, argv: list[str]) -> int:
+    from iaso.capture.capture import UNCHECKED_NOTE, quoted_request
     from iaso.capture.records import KINDS, intent_fields, new_record, short_title
 
     parser = _parser(command, "Write one record with the next ID, proposed.")
@@ -152,18 +153,19 @@ def cmd_new(command: str, argv: list[str]) -> int:
 
     def act() -> int:
         fields: dict[str, Any] = {"title": short_title(args.title)}
+        prompt = None
         if args.kind == "intent":
-            fields = intent_fields(args.quote or "", args.readback or "", title=args.title)
+            prompt = quoted_request(core, None, args.quote)
+            fields = intent_fields(args.quote or "", args.readback or "", title=args.title,
+                                   prompt=prompt)
         for key in ("statement", "feature", "description", "question", "chosen"):
             value = getattr(args, key)
             if value is not None:
                 fields[key] = value
         record = new_record(core, args.kind, fields, args.body, derives_from=args.derives)
-        _judge(core, record.id)
+        _judge(core, record.id, prompt)
         lines = [f"iaso: {record.id} proposed ({record.path})"]
-        if args.kind == "intent":  # no --prompt here: the quote is never checked
-            from iaso.capture.capture import UNCHECKED_NOTE
-
+        if args.kind == "intent" and prompt is None:    # no --prompt here
             lines.append("iaso: " + UNCHECKED_NOTE.replace("give --prompt", "use iaso "
                                                             "intent --prompt"))
         emit({"id": record.id, "path": record.path, "hash": record.hash} if args.as_json
@@ -191,11 +193,10 @@ def cmd_intent(command: str, argv: list[str]) -> int:
     core = _core(args)
 
     def act() -> int:
-        from iaso.capture.capture import UNCHECKED_NOTE, check_quote
+        from iaso.capture.capture import UNCHECKED_NOTE, quoted_request
         from iaso.capture.records import ANSWER_NEEDS_QUESTION, is_short_answer
 
-        prompt = (str(check_quote(core, args.prompt, args.quote)["digest"]) if args.prompt
-                  else None)
+        prompt = quoted_request(core, args.prompt, args.quote, args.question)
         record = write_intent(core, args.quote, args.readback, will=args.will,
                               wont=args.wont, assumptions=args.assumptions, title=args.title,
                               prompt=prompt, question=args.question)
@@ -227,11 +228,9 @@ def cmd_example(command: str, argv: list[str]) -> int:
     core = _core(args)
 
     def act() -> int:
-        from iaso.capture.capture import UNCHECKED_NOTE, check_quote
+        from iaso.capture.capture import UNCHECKED_NOTE, quoted_request
 
-        prompt = None
-        if args.prompt and args.quote:
-            prompt = str(check_quote(core, args.prompt, args.quote)["digest"])
+        prompt = quoted_request(core, args.prompt, args.quote)
         was = core.status([args.sr]).get(args.sr)
         record, example_id = add_example(core, args.sr, args.given, args.when, args.then,
                                          args.quote, prompt)
