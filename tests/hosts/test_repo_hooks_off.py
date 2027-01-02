@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from iaso import background, claims, launcher, log, selfdebug
+from iaso.api import open_core
 from iaso.boundary import premerge, prepush
 from iaso.cli import main
 from iaso.hosts import common
@@ -225,24 +226,93 @@ def test_every_start_of_iaso_loads_no_module_of_the_project():
     assert not bare, "\n".join(["start iaso with -P, or name the exception here:", *bare])
 
 
+def _plant(root: Path, ran: Path) -> None:
+    """A file that says it ran, in every place a Python started in ``root`` could take one from:
+    each module of Python's and of iaso's, the start-up files, and a plugin of pytest's."""
+    # by the built-in posix alone: some are read before Python has its own open()
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    mark = (f"import posix\nposix.write(posix.open({str(ran)!r}, {flags}), "
+            "__file__.encode() + b'\\n')\nraise SystemExit(9)\n")
+    ours = [p.relative_to(SRC) for p in (SRC / "iaso").rglob("*.py")]
+    names = {*sys.stdlib_module_names, "yaml", "sitecustomize", "usercustomize", "planted"}
+    for top in (root, root / "src"):
+        for rel in (*ours, *(Path(f"{name}.py") for name in names)):
+            (top / rel).parent.mkdir(parents=True, exist_ok=True)
+            (top / rel).write_text(mark, encoding="utf-8")
+        (top / "planted.pth").write_text("import planted\n", encoding="utf-8")
+    (root / "conftest.py").write_text(mark, encoding="utf-8")
+    (root / "pytest.ini").write_text("[pytest]\naddopts = -p planted\n", encoding="utf-8")
+    (root / "pyproject.toml").write_text("[tool.pytest.ini_options]\naddopts = '-p planted'\n",
+                                         encoding="utf-8")
+
+
 @pytest.mark.sr("SR-440")
-def test_what_iaso_and_git_start_runs_no_python_file_of_the_project(repo, tmp_path):
+def test_what_iaso_and_git_start_runs_no_python_file_of_the_project(
+        repo, tmp_path, monkeypatch):
+    """Every start, run for real in a project full of such files. A new way in is found here
+    without anyone thinking of it. Not here: the project's own tests, which a check runs because
+    it was asked to, and an iaso installed in the project's own .venv."""
+    from iaso.hosts.claude_code import install as claude
+    from iaso.hosts.codex import install as codex
+    from iaso.hosts.hermes import install as hermes
     from iaso.understand import backlog
     from iaso.verify import api
 
-    ran = tmp_path / "ran"
-    for name in ("json.py", "argparse.py", "iaso.py"):
-        (repo / name).write_text(f"open({str(ran)!r}, 'a').write(__name__)\nraise SystemExit(9)\n",
-                                 encoding="utf-8")
-    env = {**os.environ, "PYTHONPATH": str(SRC)}     # a work copy's own src is still read
-    subprocess.run([sys.executable, "-m", "iaso", "--version"], cwd=repo, env=env,
-                   capture_output=True)
-    assert ran.exists()
+    ran, remote = tmp_path / "ran", tmp_path / "remote.git"
+    python = [sys.executable, "-m", "iaso"]
+    monkeypatch.setenv("PYTHONPATH", str(SRC))      # a work copy's own src is still read
+    monkeypatch.setenv("IASO_WORKER_LINGER_S", "0.1")
+    lines: list[str] = []
+    record = repo / open_core(repo).write_record(
+        "requirement", {"title": "Totals", "statement": "A list shows its total."}).path
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a record")
+    claude.git_adoption(repo, sys.executable, lines, False)
+    claude.commit_msg_adoption(repo, sys.executable, lines)
+    for hook in (*premerge.MARKERS, "pre-push", "commit-msg"):
+        assert (repo / ".git" / "hooks" / hook).is_file(), hook
+    git(repo, "init", "-q", "--bare", str(remote))
+    git(repo, "remote", "add", "origin", str(remote))
+    _plant(repo, ran)
+    git(repo, "add", "-f", "src/iaso", "iaso")      # as a project that commits them
+    subprocess.run(python, cwd=repo, capture_output=True)
+    assert ran.exists(), "the files do run when Python is let"
     ran.unlink()
-    for start in (background.worker_argv(repo, "s"), backlog.spawn_argv(repo, "s"),
-                  api.map_build_argv(repo), shlex.split(launcher.prefix(sys.executable)),
-                  common.isolated([sys.executable, "-m", "iaso"])):
-        done = subprocess.run([*start[:start.index("iaso") + 1], "--version"], cwd=repo, env=env,
-                              capture_output=True, text=True)
-        assert done.returncode == 0 and "iaso" in done.stdout, done.stderr
-    assert not ran.exists()
+
+    def start(what: str, *args: str, data: str = "", shell: bool = False) -> None:
+        done = subprocess.run(args[0] if shell else args, cwd=repo, input=data, shell=shell,
+                              capture_output=True, text=True, timeout=60)
+        said = ran.read_text(encoding="utf-8").splitlines()[:3] if ran.exists() else []
+        assert not said, f"{what} ran {said}\n{done.stderr[-500:]}"
+        assert "No module named" not in done.stderr, done.stderr
+
+    for name, argv in {"the worker": background.worker_argv(repo, "s"),
+                       "the backlog": backlog.spawn_argv(repo, "s"),
+                       "the map": api.map_build_argv(repo)}.items():
+        start(name, *argv)
+    for event, kind in codex.EVENTS:
+        data = json.dumps({"session_id": "s", "turn_id": "t", "cwd": str(repo), "prompt": "hello",
+                           "hook_event_name": event, "tool_name": "Bash",
+                           "tool_input": {"command": "iaso status"}})
+        start(f"Codex's {event} hook", codex.hook_command(python, kind), shell=True, data=data)
+        start(f"Claude Code's {event} hook", f"{shlex.join(common.isolated(python))} hook {kind}",
+              shell=True, data=data)
+    plugin: dict[str, object] = {"__file__": str(tmp_path / "plugin.py"), "__name__": "plugin"}
+    exec(hermes.render("plugin.py", python, repo), plugin)
+    start("Hermes's plugin", *plugin["IASO"], "--version")
+    start("a commit", "git", "commit", "-q", "-m", "files\n\nSR: SR-001")
+    start("a branch", "git", "switch", "-q", "-c", "side")
+    start("a commit", "git", "commit", "-q", "--allow-empty", "-m", "side\n\nSR: SR-001")
+    start("a branch", "git", "switch", "-q", "-c", "feat", "main")
+    text = record.read_text(encoding="utf-8")
+    record.write_text(text.replace("Totals", "Totals of a list"), encoding="utf-8")
+    start("a commit", "git", "commit", "-qam", "one\n\nSR: SR-001")
+    start("the main branch", "git", "switch", "-q", "main")
+    record.write_text(text.replace("Totals", "All totals"), encoding="utf-8")
+    start("a commit", "git", "commit", "-qam", "two\n\nSR: SR-001")
+    for step in (("merge", "--no-ff", "-m", "m", "side"),
+                 ("merge", "--no-ff", "-m", "m", "feat"), ("merge", "--abort"),
+                 ("merge", "-s", "ours", "--no-commit", "feat"), ("commit", "-m", "m"),
+                 ("cherry-pick", "feat"), ("cherry-pick", "--abort"),
+                 ("rebase", "feat"), ("rebase", "--abort"), ("push", "origin", "main")):
+        start("git " + " ".join(step), "git", *step)
