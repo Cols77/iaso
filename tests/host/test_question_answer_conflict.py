@@ -50,6 +50,7 @@ def test_an_unrelated_question_leaves_the_conflict_open(repo: Path, hook_input) 
     assert len(conflicts.open_conflicts(open_core(repo))) == 1
 
 
+@pytest.mark.sr("SR-744")
 @pytest.mark.parametrize("how", ["another question", "a preview"])
 def test_attempt_a_hand_written_question_file_settles_no_conflict(
         repo: Path, hook_input, how: str) -> None:

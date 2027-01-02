@@ -41,7 +41,7 @@ def _edit(root: Path, dec: str, body: str) -> None:
     path.write_text(path.read_text("utf-8").rstrip() + f"\n{body}\n", encoding="utf-8")
 
 
-@pytest.mark.sr("SR-259")
+@pytest.mark.sr("SR-259", "SR-744")
 def test_attempt_an_old_pick_does_not_approve_the_decision_as_it_was_changed(
         raised: tuple[Path, Path, Any], hook_input: Any,
         monkeypatch: pytest.MonkeyPatch) -> None:
@@ -64,7 +64,7 @@ def test_attempt_an_old_pick_does_not_approve_the_decision_as_it_was_changed(
     assert "your answer is recorded" not in out.getvalue()
 
 
-@pytest.mark.sr("SR-259")
+@pytest.mark.sr("SR-259", "SR-744")
 def test_attempt_what_the_question_does_not_show_is_not_approved_with_it(
         raised: tuple[Path, Path, Any]) -> None:
     _other, mine, dec = raised
@@ -78,7 +78,7 @@ def test_attempt_what_the_question_does_not_show_is_not_approved_with_it(
     assert now.fields["question"] == q["question"]
 
 
-@pytest.mark.sr("SR-259")
+@pytest.mark.sr("SR-259", "SR-744")
 @pytest.mark.parametrize("how", ["another question", "the other side", "a preview"])
 def test_attempt_a_filed_question_that_says_something_else_settles_nothing(
         raised: tuple[Path, Path, Any], how: str) -> None:
@@ -102,7 +102,7 @@ def test_attempt_a_filed_question_that_says_something_else_settles_nothing(
     assert ask._state(mine, dec.id)[1] == "proposed"
 
 
-@pytest.mark.sr("SR-254")
+@pytest.mark.sr("SR-254", "SR-744")
 @pytest.mark.parametrize("how", ["another change", "another question", "other options"])
 def test_attempt_a_waiver_covers_only_the_change_it_was_asked_about(
         confirmed: tuple[Path, str], hook_input: Any, monkeypatch: pytest.MonkeyPatch,
