@@ -106,6 +106,13 @@ def test_only_a_logged_answer_softens_a_merge(
     _answer(repo, hook_input, asked, "Hints only")
     assert levels.level("merge.tests", repo) == "warn"
     assert levels.level("merge.owner-words", repo) == "block"
+    # a loop that sets other checks alone, or is over, leaves the pick as it is here too
+    files.write_json_atomic(path, {**files.read_json(path), "levels": {"guard.stage": "block"}})
+    assert levels.level("merge.tests", repo) == "warn"
+    files.write_json_atomic(path, {**files.read_json(path), "levels": {"merge.tests": "block"}})
+    assert levels.level("merge.tests", repo) == "block"     # the harder one it set itself
+    path.unlink()
+    assert levels.level("merge.tests", repo) == "warn"
 
 
 @pytest.fixture

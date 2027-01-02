@@ -297,15 +297,18 @@ def level(name: str, root: Path | str) -> str:
     if name.startswith("merge.") and name != "merge.owner-words":
         # each loop's work keeps the owner's pick for it; one without a pick, the machine's
         # a named branch no loop is known of is not this session's loop's work either
+        loops = _picks(root) or ([{}] if MERGING else loops)
         # in the loop's own checkout what it set itself counts too, where that is the harder one
-        picks = _picks(root)
-        loops = [*picks, *([] if MERGING else [loop])] if picks else [{}] if MERGING else loops
+        return _hardest(name, loops, machine, {} if MERGING else loop)
     return _hardest(name, loops, machine)
 
 
-def _hardest(name: str, loops: Iterable[Mapping[str, str]], machine: Mapping[str, str]) -> str:
+def _hardest(name: str, loops: Iterable[Mapping[str, str]], machine: Mapping[str, str],
+             own: Mapping[str, str] | None = None) -> str:
+    """``own``: levels that count only for the names they cover; the machine fills no gap there."""
     loops = list(loops)
-    return max((min((_of(held, n) or _of(machine, n) or BLOCK for held in loops),
+    return max((min((_of(held, n) or _of(machine, n) or BLOCK
+                     for held in [*loops, *([own] if own and _of(own, n) else [])]),
                     key=LEVELS.index) for n in (name, FOLLOWS.get(name)) if n), key=LEVELS.index)
 
 
