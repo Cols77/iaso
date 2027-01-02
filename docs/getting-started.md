@@ -84,6 +84,14 @@ From a terminal, run `iaso --help` and `iaso <command> --help`.
 - **Without a key** the judge is off: IASO sends no request, and what it writes down waits for
   your confirmation. Records, hooks, status and explain all work.
 
+## What the independent evaluator can reach
+
+The evaluator that checks a proof works closed off: it sees the project and its own workspace, not
+your home folder, and it reaches only its models, not the rest of the internet. That needs Linux
+with `bubblewrap` (`apt install bubblewrap`), and Claude Code or Codex. On a Mac, on Windows and on
+Hermes it cannot be closed off yet, so it does not run: its verdict says so and the proof is yours
+to confirm. On Claude Code it borrows the sign-in you already have.
+
 ## What costs money
 
 - Your own Claude usage: the agent, and the evaluator and background fixer, which run your local
