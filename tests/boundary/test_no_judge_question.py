@@ -25,11 +25,11 @@ from boundary.test_trial import (  # noqa: F401
 )
 
 from iaso.api import open_core
-from iaso.boundary import one_question
+from iaso.boundary import no_judge
 from iaso.hosts.claude_code import pretool
 
 pytestmark = pytest.mark.sr("SR-743", "SR-245")
-YES, NO, CHANGE = (o["label"] for o in one_question.ALONE_OPTIONS)
+YES, NO, CHANGE = (o["label"] for o in no_judge.OPTIONS)
 
 
 def _programs(path: Path, monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
@@ -105,7 +105,7 @@ def test_attempt_a_project_setting_that_takes_the_judge_away_opens_nothing(
     old = config.read_text(encoding="utf-8") if config.exists() else ""
     write(root, ".iaso/config.yaml", old + "\nunderstand:\n  dispatch: openrouter\n")
     assert open_core(root).config.understand.dispatch == "openrouter"
-    assert not one_question.no_judge(open_core(root))
+    assert not no_judge.applies(open_core(root))
     assert "approved nothing" in _reply(root, hook_input, asked, YES)
     assert _held(root) == ids
     found, said = _ask(root)
@@ -148,7 +148,7 @@ def test_attempt_an_old_click_or_an_entry_written_by_hand_approves_nothing(
         if text:
             click = core.log_append("events", "question-answer", {
                 **click.payload, "question": text, "answer": YES,
-                "options": one_question.ALONE_OPTIONS})
+                "options": no_judge.OPTIONS})
         core.log_append("events", "approval", {
             "records": approval_items(core, ["SR-011"]), "by": "owner-answer",
             "prompt_digest": None, "quote": None, "quote_digest": None, "affirmation": None,
@@ -160,7 +160,7 @@ def test_a_long_request_comes_in_parts_and_a_text_too_long_is_named(
         base, alone, hook_input) -> None:  # noqa: F811
     root, _ = base
     ids = _waiting(root, *(f"Part {n}" for n in range(15)))
-    _detail(root, ids[0], "Part 0", "x" * one_question.FULL_MAX)
+    _detail(root, ids[0], "Part 0", "x" * no_judge.FULL_MAX)
     asked, said = _ask(root)
     assert [q["question"].count(" is done.") for q in asked["questions"]] == [3, 3, 3, 3]
     assert len({q["question"] for q in asked["questions"]}) == 4

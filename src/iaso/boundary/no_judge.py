@@ -1,0 +1,109 @@
+"""SR-743: where no judge is set up, the owner reads the texts that hold a landing and approves them
+with one click. The question is iaso's own, shows each text in full, and is checked and logged as
+the landing's other question is (``one_question``)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+from iaso import levels
+from iaso.boundary import one_question
+
+HEAD = ("No judge is set up on this machine, so nobody checks these requirements against your "
+        "words: you are the only one who reads them. They hold the landing. Approve each one "
+        "exactly as it is written here?")
+TAIL = "You can take a yes back later: type /iaso undo and the name in round brackets."
+OPTIONS = [
+    {"label": "Yes, approve what is written here", "description":
+     "Each text shown counts as approved by you and stops holding the landing. A later rewording "
+     "needs your yes again."},
+    {"label": "No, keep the landing held", "description": "Nothing is approved. Each one waits."},
+    {"label": "Change it first", "description": "Nothing is approved. Say what should be "
+     "different; the agent rewrites it and asks you again."}]
+YES = OPTIONS[0]["label"]
+FULL_MAX = 4000     # shortcut: about one screen; raise it once a host scrolls a question
+CALL_MAX = 4        # the question tool takes so many questions at once
+
+
+def applies(core: Any) -> bool:
+    """Whether this machine has no model that could judge a record: none installed and no key, or
+    the one the owner's own settings name is missing. A project's settings alone never say so, or
+    an agent could trade the judge for a tired click; nor does a judge that is only slow, out of
+    credit or unreachable. The answer hook asks this again, in the host's own environment."""
+    from iaso.contracts import NoModel
+    from iaso.understand.dispatch import configured
+
+    def missing(settings_of: Any) -> bool:
+        try:
+            return configured(settings_of, role="verdict").available() is not None
+        except NoModel:
+            return True
+
+    return missing(None) and missing(core)
+
+
+def asked(logged: Mapping[str, Any]) -> bool:
+    return str(logged.get("question") or "").startswith(HEAD)
+
+
+def _in_full(core: Any, record_id: str) -> str:
+    from iaso.readback import record_lines
+
+    record = core.index()[record_id]
+    lines = [line.removeprefix(record_id).lstrip(":/ ") for line in record_lines(record)]
+    if record.kind == "decision":
+        lines.insert(0, str(record.fields.get("question") or ""))
+    elif record.kind == "requirement":
+        lines.append("Checked by: " + str((record.fields.get("proof") or {}).get("plan")
+                                          or "no proof is named"))
+    return "\n".join([f"- {' '.join(record.title.split())} ({record_id}) "
+                      f"[{one_question._code(record_id, record.hash)}]",
+                      *(f"  {' '.join(line.split())}" for line in lines if line.strip())])
+
+
+def texts(core: Any, ids: Iterable[str]) -> tuple[list[str], list[str]]:
+    """The questions, each of a few records in full, and the records too long for one. Left out as
+    in the other question: what was replaced, waits on a choice, or a judge once found wrong."""
+    ids = list(ids)
+    rows, unread, _ = one_question._sort(core, ids)
+    read = "\n".join(rows)
+    parts: list[list[str]] = []
+    long = []
+    for i in ids:
+        if i not in unread and one_question._code(i, core.index()[i].hash) not in read:
+            continue
+        row = _in_full(core, i)
+        if len(row) > FULL_MAX:
+            long.append(i)
+        elif parts and len(parts[-1]) < one_question.SHOWN \
+                and len("\n".join([*parts[-1], row])) <= FULL_MAX:
+            parts[-1].append(row)
+        else:
+            parts.append([row])
+    return ["\n".join([HEAD, *part, TAIL]) for part in parts], long
+
+
+def ask(core: Any, base: str | None, session: str) -> tuple[dict[str, Any] | None, list[str]]:
+    """``one_question.ask`` on such a machine."""
+    from iaso.understand import files
+
+    if levels.level("merge.approval", core.root) != levels.BLOCK:
+        return None, ["iaso: no judge is set up here and the landing is not held for it: nothing "
+                      "is asked, and the requirements wait"]
+    waiting = one_question._waiting(core, base)
+    found, long = texts(core, waiting)
+    said = one_question._left_out(one_question._sort(core, waiting)[2] + [
+        (core.index()[i].title, f"its text is over {FULL_MAX} characters, too long to show in one "
+         "question. Say it in less, or split it") for i in long])
+    if not found:
+        return None, [*said, "iaso: no requirement to ask about"]
+    if len(found) > CALL_MAX:
+        said.append(f"iaso: {len(found) - CALL_MAX} more questions like these follow: once these "
+                    "are answered, run iaso spec ask again")
+    files.write_json_atomic(
+        files.session_dir(Path(core.root), session) / one_question.ASKED_FILE, {})
+    return {"questions": [
+        {"question": text, "header": f"Approve {n}/{len(found)}", "multiSelect": False,
+         "options": OPTIONS} for n, text in enumerate(found[:CALL_MAX], 1)]}, said

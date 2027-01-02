@@ -1817,10 +1817,10 @@ def hold_lines(report: Any, into: str) -> list[str]:
             title=r["title"], waiting=", ".join(r["waiting"])) for r in sets]))
         from iaso import levels
         from iaso.api import open_core
-        from iaso.boundary.one_question import no_judge
+        from iaso.boundary import no_judge
 
         if levels.level("ask.judge", Path.cwd()) != levels.BLOCK \
-                or no_judge(open_core(Path.cwd())):    # SR-703 EX-19
+                or no_judge.applies(open_core(Path.cwd())):    # SR-703 EX-19
             out.append("  iaso spec ask makes the one question that can approve them")
     failing = getattr(report, "failing_tests", ())
     if failing:
