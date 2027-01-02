@@ -60,6 +60,7 @@ class Example:
     when: str = ""
     then: str = ""
     criterion: str = ""         # imported acceptance text
+    by: str = ""                # SR-398: "evaluator" worded it, no code met the old one
 
 
 @dataclass(frozen=True)

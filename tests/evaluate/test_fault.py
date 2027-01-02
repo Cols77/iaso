@@ -1,0 +1,135 @@
+"""SR-398: a refused proof says whether the code or one example is at fault, and iaso corrects an
+example no code can meet, once, in the evaluator's words."""
+
+# ruff: noqa: F811 - fixtures imported from the sibling test module
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace as NS
+
+import pytest
+
+from evaluate.test_proofcheck import Fake, core, go  # noqa: F401
+from iaso import questions
+from iaso.api import open_core
+from iaso.capture import proof
+from iaso.evaluate import cloud, proofcheck
+from iaso.understand import dispatch
+
+pytestmark = pytest.mark.sr("SR-398")
+FAULT = {"requirement": "SR-001", "example": "EX-1", "given": "a thing that is ready",
+         "when": "it runs", "then": "it works", "why": "nothing works before it is ready"}
+
+
+@pytest.fixture
+def second(monkeypatch: pytest.MonkeyPatch):
+    """The second model: what it says, where it runs, what it was asked."""
+    model = NS(says="example", name="claude-code", asked=[], _served=lambda: ("x", "small"))
+
+    def run(job, **kw):
+        model.asked.append((job, kw))
+        return {"fault": model.says, "why": "w"}
+
+    model.run = run
+    levels = []
+    monkeypatch.setattr(dispatch, "configured",
+                        lambda c, model=None, **kw: levels.append(model) or second)
+    second = model
+    yield model
+    assert set(levels) <= {"sonnet"}
+
+
+class Refuses(Fake):
+    def __init__(self, **fault: str) -> None:
+        super().__init__({"SR-001": ("not verified", "it did not work before it was ready")})
+        self.fault = {**FAULT, **fault}
+
+    def __call__(self, binary, scratch, message, **kw):
+        got = super().__call__(binary, scratch, message, **kw)
+        path = scratch / "verdict.json"
+        path.write_text(json.dumps({**json.loads(path.read_text("utf-8")),
+                                    "example_fault": self.fault}), encoding="utf-8")
+        return got
+
+
+def _check(core, fake) -> str:
+    return proofcheck.lines(go(open_core(core.root), ["SR-001"], fake))[0]
+
+
+def _example(core) -> dict:
+    return open_core(core.root).index()["SR-001"].fields["examples"][0]
+
+
+def test_an_example_no_code_can_meet_is_corrected_once_by_iaso(core, second) -> None:
+    line = _check(core, Refuses())
+    assert "at fault: SR-001 EX-1, not the code" in line and "leave its wording" in line
+    assert _example(core) == {"id": "EX-1", "given": "a thing that is ready", "when": "it runs",
+                              "then": "it works", "by": "evaluator"}
+    assert "(worded by the evaluator)" in "\n".join(_shown(core))
+    # the same example again: the code is at fault, and this is the builder's first try
+    line = _check(core, Refuses(given="nothing at all"))
+    assert "at fault: the code (the evaluator held SR-001 EX-1 at fault, but it was " \
+        "corrected once already); fix it" in line and _example(core)["given"] == FAULT["given"]
+    assert len(second.asked) == 1
+    assert "still not verified after the retry" in _check(core, Refuses())
+
+
+def _shown(core) -> list[str]:
+    from iaso import explain
+
+    record = open_core(core.root).index()["SR-001"]
+    return [explain._example_text(e) for e in record.examples]
+
+
+@pytest.mark.parametrize("says, name, fault, why", [
+    ("code", "claude-code", {}, "a second model did not agree: w"),
+    ("example", "openrouter", {}, "a free model is not enough"),        # it is no Sonnet
+    ("example", "claude-code", {"then": ""}, ""),       # no right wording given
+    ("example", "claude-code", {"example": "EX-9"}, ""),
+    ("example", "claude-code", {"requirement": "SR-002"}, "")])      # not what was checked
+def test_whatever_is_unsure_is_the_codes_fault(
+        core, second, says, name, fault, why) -> None:
+    second.says, second.name = says, name
+    before = _example(core)
+    line = _check(core, Refuses(**fault))
+    assert "at fault: the code" in line and "; fix it" in line and why in line
+    assert _example(core) == before
+
+
+def test_with_no_second_model_the_code_is_at_fault(core, monkeypatch) -> None:
+    def away(*a, **kw):
+        raise RuntimeError("no model")
+
+    monkeypatch.setattr(dispatch, "configured", away)
+    assert "no second model could confirm it); fix it" in _check(core, Refuses())
+
+
+def test_an_example_in_the_owners_words_is_asked_about(core, second) -> None:
+    from iaso.capture.records import rewrite
+
+    now = open_core(core.root)
+    rewrite(now, now.index()["SR-001"], {"examples": [{**_example(core), "quote": "a thing"}]})
+    before = _example(core)
+    line = _check(core, Refuses())
+    assert "in the owner's words" in line and _example(core) == before
+    (asked,) = questions.open_(core.root)
+    assert "a thing that is ready" in asked["question"] and "in your words" in asked["question"]
+
+
+def test_the_fault_comes_back_from_the_cloud_and_an_older_machine_names_none() -> None:
+    said = {"name": "SR-001", "verdict": "not verified", "summary": "s", "checked": "",
+            "limit": False, "check": "", "expect": "", "failure": ""}
+    job = {"run": "r", "commit": "c", "members": {"SR-001": ["SR-001"]}}
+
+    def back(row: dict) -> dict:
+        (v,) = cloud._answers(job, json.dumps({**job, "verdicts": [row]}).encode())
+        return v.fault
+
+    assert back({**said, "fault": FAULT}) == FAULT
+    assert back(said) == {} == back({**said, "fault": {"example": "EX-1"}})
+
+
+def test_a_refusal_for_an_example_is_kept_with_its_name(core, second) -> None:
+    _check(core, Refuses())
+    events = [e.payload for e in open_core(core.root).events() if e.kind == proof.NOT_VERIFIED]
+    assert [e.get("example") for e in events] == ["SR-001 EX-1"]
