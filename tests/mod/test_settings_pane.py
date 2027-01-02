@@ -314,10 +314,11 @@ def levels_file(*lines: str) -> Path:
 
 
 @pytest.mark.sr("SR-711")
-def test_sr711_ex1_the_checks_tab_names_the_three_profiles(repo: Path, pane: Any) -> None:
+def test_sr711_ex1_the_checks_tab_names_the_profiles(repo: Path, pane: Any) -> None:
     got = pane.read(repo)["checks"]
     assert [c["label"] for c in got["choices"]] == [
-        "Hints only", "Stop only at the merge", "Every check stops"]
+        "Hints only", "Stop only at the merge", "Quick questions and stop at the merge",
+        "Every check stops"]
     assert all(c["note"] for c in got["choices"])
     assert (got["now"], got["own"], got["problem"]) == ("full", 0, "")
 
@@ -328,13 +329,14 @@ def test_sr711_ex2_a_press_is_saved_here_and_the_next_edit_follows(repo: Path, p
     reason = "a locked file"
     assert levels.stop("guard.stage", reason, repo) == reason
     for name, stage, merge in (("trial", "", ""), ("landing", "", reason),
+                               ("clarify", "", reason),
                                ("full", reason, reason)):
         assert pane.save(repo, "checks", value=name) is None
         assert pane.read(repo)["checks"]["now"] == name
         assert levels.stop("guard.stage", reason, repo) == stage
         assert levels.stop("merge.tests", reason, repo) == merge
     assert project_text(repo) == before
-    assert pane.save(repo, "checks", value="off")       # not one of the three
+    assert pane.save(repo, "checks", value="off")       # none of them
     assert pane.read(repo)["checks"]["now"] == "full"
 
 

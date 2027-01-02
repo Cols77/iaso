@@ -18,10 +18,13 @@ each the same way.
 
 ## The problem comes first
 
-On every loop, small and clear ones too, the first questions are about the problem, before any
-detail of what to build. Five topics: who it is for; the situation they are in; what hurts
-today; what success looks like; what is out of scope. Ask one question per question-tool call,
-never several topics in one: the next builds on the answer you just got. They are topics, not a
+How much you ask is what `iaso intent open` printed for this loop, and `iaso intent
+status` prints again. Told that the owner is not asked: ask none of this, work it out from
+their words. Told to ask in one call: ask once, only what their words leave open. Else, on
+small and clear loops too, the first questions are about the problem, before any detail of
+what to build. Five topics: who it is for; the situation they are in; what hurts today; what
+success looks like; what is out of scope. Ask one question per question-tool call, never
+several topics in one: the next builds on the answer you just got. They are topics, not a
 number of questions: while an answer leaves two readings, ask about that topic again, however
 many times you have. What the opening request already answers, say back as the recommended
 answer instead of asking it cold. Ask in the project's own words and the owner's: no record
