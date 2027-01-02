@@ -112,10 +112,10 @@ def test_an_answer_given_in_the_same_turn_is_not_asked_again(
         (dec.id, "confirmed", "both, combined")]
 
 
-def test_a_conflict_judged_after_the_write_never_asks_for_the_capture_again(
+def test_a_conflict_judged_after_the_write_is_asked_at_once(
         shell: Sandbox, hook_input: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """Whether a new requirement contradicts feat-x is judged once it is written: the capture
-    says so, and the command it names raises the decision."""
+    itself raises the decision, as in a shell that can write git."""
     import iaso.judgment as judgment
     from iaso.contracts import Judgment
 
@@ -133,15 +133,14 @@ def test_a_conflict_judged_after_the_write_never_asks_for_the_capture_again(
          "feature": "FEAT-002"}]}
     before = shell.records()
     code, said = shell.capture(doc)
-    [new] = set(shell.records()) - set(before)
+    [dec, new] = sorted(set(shell.records()) - set(before))
     assert code == 0 and AGAIN not in said, said
-    assert "do not run this capture again" in said and f"`iaso conflict ask {new}`" in said, said
+    assert "ask the owner now, in this turn" in said, said
 
     code, out, err = shell.run("conflict", "ask", new)
     assert code == 0, err
     assert "never pins a group" in json.loads(out)["questions"][0]["question"]
     _turn(shell.mine, hook_input)
-    [dec] = _decisions(shell.mine)
-    assert set(shell.records()) - set(before) == {new, dec.id}
-    assert [c["dec"] for c in _raised(shell.mine)] == [dec.id]
-    assert open_core(shell.mine).status([dec.id])[dec.id].confirmation == "proposed"
+    assert [d.id for d in _decisions(shell.mine)] == [dec]
+    assert [c["dec"] for c in _raised(shell.mine)] == [dec]
+    assert open_core(shell.mine).status([dec])[dec].confirmation == "proposed"
