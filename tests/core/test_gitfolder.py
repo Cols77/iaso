@@ -25,7 +25,7 @@ from iaso.paths import IasoPaths
 pytestmark = [pytest.mark.sr("SR-257"),
               pytest.mark.skipif(os.name == "nt", reason="Codex's sandbox of a POSIX system")]
 PIN = "sha256:" + "a" * 64
-IDEA = {"text": "colours", "why": "w", "loop": "", "priority": "low", "reason": "r"}
+IDEA = {"text": "colours", "why": "w", "loop": "", "priority": "next", "reason": "r"}
 COPY = {"kind": "fix", "slug": "x", "branch": "fix/x", "serves": {"session": "s1"}}
 
 
