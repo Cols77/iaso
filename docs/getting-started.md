@@ -84,6 +84,46 @@ From a terminal, run `iaso --help` and `iaso <command> --help`.
 - **Without a key** the judge is off: IASO sends no request, and what it writes down waits for
   your confirmation. Records, hooks, status and explain all work.
 
+## What the independent evaluator can reach
+
+The evaluator that checks a proof works closed off: it sees the project and its own workspace, not
+your home folder, and it reaches only its models, not the rest of the internet. That needs Linux
+with `bubblewrap` (`apt install bubblewrap`), and Claude Code or Codex. On a Mac, on Windows and on
+Hermes it cannot be closed off yet, so it does not run. The agent then writes a short check that
+you run with one command, and your yes lets the merge go. On Claude Code it borrows the sign-in
+you already have.
+
+Two places block `bubblewrap` until you allow it:
+
+- **Ubuntu 23.10 and later** may refuse it. Save this as `/etc/apparmor.d/bwrap`, then run
+  `sudo apparmor_parser -r /etc/apparmor.d/bwrap`:
+
+  ```
+  abi <abi/4.0>,
+  include <tunables/global>
+  profile bwrap /usr/bin/bwrap flags=(unconfined) {
+    userns,
+  }
+  ```
+
+- **A Docker container** needs three options, and not `--privileged`. On the machine, save the
+  profile above as `/etc/apparmor.d/iaso-box` with `profile iaso-box flags=(unconfined) {` as its
+  third line, load it the same way, and make Docker's own filter allow what `bubblewrap` needs (this
+  uses `jq`):
+
+  ```sh
+  curl -fsS https://raw.githubusercontent.com/moby/profiles/main/seccomp/default.json | jq '.syscalls += [{
+    names: ["clone", "clone3", "unshare", "setns", "mount", "umount2", "pivot_root", "sethostname"],
+    action: "SCMP_ACT_ALLOW"}]' > iaso-seccomp.json
+  docker run --security-opt apparmor=iaso-box --security-opt seccomp=iaso-seccomp.json \
+    --security-opt systempaths=unconfined ...
+  ```
+
+IASO changes none of this by itself: it needs administrator rights.
+
+It does see every file of the project folder, also those git ignores, such as an `.env` file: a
+proof may need them. Keep a secret the evaluator must not read outside the project.
+
 ## What costs money
 
 - Your own Claude usage: the agent, and the evaluator and background fixer, which run your local

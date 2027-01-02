@@ -65,6 +65,7 @@ iaso.mergeHold=false commit`` (or ``... rebase --continue``) bypasses that one.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -140,6 +141,19 @@ def hook_line(interpreter: str, hook: str = HOOK) -> str:
 _TREE_CODE = ('t=$(git rev-parse --show-toplevel 2>/dev/null)/src\n'
               '[ -f "$t/iaso/boundary/premerge.py" ] && '
               'export PYTHONPATH="$t${PYTHONPATH:+:$PYTHONPATH}"\n')
+# the folder git reads as the work tree must be the checkout itself or a work copy that the
+# checkout's own git folder (``$c``) lists: any folder's ``.git`` file can point there
+_LISTED = ('o=$c/..\n'
+           'd=$(git rev-parse --absolute-git-dir)\n'
+           'if [ "$d" != "$c" ]; then\n'
+           'o=$c/worktrees/${d##*/}\n'
+           'g=\n'
+           '{ read -r g < "$o/gitdir"; } 2>/dev/null\n'
+           'case $g in /* | ?:*) o=$g ;; *) o=$o/$g ;; esac\n'
+           'o=${o%/.git}\n'
+           'fi\n'
+           'o=$(cd "$o" && pwd -P) && '
+           '[ "$o" = "$(cd "$(git rev-parse --show-toplevel)" && pwd -P)" ] && {\n')
 
 
 def _tree_code() -> str:
@@ -153,8 +167,13 @@ def _tree_code() -> str:
     common = common_dir(source.parent) if source.name == "src" else None
     if common is None:
         return ""
-    return ('[ "$(git rev-parse --path-format=absolute --git-common-dir)" = '
-            f"{shlex.quote(common.as_posix())} ] && {{\n{_TREE_CODE}}}\n")
+    return _guarded(shlex.quote(common.as_posix()))
+
+
+def _guarded(common: str) -> str:
+    return (f"c={common}\n"
+            '[ "$(git rev-parse --path-format=absolute --git-common-dir)" = "$c" ] && {\n'
+            f"{_LISTED}{_TREE_CODE}}}\n}}\n")
 
 
 def hook_text(interpreter: str) -> str:
@@ -220,6 +239,11 @@ def pre_commit_hook_text(interpreter: str) -> str:
             + launcher.git_hook_line(interpreter, PRE_COMMIT, f"merge-check --hook {PRE_COMMIT}"))
 
 
+_OLD_TREE_CODE = re.compile(      # as written until 2027-01-02, with its first guard or none
+    r'(\[ "\$\(git rev-parse --path-format=absolute --git-common-dir\)" = (.*) \] && \{\n)?'
+    + re.escape(_TREE_CODE) + r"(?(1)\}\n)")
+
+
 def refresh_hook_code(root: Path) -> None:
     """Hooks written before 2027-01-02 take iaso's code, or a module of Python's, from the
     project they run in: they stop doing so."""
@@ -228,7 +252,8 @@ def refresh_hook_code(root: Path) -> None:
         text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
         if not text.startswith("#!/bin/sh\n# iaso "):
             continue
-        new = text if "{\n" + _TREE_CODE in text else text.replace(_TREE_CODE, _tree_code())
+        new = text if _LISTED + _TREE_CODE in text else _OLD_TREE_CODE.sub(
+            lambda old: _guarded(old[2]) if old[1] else _tree_code(), text)
         new = new.replace('" -m iaso ', '" -P -m iaso ')
         if new != text:
             path.write_bytes(new.encode("utf-8"))

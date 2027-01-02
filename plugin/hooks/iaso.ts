@@ -75,11 +75,10 @@ export function sessionDir(root: string, session: string): string {
 
 /** The interpreter that runs iaso: the one the session-start hook ran with (host.json, written
  * first thing by that hook, SR-125), else the plugin's bundled environment
- * (IASO_HOME/current.json), else the repository's own .venv (an install the old way).
- * `looked`: every place tried, for the line that says why the panel is off (SR-126); `fallback`:
- * the interpreter is the repository's .venv, tried only because nothing named one yet. */
+ * (IASO_HOME/current.json). Never the repository's own .venv: a project does not choose what runs.
+ * `looked`: every place tried, for the line that says why the panel is off (SR-126). */
 export async function findPython(io: Io, root: string, session: string):
-  Promise<{ python: string | null; looked: string[]; fallback: boolean }> {
+  Promise<{ python: string | null; looked: string[] }> {
   const hostPath = join(sessionDir(root, session), 'host.json')
   const host = await readJson(io, hostPath)
   const env = await io.env()
@@ -95,20 +94,10 @@ export async function findPython(io: Io, root: string, session: string):
     looked.push(current)
     candidates.push((await readJson(io, current))?.python)
   }
-  // the platform's own layout first: a .venv carried over from the other OS cannot run
-  const layouts = [join(root, '.venv', 'Scripts', 'python.exe'), join(root, '.venv', 'bin', 'python')]
-  if (env.OS !== 'Windows_NT') layouts.reverse()
-  for (const venv of layouts) {
-    looked.push(venv)
-    candidates.push(venv)
+  for (const python of candidates) {
+    if (typeof python === 'string' && python && (await io.exists(python))) return { python, looked }
   }
-  const named = candidates.length - 2 // host.json's, then each home's current.json
-  for (const [n, python] of candidates.entries()) {
-    if (typeof python === 'string' && python && (await io.exists(python))) {
-      return { python, looked, fallback: n >= named && !host?.python }
-    }
-  }
-  return { python: null, looked, fallback: false }
+  return { python: null, looked }
 }
 
 function hex(bytes: Uint8Array): string {
@@ -147,17 +136,16 @@ export async function iasoMod(io: Io, link: IasoLink, action: string,
  * `iaso mod hello` failed (its error), or iaso refused the hello (iaso's reason). */
 export type Unlinked =
   | { why: 'no-python'; looked: string[] }
-  | { why: 'failed'; error: string; fallback?: boolean }
+  | { why: 'failed'; error: string }
   | { why: 'refused'; reason: string }
 
 /** Whether a later try may link where this one did not: no interpreter named yet; iaso still
  * holding the registration of the panel a resumed session ran before (the session-start hook
- * retires it a moment later, or its heartbeat goes a minute silent: a reloaded panel's takeover); or the repository's .venv tried before host.json named the
- * interpreter (a .venv without iaso fails). Any other refusal or failure stands. */
+ * retires it a moment later, or its heartbeat goes a minute silent: a reloaded panel's takeover).
+ * Any other refusal or failure stands. */
 export function mayLinkLater(u: Unlinked): boolean {
   if (u.why === 'no-python') return true
-  if (u.why === 'refused') return /already has its panel/.test(u.reason)
-  return u.fallback === true
+  return u.why === 'refused' && /already has its panel/.test(u.reason)
 }
 
 /** A hello's outcome: the link, or why there is none; `unlinked` null where iaso has not
@@ -187,7 +175,7 @@ export async function hello(io: Io): Promise<Hello> {
     ran = await iasoMod(io, link, 'hello', { key_digest: digest })
   } catch (err) {
     const error = lastLine(String((err as Error)?.message ?? err)) || 'it could not start'
-    return { link: null, unlinked: { why: 'failed', error, fallback: found.fallback } }
+    return { link: null, unlinked: { why: 'failed', error } }
   }
   if (ran.ok && ran.data?.active === true) return { link, unlinked: null }
   const said = lastLine(ran.stderr)
@@ -196,7 +184,7 @@ export async function hello(io: Io): Promise<Hello> {
     return { link: null, unlinked: { why: 'refused', reason } }
   }
   const error = said || (ran.exitCode === 0 ? 'it answered without registering the panel' : `exit code ${ran.exitCode}`)
-  return { link: null, unlinked: { why: 'failed', error, fallback: found.fallback } }
+  return { link: null, unlinked: { why: 'failed', error } }
 }
 
 /** The owner pressed the band's new study line (SR-294 EX-3): iaso opens the browser room on

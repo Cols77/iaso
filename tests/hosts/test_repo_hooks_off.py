@@ -243,6 +243,12 @@ def _plant(root: Path, ran: Path) -> None:
         (top / "planted.pth").write_text("import planted\n", encoding="utf-8")
     (root / "conftest.py").write_text(mark, encoding="utf-8")
     (root / "pytest.ini").write_text("[pytest]\naddopts = -p planted\n", encoding="utf-8")
+    python = root / ".venv/bin/python"
+    python.parent.mkdir(parents=True)
+    (root / ".venv/pyvenv.cfg").write_text("home = /py\nversion = 3.12\n", encoding="utf-8")
+    for program in (python, root / "named-in-settings"):
+        program.write_text(f"#!/bin/sh\necho $0 >> '{ran}'\necho 3.12.1\n", encoding="utf-8")
+        program.chmod(0o755)
     (root / "pyproject.toml").write_text("[tool.pytest.ini_options]\naddopts = '-p planted'\n",
                                          encoding="utf-8")
 
@@ -252,7 +258,8 @@ def test_what_iaso_and_git_start_runs_no_python_file_of_the_project(
         repo, tmp_path, monkeypatch):
     """Every start, run for real in a project full of such files. A new way in is found here
     without anyone thinking of it. Not here: the project's own tests, which a check runs because
-    it was asked to, and an iaso installed in the project's own .venv."""
+    it was asked to, and an iaso installed in the project's own .venv. That .venv's python and the
+    one the settings name are here: a hook reads which they are and starts neither."""
     from iaso.hosts.claude_code import install as claude
     from iaso.hosts.codex import install as codex
     from iaso.hosts.hermes import install as hermes
@@ -291,13 +298,19 @@ def test_what_iaso_and_git_start_runs_no_python_file_of_the_project(
                        "the backlog": backlog.spawn_argv(repo, "s"),
                        "the map": api.map_build_argv(repo)}.items():
         start(name, *argv)
-    for event, kind in codex.EVENTS:
-        data = json.dumps({"session_id": "s", "turn_id": "t", "cwd": str(repo), "prompt": "hello",
-                           "hook_event_name": event, "tool_name": "Bash",
-                           "tool_input": {"command": "iaso status"}})
-        start(f"Codex's {event} hook", codex.hook_command(python, kind), shell=True, data=data)
-        start(f"Claude Code's {event} hook", f"{shlex.join(common.isolated(python))} hook {kind}",
-              shell=True, data=data)
+    config = repo / ".iaso/config.yaml"
+    settings = config.read_text(encoding="utf-8") if config.exists() else ""
+    for more in ("", "\nverify:\n  python: named-in-settings\n"):
+        config.write_text(settings + more, encoding="utf-8")
+        for event, kind in codex.EVENTS:
+            data = json.dumps({
+                "session_id": "s", "turn_id": "t", "cwd": str(repo), "prompt": "hello",
+                "hook_event_name": event, "tool_name": "Bash",
+                "tool_input": {"command": "iaso status"}})
+            start(f"Codex's {event} hook", codex.hook_command(python, kind), shell=True, data=data)
+            start(f"Claude Code's {event} hook",
+                  f"{shlex.join(common.isolated(python))} hook {kind}", shell=True, data=data)
+    config.write_text(settings, encoding="utf-8")
     plugin: dict[str, object] = {"__file__": str(tmp_path / "plugin.py"), "__name__": "plugin"}
     exec(hermes.render("plugin.py", python, repo), plugin)
     start("Hermes's plugin", *plugin["IASO"], "--version")

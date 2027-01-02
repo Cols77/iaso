@@ -140,15 +140,13 @@ def env_prefix(interpreter: str | None) -> str | None:
         return None
 
 
-_VERSIONS: dict[str, str] = {}
-
-
 def _venv_version(prefix: str, interpreter: str) -> str | None:
     """The full version of a venv's python, as iaso running in that venv reads its own.
     ``pyvenv.cfg`` may name only ``3.12`` (uv): then the running version when both share the
-    base python, else the interpreter is asked, once per process."""
+    base python, else the one in the name of the base python's folder, else what it says. Read
+    and never asked: every hook gets here, and that interpreter is a file of the project's."""
     import os
-    import subprocess
+    import re
 
     recorded = _cfg_value(prefix, "version_info", "version")
     numbers = (recorded or "").split(".")[:3]
@@ -156,14 +154,10 @@ def _venv_version(prefix: str, interpreter: str) -> str | None:
         return ".".join(numbers)
     if os.path.realpath(interpreter) == os.path.realpath(sys.executable):
         return platform.python_version()
-    if interpreter not in _VERSIONS:
-        try:
-            _VERSIONS[interpreter] = subprocess.run(
-                [interpreter, "-c", "import platform; print(platform.python_version())"],
-                capture_output=True, text=True, timeout=10).stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            _VERSIONS[interpreter] = ""
-    return _VERSIONS[interpreter] or recorded
+    # shortcut: a system python with a short version in pyvenv.cfg keeps its key through a patch
+    # update; if stale evidence is ever seen from that, add the base python's size and time
+    named = re.search(r"\d+\.\d+\.\d+", os.path.realpath(venv_home(prefix)))
+    return named.group() if named else recorded
 
 
 def _cfg_value(prefix: str, *names: str) -> str | None:
