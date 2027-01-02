@@ -48,6 +48,15 @@ def holds_records(candidate: Path) -> bool:
     return not ((iaso / "env").is_dir() or (iaso / "current.json").is_file())
 
 
+def is_checkout(folder: Path) -> bool:
+    """Whether git would take ``folder``'s ``.git`` for a checkout's: a file (a work copy) or a
+    folder with a ``HEAD``. Codex puts an empty ``.git`` in every folder a sandboxed command may
+    write, and one stays when the command is cut off: with one in /tmp, iaso took /tmp for the
+    repository of each folder below it and wrote its files there (2027-01-02)."""
+    git = Path(folder) / ".git"
+    return git.is_file() or (git / "HEAD").exists()
+
+
 def find_root(start: Path) -> Path:
     """The first directory upward holding ``.iaso/``, else ``.git``, else ``start``."""
     start = start.resolve()
@@ -56,7 +65,7 @@ def find_root(start: Path) -> Path:
         if holds_records(candidate):
             return candidate
     for candidate in chain:
-        if (candidate / ".git").exists():
+        if is_checkout(candidate):
             return candidate
     return start
 
@@ -136,7 +145,7 @@ class IasoPaths:
                 git = self.root / git.read_text(encoding="utf-8").split(":", 1)[1].strip()
                 git = git / (git / "commondir").read_text(encoding="utf-8").strip() \
                     if (git / "commondir").is_file() else git
-            return git.resolve() if git.is_dir() else None
+            return git.resolve() if (git / "HEAD").exists() else None
         except (OSError, IndexError):
             return None
 

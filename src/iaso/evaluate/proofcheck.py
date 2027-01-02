@@ -497,8 +497,9 @@ def _own_write(path: Path, text: str) -> None:
     """iaso's own write of a proof report (DEC-873): at a stage that freezes it the loop's
     fingerprint takes it in, so no turn end reports it as changed by other means."""
     from iaso import stages
+    from iaso.paths import is_checkout
 
-    root = next((p for p in path.parents if (p / ".git").exists()), None)
+    root = next((p for p in path.parents if is_checkout(p)), None)
     if root is None:
         path.write_text(text, encoding="utf-8")
     else:
