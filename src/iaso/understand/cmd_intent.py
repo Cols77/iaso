@@ -1165,7 +1165,7 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
         if found is None:
             return False
         found = (_unanswered(core, args.intent) if asked else []) + found
-    raised += [{"what": f.get("what"), "question": f.get("question")} for f in found if not go]
+    raised += [{k: f.get(k) for k in ("kind", "what", "question")} for f in found if not go]
     details = [f for f in found if f.get("kind") == "detail"]
     if details:     # the owner, 2026-12-31: "Yes, settle and list them"
         found = [f for f in found if f not in details]
@@ -1193,8 +1193,10 @@ def _coverage(core: Any, args: argparse.Namespace, path: Path, data: dict[str, A
                   if unwritten else []),
                 *([f"iaso: the clarify gate does not pass: the records leave {len(ask)} part(s) "
                    "uncovered, under-specified or beyond the owner's words. Ask the owner these "
-                   "in ONE question-tool call (recommendation first), update the records and "
-                   "judge again; when the owner says go, run the gate with --go:",
+                   "in ONE question-tool call (recommendation first). Before you judge again, "
+                   "write each answer into the requirement it is about, in its statement or an "
+                   "example, and correct every example, word note and design line that says "
+                   "otherwise; when the owner says go, run the gate with --go:",
                    *map(_as_question, ask)] if ask else []),
                 *(["iaso: the clarify gate does not pass yet: the owner already settled these. "
                    "Write them down, ask the owner nothing about them, list them in one line of "

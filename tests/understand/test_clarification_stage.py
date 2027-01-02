@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 from capture.capture_helpers import log_prompt
+from conftest import git
 
 from iaso.api import open_core
 from iaso.contracts import Judgment, Target
@@ -684,4 +685,32 @@ def test_sr568_a_later_round_is_told_what_was_already_raised(
     models.script = {"coverage": {"findings": []}}
     assert _clarify(intent, tmp_path) == 0
     assert models.ran("coverage")[1].inputs["raised_before"] == [
-        {"what": "the save", "question": "Saved where?"}]
+        {"kind": "uncovered", "what": "the save", "question": "Saved where?"}]
+
+
+def test_sr568_a_decision_written_in_the_loop_reaches_the_judge_before_it_is_linked(
+        repo: Path, write_record: Any, models: FakeDispatcher, tmp_path: Path) -> None:
+    """numer-r, 2027-01-01: six answers written as decisions were named again as unwritten."""
+    old = "---\nid: DEC-00{n}\ntitle: T{n}\nstatus: proposed\nquestion: Q{n}\nchosen: C\n---\n"
+    write_record(repo, old.format(n=1))
+    write_record(repo, int_text(1))
+    write_record(repo, record_text(40))
+    open_core(repo).add_link("SR-040", "derives_from", Target(record="INT-001"))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "before the loop", "--no-verify")
+    digest = log_prompt(repo, "/iaso intent " + WORDS, session=SESSION)
+    cmd_intent.open_loop(repo, SESSION, digest)
+    write_record(repo, old.format(n=2))
+    models.script = {"coverage": {"findings": []}}
+    _clarify(repo, tmp_path)
+    shown = [d["question"] for d in models.ran("coverage")[0].inputs["decisions"]]
+    assert shown == ["Q2"]
+
+
+def test_sr568_the_judge_is_told_what_never_holds_a_loop() -> None:
+    """Runs 3, 10 and 11 of numer-r were spent on these, each a minute of waiting."""
+    told = " ".join((REPO_SRC / "understand/agents/coverage.md").read_text("utf-8").split())
+    assert "never name it for standing in one of them and not in another" in told
+    assert "where it lands, who proves it and what the design page says of its own state are no " \
+        "finding" in told
+    assert "The first round names everything there is" in told
