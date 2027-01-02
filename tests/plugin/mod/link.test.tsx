@@ -40,7 +40,7 @@ function helloAnswers(on: On, w: World, exitCode: number, stderr: string): void 
 }
 
 function hellos(w: World): string[][] {
-  return w.runs.filter(r => r.argv[4] === 'hello').map(r => r.argv)
+  return w.runs.filter(r => r.argv[5] === 'hello').map(r => r.argv)
 }
 
 for (const surface of SURFACES) {
@@ -149,7 +149,7 @@ for (const surface of SURFACES) {
       let retired = false
       on('process.run', (_$, e) => {
         w.runs.push({ argv: [...e.argv], stdin: e.init?.stdin ?? '', env: { ...(e.init?.env ?? {}) } })
-        const ok = retired || e.argv[4] !== 'hello'
+        const ok = retired || e.argv[5] !== 'hello'
         const data = { active: true, since: '2026-10-11T12:00:00Z', session: SESSION }
         return { value: { exitCode: ok ? 0 : 3, stdout: ok ? JSON.stringify(data) : '', stderr: ok ? '' : 'iaso mod hello refused: this session already has its panel\n', isStdoutTruncated: false, isStderrTruncated: false } }
       })
@@ -214,7 +214,7 @@ for (const surface of SURFACES) {
       const ui = await $.ui.mount({ plugin: 'iaso', surface, ...BAND })
       w.files[`${ROOT}/.git/iaso-loops.stamp`] = 'moved' // the loops poll runs iaso when the stamp moves
       await clock.advance(10_000)
-      expect(w.runs.at(-1)?.argv.slice(0, 5)).toEqual([PYTHON, '-m', 'iaso', 'mod', 'loops'])
+      expect(w.runs.at(-1)?.argv.slice(0, 6)).toEqual([PYTHON, '-P', '-m', 'iaso', 'mod', 'loops'])
       await ui.unmount()
     })
 

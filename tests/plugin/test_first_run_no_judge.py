@@ -115,7 +115,7 @@ def test_not_ready_line_is_written_once_per_check_and_goes_when_the_copy_runs(
     calls = tmp_path / "calls.log"
     ready_home(home, recording_python(tmp_path / "env" / "python", calls))
     assert run_hook("prompt", root, hook_data("prompt"), env).returncode == 0
-    assert "argv:-m iaso hook prompt" in calls.read_text(encoding="utf-8").splitlines()
+    assert "argv:-P -m iaso hook prompt" in calls.read_text(encoding="utf-8").splitlines()
     assert _errors(root) == ["iaso hook stop: the check failed (exit 3)"]
     assert not (root / ".iaso" / "session" / "not-ready").exists()
 
@@ -176,7 +176,7 @@ def test_init_typed_mid_session_builds_the_copy_the_hooks_look_for(tmp_path: Pat
     assert not (tmp_path / "userhome" / ".iaso").exists()
     adopted_repo(root)                               # what `iaso init` then does
     assert run_hook("prompt", root, hook_data("prompt"), hooks_env).returncode == 0
-    assert "argv:-m iaso hook prompt" in calls.read_text(encoding="utf-8").splitlines()
+    assert "argv:-P -m iaso hook prompt" in calls.read_text(encoding="utf-8").splitlines()
     assert _errors(root) == []
 
 
