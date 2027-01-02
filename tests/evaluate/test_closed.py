@@ -30,6 +30,7 @@ print(json.dumps({
     "work write": tried(lambda: (work / "verdict.json").write_text("{}")),
     "direct": tried(lambda: socket.create_connection(("192.0.2.1", 443), 3)),
     "page": tried(lambda: urllib.request.urlopen("https://elsewhere.example", timeout=9)),
+    "database": os.environ.get("DATABASE_URL"),
     "key": resolve_key(None, {}, "OPENROUTER_API_KEY")}))
 """
 
@@ -47,7 +48,8 @@ def test_the_box_shows_the_project_and_nothing_else(tmp_path, monkeypatch) -> No
     programs = closed.programs()        # before HOME moves: this python may live under it
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(decider, "user_config_path", lambda: home / ".config/iaso/judge.json")
-    env = {**os.environ, "PYTHONPATH": str(SRC)}
+    env = {**os.environ, "PYTHONPATH": str(SRC),
+           "DATABASE_URL": "postgres://me:made-up@db.example/shop"}
     with closed.box([tree, SRC, *programs], [work], {"model.example"}, git) as box:
         box.lend({"OPENROUTER_API_KEY": "sk-or-v1-made-up"})
         done = subprocess.run(box.argv([sys.executable, "-c", PROBE, str(tree), str(work)], env),
@@ -58,6 +60,7 @@ def test_the_box_shows_the_project_and_nothing_else(tmp_path, monkeypatch) -> No
     assert saw["git"] == ["objects"]
     assert "Read-only" in saw["tree write"] and saw["work write"] == "done"
     assert "unreachable" in saw["direct"] and "403" in saw["page"]
+    assert saw["database"] is None      # an address that holds a login
     assert saw["key"] == "sk-or-v1-made-up"
     assert (tree / "code.py").read_text() == "code" and (work / "verdict.json").exists()
     assert (home / "private.txt").read_text() == "mine"

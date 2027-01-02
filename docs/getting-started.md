@@ -89,8 +89,12 @@ From a terminal, run `iaso --help` and `iaso <command> --help`.
 The evaluator that checks a proof works closed off: it sees the project and its own workspace, not
 your home folder, and it reaches only its models, not the rest of the internet. That needs Linux
 with `bubblewrap` (`apt install bubblewrap`), and Claude Code or Codex. On a Mac, on Windows and on
-Hermes it cannot be closed off yet, so it does not run: its verdict says so and the proof is yours
-to confirm. On Claude Code it borrows the sign-in you already have.
+Hermes it cannot be closed off yet, so it does not run. The agent then writes a short check that
+you run with one command, and your yes lets the merge go. On Claude Code it borrows the sign-in
+you already have.
+
+It does see every file of the project folder, also those git ignores, such as an `.env` file: a
+proof may need them. Keep a secret the evaluator must not read outside the project.
 
 ## What costs money
 

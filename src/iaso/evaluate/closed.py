@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -23,7 +24,9 @@ from urllib.parse import urlsplit
 
 MARK = "/iaso-closed"           # only the box has it: a file at the root, which no user can make
 DOOR, PORT = "/run/iaso-door", 8118
-KEYS = "/run/iaso-keys"         # the judge's key and Claude's pass, the only ones in the box
+KEYS = "/run/iaso-keys"         # the judge's key and Claude's pass
+# an address with its login in it (DATABASE_URL): a secret its variable's name does not tell
+_LOGIN = re.compile(r"://[^/\s]*:[^/\s]*@")
 TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
 SYSTEM = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt")
 # git's own part of a git folder: iaso keeps the owner's words and questions beside it
@@ -172,14 +175,20 @@ class Box:
             handle.writelines(f"{name}={value}\n" for name, value in keys.items() if value)
 
     def argv(self, argv: Sequence[str], env: dict[str, str]) -> list[str]:
-        """``argv`` in the box; ``env`` is pointed at the door."""
+        """``argv`` in the box; ``env``, which the caller rid of secrets by their names, loses
+        the addresses that hold a login and is pointed at the door.
+        shortcut: the door goes out directly; a machine that needs a proxy of its own gets
+        "could not check": go through that proxy when somebody has one."""
+        for name in [n for n, value in env.items() if _LOGIN.search(value)]:
+            del env[name]
         proxy = f"http://127.0.0.1:{PORT}"
         for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
             env[name] = env[name.lower()] = proxy
         env["NO_PROXY"] = env["no_proxy"] = "localhost,127.0.0.1"
         env.pop("TMPDIR", None)     # the box has a /tmp of its own
         home = str(Path.home())
-        out = ["bwrap", "--die-with-parent", "--unshare-all", "--proc", "/proc", "--dev", "/dev",
+        out = ["bwrap", "--die-with-parent", "--new-session", "--unshare-all",
+               "--proc", "/proc", "--dev", "/dev",
                "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", home]
         for path in SYSTEM:
             if os.path.islink(path):
