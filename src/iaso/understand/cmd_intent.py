@@ -342,6 +342,16 @@ def skips_proof(core: Any, sr_id: str) -> bool:
         if not d.get("handed_to") and not _passed(d, "build"))
 
 
+def _explore(root: Path) -> str:
+    """What the agent does about the problem where the questions are not asked one by one; ""
+    where they are."""
+    from iaso import levels
+
+    if levels.level("ask.problem", root) != levels.BLOCK:
+        return EXPLORE_ALONE
+    return EXPLORE_ONCE if levels.level("ask.one-at-a-time", root) != levels.BLOCK else ""
+
+
 def ready_in_loop(root: Path, session: str, outcome: Any) -> Any:
     """report-26082d0f: while the checked message's unbuilt loop has not passed its clarify
     and plan gates, a ready check names the next gate, never "start building", and a failed
@@ -354,9 +364,9 @@ def ready_in_loop(root: Path, session: str, outcome: Any) -> Any:
             and not d.get("handed_to") and not _passed(d, "build")]
     if outcome.state == "ask" and live and not live[-1].get("intent") \
             and levels.level("ask.problem", root) == levels.BLOCK:
-        once = levels.level("ask.one-at-a-time", root) != levels.BLOCK
+        once = _explore(root)
         return dataclasses.replace(outcome, lines=[
-            EXPLORE_ONCE + "Then:" if once else PROBLEM_FIRST, *outcome.lines])
+            once + "Then:" if once else PROBLEM_FIRST, *outcome.lines])
     if outcome.state not in ("ready", "couldnt_check") or not live or _over(live[-1], "plan"):
         return outcome
     if _passed(live[-1], "clarify"):
@@ -364,10 +374,8 @@ def ready_in_loop(root: Path, session: str, outcome: Any) -> Any:
     elif live[-1].get("intent"):
         told = NOTHING_TO_ASK + NEXT_CLARIFY
     else:       # SR-630: no record yet
-        told = EXPLORE_ALONE + NEXT_CLARIFY
-        if levels.level("ask.problem", root) == levels.BLOCK:
-            told = EXPLORE if levels.level("ask.one-at-a-time", root) == levels.BLOCK else (
-                EXPLORE_ONCE + NEXT_CLARIFY)
+        alone = _explore(root)
+        told = alone + NEXT_CLARIFY if alone else EXPLORE
     return dataclasses.replace(outcome, lines=[
         told if line == cmd_clarify.READY
         else line.replace(cmd_clarify.WORK_ON,
@@ -1895,8 +1903,13 @@ def cmd_status(core: Any, args: argparse.Namespace) -> int:
     if now and found:
         print(now)
     for _, data in found:
-        states = ", ".join(f"{s} {data['stages'].get(s, {}).get('state', 'open')}" for s in STAGES)
+        states = ", ".join(f"{s} " + (
+            "skipped" if _skips(data, s) and not _passed(data, s)
+            else data["stages"].get(s, {}).get("state", "open")) for s in STAGES)
         print(f"{data.get('intent') or data['digest'].removeprefix('sha256:')[:12]}: {states}")
+        # said when the loop opened too: an agent that goes on with the loop never saw that
+        if not data.get("intent") and (alone := _explore(root)):
+            print("iaso: " + alone.strip())
         _say_skipped_proof(data)
         _say_open(data)
         if data.get("presentation"):

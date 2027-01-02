@@ -68,8 +68,9 @@ SKETCH = " ".join(GUIDE.split())
 
 @pytest.mark.sr("SR-630")
 def test_ex1_ex3_ex5_the_problem_is_asked_first_on_every_loop_with_no_limit():
-    for words in ("On every loop, small and clear ones too, the first questions are about the "
-                  "problem", "who it is for", "what hurts today", "what success looks like",
+    for words in ("Else, on small and clear loops too, the first questions are about the problem",
+                  "Told that the owner is not asked: ask none of this",
+                  "Told to ask in one call: ask once", "who it is for", "what hurts today", "what success looks like",
                   "what is out of scope", "They are topics, not a number of questions",
                   "never fill it yourself"):
         assert words in EXPLORING, words
@@ -105,7 +106,9 @@ def test_the_problem_topics_are_asked_one_per_question_tool_call():
     """The live run of 2026-12-23: a list of topics was asked as one batch."""
     skill = " ".join((TEMPLATES / "skills/iaso-intent/SKILL.md").read_text("utf-8").split())
     assert "never several topics in one" in EXPLORING
-    assert "The problem comes first, one question per question-tool call" in skill
+    assert "ask all five before any detail, one question per question-tool call" in skill
+    # a run asked them although it was told not to: the exception stood after the rule (2027-01-02)
+    assert skill.index("The owner is not asked: work") < skill.index("ask all five before")
 
 
 @pytest.mark.sr("SR-570")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import subprocess
@@ -66,7 +67,8 @@ def test_the_loop_asks_once_with_the_recommended_one_first(
 
 @pytest.mark.sr("SR-630")
 def test_quick_questions_are_asked_once_and_then_only_the_merge_stops(
-        opened: tuple, hook_input: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        opened: tuple, hook_input: Any, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
     from iaso.hosts.claude_code import pretool
     from iaso.understand import cmd_clarify
 
@@ -83,6 +85,10 @@ def test_quick_questions_are_asked_once_and_then_only_the_merge_stops(
         got = " ".join(cmd_intent.ready_in_loop(repo, SESSION, ready).lines)
         assert told in got and "one question per call" not in got
         assert notice in levels.notice(repo)
+        capsys.readouterr()
+        assert cmd_intent.cmd_status(open_core(repo), argparse.Namespace(
+            session=SESSION, as_json=False)) == 0
+        assert told in capsys.readouterr().out      # an agent that goes on with the loop hears it
         denied = str(pretool.decide(str(repo), SESSION, "AskUserQuestion", two))
         assert "one per call" not in denied
         assert levels.stop("gate.sketch", "no sketch", repo) == ""
