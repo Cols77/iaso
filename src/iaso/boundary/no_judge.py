@@ -10,6 +10,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from iaso import levels
 from iaso.boundary import one_question
 
@@ -50,49 +52,66 @@ def asked(logged: Mapping[str, Any]) -> bool:
     return str(logged.get("question") or "").startswith(HEAD)
 
 
-def _said(value: Any, name: str) -> Iterable[str]:
-    """Every line of ``value``, a field of a record, each under its ``name``."""
-    if isinstance(value, Mapping):
-        if set(value) == {"id", "given", "when", "then"}:
-            yield "{id}: given {given}, when {when}, then {then}".format(**value)
-            return
-        own = f"{name} {value['id']}" if "id" in value else name
-        for key, part in value.items():
-            if key != "id":
-                yield from _said(part, f"{own} {key}")
-    elif isinstance(value, list):
-        for part in value:
-            yield from _said(part, name)
-    elif value not in (None, ""):
-        yield f"{name}: {value}"
+def _field(name: str, value: Any) -> list[str]:
+    """A field of a record, in words when it has the usual form and as the file says it when not:
+    an empty value or an odd key says something too, to an agent that reads the file."""
+    if name == "examples" and isinstance(value, list) and all(
+            isinstance(e, Mapping) and set(e) == {"id", "given", "when", "then"}
+            and all(isinstance(v, str) for v in e.values()) for e in value):
+        return ["{id}: given {given}, when {when}, then {then}".format(**e) for e in value]
+    if isinstance(value, str) and value.strip():
+        return [f"{name}: {value}"]
+    return yaml.safe_dump({name: value}, allow_unicode=True, sort_keys=False,
+                          width=float("inf")).splitlines()
 
 
 def _in_full(core: Any, record_id: str) -> str:
     """All the yes approves: every field the record's hash covers and the text under them, so
-    nothing can be approved without being shown."""
+    nothing can be approved without being shown. "" when it holds what cannot be seen."""
     from iaso.model import UNHASHED
 
-    record = core.index()[record_id]
+    index = core.index()
+    record = index[record_id]
     lines = [line for key, value in record.fields.items() if key not in {*UNHASHED, "id", "title"}
-             for line in _said(value, key)]
+             for line in _field(str(key), value)]
     lines += record.body.splitlines()
-    if record.kind == "requirement":    # not in the hash: a plan may change after the yes
-        lines.append("Checked by (this line may change later without your yes): "
-                     + str((record.fields.get("proof") or {}).get("plan") or "no proof is named"))
+    later = [f"replaces {index[i].title if i in index else i}" for link in record.links
+             if link.kind == "supersedes" and (i := link.target.record)]
+    if record.kind == "requirement":
+        later.append("checked by: " + str((record.fields.get("proof") or {}).get("plan")
+                                          or "no proof is named"))
+    # not in the hash, so the yes does not hold them
+    lines += [f"{line} (this line may change later without your yes)" for line in later]
+    if _unseen(" ".join([record.title, *lines, *map(str, _texts(record.fields))])):
+        return ""
     return "\n".join([f"- {' '.join(record.title.split())} ({record_id}) "
                       f"[{one_question._code(record_id, record.hash)}]",
                       *(f"  {' '.join(line.split())}" for line in lines if line.strip())])
 
 
-# blank or unseen although Python calls them printable, and a lone joiner, which scripts need
+# blank or unseen although Python calls them printable
 _BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0e"
-                    "\uffa0\U000e0100-\U000e01ef]")
-_JOINER = re.compile("(?<=[^\u200c\u200d])[\u200c\u200d](?=[^\u200c\u200d])")
+                    "\uffa0\ufffc\U00013440\U00016fe4\U0001bc9d\U0001d159\U000e0100-\U000e01ef]")
+# what some scripts and emoji need: one joiner, never beside a plain letter
+_JOINER = re.compile("(?<=[^\\x00-\\x7f\u200c\u200d])[\u200c\u200d](?=[^\\x00-\\x7f\u200c\u200d])")
 
 
-def _unseen(row: str) -> bool:
-    """Whether ``row`` holds a character the owner would not see."""
-    return bool(_BLANK.search(row)) or not _JOINER.sub("", row.replace("\n", "")).isprintable()
+def _texts(value: Any) -> Iterable[Any]:
+    """Every key and value in ``value``, as it is."""
+    if isinstance(value, Mapping):
+        for key, part in value.items():
+            yield key
+            yield from _texts(part)
+    elif isinstance(value, list):
+        for part in value:
+            yield from _texts(part)
+    else:
+        yield value
+
+
+def _unseen(text: str) -> bool:
+    """Whether ``text`` holds a character the owner would not see."""
+    return bool(_BLANK.search(text)) or not _JOINER.sub("", " ".join(text.split())).isprintable()
 
 
 def texts(core: Any, ids: Iterable[str]) -> tuple[list[str], list[tuple[str, str]]]:
@@ -108,7 +127,7 @@ def texts(core: Any, ids: Iterable[str]) -> tuple[list[str], list[tuple[str, str
         if i not in unread and one_question._code(i, core.index()[i].hash) not in read:
             continue
         row = _in_full(core, i)
-        if _unseen(row):
+        if not row:
             unshown.append((i, "its text holds characters that cannot be seen. Remove them"))
         elif len(row) > FULL_MAX:
             unshown.append((i, f"its text is over {FULL_MAX} characters, too long to show in one "
@@ -145,8 +164,8 @@ def ask(core: Any, base: str | None, session: str) -> tuple[dict[str, Any] | Non
 
 
 NOTHING = ("iaso: that yes approved nothing: a text changed since, the question was not the one "
-           "iaso made, or a judge is set up here and reads the texts itself. Tell the owner, then "
-           "run iaso spec ask again")
+           "iaso made, a note stands beside the yes, or a judge is set up here and reads the texts "
+           "itself. Do what the note says, tell the owner, then run iaso spec ask again")
 
 
 def approve(core: Any, made_in: Sequence[tuple[Path, Path]],

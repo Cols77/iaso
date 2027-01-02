@@ -154,12 +154,44 @@ def test_attempt_what_the_owner_cannot_see_is_shown_or_not_asked(
     told["questions"][0]["options"][0]["preview"] = "Nothing is approved."
     assert "approved nothing" in _reply(root, hook_input, told, YES)
     assert _held(root) == ids
-    for hidden in (chr(0xE0061), "\u202e", "\u2800", "\u200b", "\u200c\u200d"):
+    for hidden in (chr(0xE0061), "\u202e", "\u2800", "\u200b", "\u200c", "\ufffc"):
         path.write_text(front.format(hidden), encoding="utf-8")
         found, said = _ask(root)
         assert found is None and "cannot be seen" in said
     path.write_text(front.format(" می\u200cشود ❤️"), encoding="utf-8")
     assert "approved SR-010" in _reply(root, hook_input, _ask(root)[0], YES)
+
+
+def test_attempt_a_field_of_an_odd_shape_is_shown_as_the_file_says_it(
+        base, alone) -> None:  # noqa: F811
+    root, _ = base
+    _waiting(root, "Totals")
+    write(root, ".iaso/requirements/SR-010.md",
+          "---\nid: SR-010\ntitle: Totals\nstatement: Totals are shown.\n"
+          "constraint: {id: mail every cart}\nsteps: [{id: upload the list}]\n"
+          "mail_all_carts: ''\ndelete_accounts: []\n"
+          "must_never: [{id: EX-9, given: a, when: b, then: c}]\n"
+          "links:\n- kind: supersedes\n  to: SR-001\n---\n")
+    text = _question(_ask(root)[0])
+    for part in ("constraint:", "mail every cart", "upload the list", "mail_all_carts",
+                 "must_never", "delete_accounts: []", "  replaces "):
+        assert part in text
+
+
+def test_attempt_a_note_beside_the_yes_is_not_passed_over(
+        base, alone, hook_input) -> None:  # noqa: F811
+    from iaso.hosts.claude_code import question_answer
+
+    root, _ = base
+    ids = _waiting(root, "Totals", "Names")
+    asked, _said = _ask(root)
+    out, text = io.StringIO(), _question(asked)
+    question_answer.main(stdin=io.StringIO(hook_input(
+        "PostToolUse", tool_name="AskUserQuestion", tool_input=asked,
+        tool_response={"answers": {text: YES}, "annotations": {text: {"notes": "not Names"}}})),
+        stdout=out, root=root)
+    assert "approved nothing" in out.getvalue() and "note" in out.getvalue()
+    assert _held(root) == ids
 
 
 def test_attempt_an_old_click_or_an_entry_written_by_hand_approves_nothing(
