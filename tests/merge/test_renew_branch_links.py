@@ -150,11 +150,17 @@ def test_a_link_stale_only_with_main_s_newer_commits_is_renewed_once_main_is_in(
     refused = _merge(repo)
     assert [r.split()[0] for r in refused.stale_links] == ["SR-001#3"]
     assert "merge main into the branch first, then run it again" in "\n".join(refused.lines)
+    assert "iaso: what holds it: " in refused.lines[-2] and "SR-001#3" in refused.lines[-2]
     git(repo, "merge", "--abort")
     renew = ["repin", "--branch", "--root", str(copy)]
     assert cli.main(renew) == 0 and "nothing to repin" in capsys.readouterr().out
     git(copy, "merge", "-q", "--no-verify", "--no-edit", "main")
     assert cli.main(renew) == 0 and judge.asked == ["SR-001#3"]
+    capsys.readouterr()
+    assert cli.main(renew) == 0     # a second look says why the merge check still refuses
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "iaso: links were renewed in .iaso/requirements/SR-001.md and that is not committed yet; "
+        "the merge check reads what is committed, so commit it")
     commit(copy, "links renewed")
     assert not _merge(repo).stale_links
 
