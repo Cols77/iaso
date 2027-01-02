@@ -103,6 +103,9 @@ def change(core: Any, intent: str, data: dict[str, Any], rid: str, **fields: Any
             raise ValueError("--when 'after landing' needs --reason: why it cannot be shown "
                              "before; the owner agrees to it with the plan")
     row = data.setdefault("verification", {}).setdefault("lines", {}).setdefault(rid, {})
+    if fields.get("check") not in (None, "", row.get("check") or _rows(core, intent)[rid]):
+        for old in ("summary", "output", "runs_on", "skip"):    # they were about the other check
+            row.pop(old, None)
     row.update({k: v for k, v in fields.items() if v or v is False})
 
 
@@ -205,6 +208,15 @@ def show(core: Any, intent: str, data: dict[str, Any]) -> list[str]:
     return [*shown, json.dumps(asked)]
 
 
+def result(record: Any, row: Mapping[str, Any]) -> str:
+    """What was seen for an assumption's check as it reads now: on its line of the plan, or on
+    its decision, where that one was not about a check the plan has changed since."""
+    if row.get("summary"):
+        return str(row["summary"])
+    same = row.get("check") in (None, "", record.fields.get("check"))
+    return str(record.fields.get("result") or "") if record.kind == "decision" and same else ""
+
+
 def unchecked(core: Any, intent: str, data: Mapping[str, Any]) -> list[tuple[str, str]]:
     """SR-621: every assumption of the plan with no result yet, and its check. One the owner let
     go unprobed is settled by their yes."""
@@ -213,8 +225,7 @@ def unchecked(core: Any, intent: str, data: Mapping[str, Any]) -> list[tuple[str
     out = []
     for rid, check in _rows(core, intent).items():
         record, row = index[rid.split("/")[0]], held.get(rid, {})
-        if record.kind == "requirement" or row.get("summary") or _skipped(core, row) \
-                or (record.kind == "decision" and record.fields.get("result")):
+        if record.kind == "requirement" or result(record, row) or _skipped(core, row):
             continue
         out.append((rid, str(row.get("check") or check)))
     return out

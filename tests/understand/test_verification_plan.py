@@ -128,6 +128,16 @@ def test_sr620_ex2_a_check_changed_to_a_probe_before_planning_holds_the_gate_unt
     assert _verify(intent, "--line", "SR-040", "--probe-summary", "colours drew",
                    "--probe-output", str(shot)) == 0
     assert _show(intent) == 0
+    # another check again: what the first one saw says nothing about it
+    assert _verify(intent, "--line", "SR-040", "--check", "see it in a 40x10 terminal") == 0
+    capsys.readouterr()
+    assert _show(intent) == 0
+    assert "colours drew" not in capsys.readouterr().out
+    assert _run(intent, *gate) == 1
+    assert "SR-040: the probe before planning has no recorded result" in capsys.readouterr().err
+    assert _verify(intent, "--line", "SR-040", "--check", "see it in a 40x10 terminal",
+                   "--probe-summary", "it fits", "--probe-output", str(shot)) == 0
+    assert _show(intent) == 0
     assert _run(intent, *gate) == 0
 
 
