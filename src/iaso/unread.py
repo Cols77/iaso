@@ -20,6 +20,13 @@ DERIVED = ("a derived block, which iaso does not read: take out its two marker l
 NAME = ("a name, a type or << for the file format, which iaso does not read as words: take it "
         "out and write the value itself")
 
+UNKNOWN = ("{key} is no field iaso knows there, so nothing reads or approves it: take it out, or "
+           "write its words in the record's own text")
+# what iaso writes in the parts the record's hash leaves out (``model.UNHASHED``)
+KNOWN = {"links": {"kind", "to", "path", "symbol", "test", "example", "pin"},
+         "pin": {"from", "to"}, "frozen": set(),
+         "proof": {"plan", "kind", "post_merge", "post_merge_reason", "evaluator", "owner"},
+         "evidence": {"at", "summary", "where", "passed", "guided"}}
 _PIN = re.compile(r"^ +(?:from|to): sha256:[0-9a-f]{64}$", re.M)
 
 
@@ -53,10 +60,28 @@ def unread(text: str) -> list[tuple[int, str]]:
               for m in re.finditer("#", front[end:])]
     if not any(what == NAME for _, what in found):      # an anchor may name itself
         found += [(line, TWICE.format(key=key)) for line, key in _twice(root)]
+    found += [(line, UNKNOWN.format(key=key)) for line, key in _unknown(root)]
     first = front.count("\n") + 1      # the line of the second ---, from the first one
     found += [(first + body.count("\n", 0, m.start()), DERIVED)
               for m in _DERIVED_RE.finditer(body)]
     return sorted({(line + 2, what) for line, what in found})
+
+
+def _unknown(node: Any) -> Iterator[tuple[int, str]]:
+    import yaml
+
+    for key, value in node.value if isinstance(node, yaml.MappingNode) else ():
+        known = KNOWN.get(str(key.value))
+        if known is None:
+            continue
+        for part in value.value if isinstance(value, yaml.SequenceNode) else [value]:
+            if isinstance(part, yaml.MappingNode):
+                yield from ((k.start_mark.line, str(k.value)) for k, _ in part.value
+                            if str(k.value) not in known)
+                if key.value == "links":
+                    yield from _unknown(part)
+            elif part.tag not in ("tag:yaml.org,2002:bool", "tag:yaml.org,2002:null"):
+                yield part.start_mark.line, f"what {key.value} says"
 
 
 def _twice(node: Any) -> Iterator[tuple[int, str]]:

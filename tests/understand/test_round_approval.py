@@ -15,6 +15,7 @@ import pytest
 from iaso.api import open_core
 from iaso.approvals import approval_items
 from iaso.confirm import checked
+from iaso.contracts import Target
 from iaso.understand import judge, verdict
 from understand import test_judge_cascade
 from understand.fakes import FakeDispatcher, as_worker
@@ -460,6 +461,66 @@ def test_a_reworded_set_record_still_below_the_bar_asks_the_owner(
     [question] = judge.open_questions(open_core(escalated), SESSION)
     assert [r["id"] for r in question["records"]] == ["SR-001"]
     assert not any("cannot approve" in n for n in again.notes)
+
+
+def _yes_to(root: Path, question: dict[str, Any]) -> None:
+    """The owner's yes to that stored judge question, as the answer hook logs it."""
+    open_core(root).log_append("events", "question-answer", {
+        "session": SESSION, "question": question["question"], "options": question["options"],
+        "answer": question["options"][0]["label"], "via": "question-tool", "asked": {
+            k: question[k] for k in ("job", "key", "principle", "records")}})
+
+
+def _judge_asks(root: Path, *says: tuple[str, float, bool]) -> tuple[Any, list[dict[str, Any]]]:
+    _, _, applied = judged(open_core(root), [says[0][0]], model_says(*says))
+    write(root, applied)
+    return applied, judge.open_questions(open_core(root), SESSION)
+
+
+def _replaces(root: Path) -> None:
+    open_core(root).add_link("SR-001", "supersedes", Target(record="SR-009"))
+
+
+@pytest.mark.sr("SR-747")
+def test_attempt_a_link_added_after_the_judges_own_question_is_not_approved(
+        world: Path, write_record: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The judge's "as it is worded now" says what the record replaces; a yes given before it
+    said so approves nothing, and is asked about once more."""
+    write_record(world, requirement_text(9, "Older rule", "Pages load some day", intent=1))
+    fast_track_on(configure(world), monkeypatch, 0.93)
+    owner_answers(world, ["SR-001"])
+    _, [question] = _judge_asks(world, ("SR-001", 0.6, False))
+    assert "as it is worded now" in question["question"]
+    assert "replaces" not in question["question"]
+    _yes_to(world, question)
+    _replaces(world)
+    applied, [again] = _judge_asks(world, ("SR-001", 0.9, True))
+    assert approvals(applied) == [] and state(world, "SR-001")[0] == "proposed"
+    assert "also replaces Older rule." in again["question"] and again["key"] != question["key"]
+    _yes_to(world, again)
+    applied, _ = _judge_asks(world, ("SR-001", 0.9, True))
+    assert approvals(applied) and state(world, "SR-001") == ("confirmed", "auto-model")
+
+
+@pytest.mark.sr("SR-747")
+def test_attempt_the_question_about_a_large_requests_reading_says_it_too(
+        escalated: Path, write_record: Any) -> None:
+    write_record(escalated, requirement_text(9, "Older rule", "Pages load some day", intent=1))
+    ids = ["INT-001", "SR-001", "SR-002"]
+    write(escalated, judged(open_core(escalated), ids, model_says(
+        ("INT-001", 0.92, True), ("SR-001", 0.8, True), ("SR-002", 0.95, True)))[2])
+    write_record(escalated, requirement_text(
+        1, "Pages rule 1", "Public pages follow rule 1 on every request", intent=1,
+        examples=(("page 1", "it is requested", "rule 1 holds"),)))
+    _, [question] = _judge_asks(escalated, ("SR-001", 0.85, True))
+    assert "does not say clearly enough" in question["question"]
+    _yes_to(escalated, question)
+    _replaces(escalated)
+    applied, [again] = _judge_asks(escalated, ("SR-001", 0.95, True))
+    assert approvals(applied) == []
+    assert "also replaces Older rule." in again["question"]
+    _yes_to(escalated, again)
+    assert approvals(_judge_asks(escalated, ("SR-001", 0.95, True))[0])
 
 
 NO_ROUND = "auto-model approval without a question round (it cites no answer)"

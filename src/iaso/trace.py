@@ -25,7 +25,7 @@ out too. Pure string work over the record index: cheap enough per turn.
 from __future__ import annotations
 
 import fnmatch
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -72,6 +72,13 @@ def record_links(record: Any) -> list[str]:
     """What ``record`` says of other records, as an approval notes it ("supersedes SR-011")."""
     return sorted({f"{link.kind} {link.target.record}" for link in record.links
                    if link.target.record})
+
+
+def of_others(index: Mapping[str, Any], record: Any) -> list[str]:
+    """What the record says it replaces or settles: the yes covers it too (SR-747)."""
+    said = {"supersedes": "replaces", "decides": "settles"}
+    return [f"{said[link.kind]} " + (" ".join(index[to].title.split()) if to in index else to)
+            for link in record.links if link.kind in said and (to := link.target.record)]
 
 
 def owned_paths(core: Any) -> set[str]:

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso import levels
+from iaso.trace import of_others
 
 HEAD = ("These requirements hold the landing. The judge read each one and found that it matches "
         "your words, but could not approve it by itself; any gap it noted is beside it. Approve "
@@ -56,13 +57,6 @@ def _gap(verdict: Mapping[str, Any]) -> str | None:
     if verdict["verdict"] == "beyond" and not found:
         return None
     return "; ".join(f"{how}: {', '.join(guards)}" for how, guards in found.items())
-
-
-def of_others(index: Mapping[str, Any], record: Any) -> list[str]:
-    """What the record says it replaces or settles: the yes covers it too (SR-747)."""
-    said = {"supersedes": "replaces", "decides": "settles"}
-    return [f"{said[link.kind]} " + (" ".join(index[to].title.split()) if to in index else to)
-            for link in record.links if link.kind in said and (to := link.target.record)]
 
 
 def _sort(core: Any, ids: Iterable[str]) -> tuple[list[str], list[str], list[tuple[str, str]]]:

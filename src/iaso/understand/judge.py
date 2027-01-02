@@ -45,7 +45,7 @@ from iaso.guards import NORMAL_GUARDS
 from iaso.judgment.verdict import BY
 from iaso.paths import state_dir
 from iaso.present import owner_text
-from iaso.trace import record_links
+from iaso.trace import of_others, record_links
 from iaso.understand import backlog, evidence, files, premise
 from iaso.understand import verdict as verdict_cascade
 from iaso.understand import words as wording
@@ -191,6 +191,24 @@ def _said_of_others(record: Any, index: Mapping[str, Any]) -> str:
         f"\n{said[link.kind]} {link.target.record}: "
         f"{_clip(record_text(index[link.target.record]), 300)}" for link in record.links
         if link.kind in said and link.target.record in index)
+
+
+def _with_others(question: dict[str, Any], index: Mapping[str, Any]) -> dict[str, Any]:
+    """SR-747: ``question``, whose yes approves its records, says what they replace or settle."""
+    said = [f"{i} also {said}." for i in question["records"] for said in of_others(index, index[i])]
+    # in the principle too: an answer to the same question without them does not close this one
+    return {**question, "approves": True, "question": " ".join([question["question"], *said]),
+            "principle": "; ".join([question["principle"], *said])}
+
+
+def _since(core: Any, record: Any, asked: Any) -> bool:
+    """Whether ``record`` says it replaces or settles something since that question, whose yes
+    would approve it, was made. One from before questions noted the links says nothing."""
+    return any(link.startswith(("supersedes ", "decides "))
+               for item in (asked or {}).get("records") or ()
+               if isinstance(item, Mapping) and item.get("id") == record.id
+               and item.get("hash") == record.hash
+               for link in added_links(core, record, item))
 
 
 def left_to_iaso(core: Any) -> list[Mapping[str, Any]]:
@@ -709,7 +727,7 @@ UNSURE_YES = "Yes, keep it as worded now"
 
 def _named_topic(q: Mapping[str, Any]) -> str:
     topic = " ".join(str(q.get("principle") or "").lower().split())
-    return "" if topic in GENERIC or topic.startswith(UNSURE) else topic
+    return "" if topic.startswith((*GENERIC, UNSURE)) else topic
 
 
 def withdraw(core: Any, session: str, key: str, reason: str, **detail: Any) -> None:
@@ -1416,7 +1434,9 @@ def _shaped(core: Any, raw: Any, job: Job, judged: Mapping[str, str], index: Map
     return {"key": question_key(question), "job": job.id,
             "request": next(iter(requested)) if len(requested) == 1 else None,
             "scope": "unresolved" if unresolved else "targeted",
-            "records": [{"id": i, "hash": judged[i]} for i in ids],
+            "records": [{"id": i, "hash": judged[i], **(
+                {"links": record_links(index[i])} if raw.get("approves") is True else {})}
+                        for i in ids],
             # SR-361 EX-3: one answer settles the questions sharing a principle
             "principle": _flat(raw.get("principle")).lower(),
             "blocking": raw.get("blocking") is True,
@@ -1454,7 +1474,9 @@ def _questions(core: Any, job: Job, answer: Mapping[str, Any], judged: Mapping[s
             if len(sets[question_key(made["question"])]) > 1:
                 made["key"] = files.digest_of([job.id, slot])
             if made["principle"].startswith(UNSURE):    # the same words about another version
-                made["key"] = files.digest_of([UNSURE, made["records"]])
+                made["key"] = files.digest_of([UNSURE, [
+                    {"id": r["id"], "hash": r["hash"]} for r in made["records"]], *(
+                        x for r in made["records"] for x in of_others(index, index[r["id"]]))])
         ids = [r["id"] for r in made["records"]] if made else []
         labels = [_MARKER.sub("", o["label"]) for o in made["options"]] if made else []
         done = made and made.get("scope") != "unresolved" and (
@@ -2051,7 +2073,12 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
         elif cited and verdict == "contradicts":    # SR-209 EX-2: the agent rewords it
             sent[record.id] = "; ".join(contradicts) or "the owner's answer says otherwise"
         elif cited:                         # SR-248 EX-4, EX-5: approved after the round
-            done = _after_round(raw, payload)
+            # the newest yes to such a question was to a text without a link the record has now
+            late = [_since(core, record, e.payload["asked"]) for e in core.events()
+                    if e.digest in cited and any(
+                        "links" in r for r in (e.payload.get("asked") or {}).get("records") or ()
+                        if isinstance(r, Mapping) and r.get("id") == record.id)][-1:]
+            done = None if any(late) else _after_round(raw, payload)
             if done is not None and record.id in in_sets:
                 rounds[record.id] = (*done, cited)  # approved with its set's clear ones
             elif done is not None:
@@ -2064,8 +2091,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                 if record.id not in named:
                     said = [_flat(_MARKER.sub("", str(a.get("answer") or "")))
                             for a in given["answers"]]
-                    asks.append(_unsure_question(record.id, unsure[record.id], next(
-                        (s for s in reversed(said) if s != UNSURE_YES), said[-1])))
+                    asks.append(_with_others(_unsure_question(record.id, unsure[record.id], next(
+                        (s for s in reversed(said) if s != UNSURE_YES), said[-1])), index))
             elif verdict == "supported" and payload.get("answer_corrects") \
                     and record.id not in named:
                 sent[record.id] = "the owner's answer shows it misread them"
@@ -2097,7 +2124,8 @@ def apply(core: Any, job: Job, answer: Mapping[str, Any]) -> Applied:
                                         # SR-496: one question per drop, the judge's own if any
                                         if not any(i in about(q) for q in mine)),
                                       *asks,
-                                      *([_weak_set_question(weak)] if weak else [])]}
+                                      *([_with_others(_weak_set_question(weak), index)]
+                                        if weak else [])]}
     shaped, refused = _questions(core, job, answer, askable, index) if askable else ([], [])
     _write_questions(core, job, set(judged), shaped)
     _close_rechecked(core, job)

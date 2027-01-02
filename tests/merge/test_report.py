@@ -280,6 +280,14 @@ def test_what_iaso_does_not_read_in_a_record_is_named_with_its_line() -> None:
     for hidden in ("<<: {title: agreed}", 'agreed: !!null "the owner agreed"'):
         assert unread.unread(f"---\nid: SR-004\n{hidden}\ntitle: a << b\n---\n") == [
             (3, unread.NAME)], hidden
+    for hidden, key in (("links:\n- kind: decides\n  to: SR-1\n  note: agreed", "note"),
+                        ("links:\n- kind: decides\n  pin:\n    said: agreed", "said"),
+                        ("proof:\n  plan: a\n  owner_says: agreed", "owner_says"),
+                        ("evidence:\n  passed: true\n  owner: agreed", "owner"),
+                        ("frozen: the owner agreed", "what frozen says")):
+        text = f"---\nid: SR-004\n{hidden}\n---\n"
+        assert unread.unread(text) == [
+            (text.count("\n") - 1, unread.UNKNOWN.format(key=key))], hidden
     assert unread.unread(SR3) == []
 
 

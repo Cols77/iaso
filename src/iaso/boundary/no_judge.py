@@ -16,6 +16,7 @@ import yaml
 from iaso import levels
 from iaso.boundary import one_question
 from iaso.present.owner_text import ASKABLE
+from iaso.trace import of_others
 
 HEAD = ("No judge is set up on this machine, so nobody checks these requirements against your "
         "words: you are the only one who reads them. They hold the landing. Approve each one "
@@ -76,7 +77,7 @@ def _in_full(core: Any, record_id: str) -> str:
     lines = [line for key, value in record.fields.items() if key not in {*UNHASHED, "id", "title"}
              for line in _field(str(key), value)]
     lines += record.body.splitlines()
-    lines += one_question.of_others(index, record)
+    lines += of_others(index, record)
     if record.kind == "requirement":    # a proof plan may change later: the yes does not hold it
         lines.append("checked by: " + str((record.fields.get("proof") or {}).get("plan")
                                           or "no proof is named")
