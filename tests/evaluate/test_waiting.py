@@ -75,7 +75,8 @@ def test_ex2_the_same_command_goes_on_with_the_check_that_works(repo, started, c
     assert "Run the same command again" in said
     assert _call(repo, capsys)[0] == 3 and len(started) == 1
     _answer(repo, "iaso: SR-001 verified: says hello")
-    assert _call(repo, capsys, "20") == (0, "iaso: SR-001 verified: says hello\n")
+    code, said = _call(repo, capsys, "20")      # it may have ended just before and say so
+    assert code == 0 and said.endswith("iaso: SR-001 verified: says hello\n")
     assert len(started) == 1
 
 

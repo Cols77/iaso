@@ -11,6 +11,7 @@ queues the judge job; judge and the fast track run there (SR-242, SR-248).
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
@@ -30,16 +31,41 @@ from iaso.capture.records import (
     supersede_decision,
     title_or,
 )
-from iaso.contracts import CaptureResult, Target
+from iaso.contracts import KIND_PREFIX, CaptureResult, Target
 from iaso.links import kind_allowed, live_examples
 
 if TYPE_CHECKING:
     from iaso.api import Core
 
-UPDATABLE = {"intent": ("readback", "will", "wont", "assumptions", "title", "problem"),
+UPDATABLE = {"intent": ("readback", "will", "wont", "assumptions", "add_assumptions", "title",
+                        "problem"),
              "requirement": ("statement", "title", "examples", "add_examples", "proof",
                              "guards"),
              "decision": ("chosen", "alternatives", "rationale", "title", "recommended")}
+
+
+DROPPED = ("iaso: {id} lost {n} of its {key}: `{key}` in an update replaces the whole list. "
+           "Put back those that still hold, {how}: {items}")
+PUT_BACK = {"assumptions": "under `add_assumptions`", "examples": "under `add_examples`",
+            "will": "in the whole `will` list", "wont": "in the whole `wont` list"}
+
+
+def _dropped(record_id: str, before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    """What an update took out of a list it replaced, one line a list. numer-r, 2027-01-01: one new
+    assumption sent alone took about 30 with it, and nothing said so. A reworded line is gone too,
+    so the other lists count only when they got shorter."""
+    def said(item: Any) -> Any:
+        return {k: item.get(k) for k in ("given", "when", "then")} \
+            if isinstance(item, Mapping) else str(item)
+
+    out = []
+    for key, how in PUT_BACK.items():
+        old, new = ([said(i) for i in fields.get(key) or ()] for fields in (before, after))
+        gone = [i for i in old if i not in new]
+        if gone and (key == "assumptions" or len(new) < len(old)):
+            out.append(DROPPED.format(id=record_id, n=len(gone), key=key, how=how,
+                                      items=json.dumps(gone, ensure_ascii=False)))
+    return out
 
 
 def check_quote(core: Core, prompt: str, quote: str) -> Mapping[str, Any]:
@@ -110,6 +136,21 @@ def _inflight_preview(core: Core, plan: _Plan, backend: Any) -> list[str]:
         return preview(core, plan.requirements, plan.updates, backend=backend)
     except Exception as exc:  # noqa: BLE001 - advisory
         return [f"iaso: intent in flight not checked ({exc})"]
+
+
+def _readable(kind: str, record_id: str, fields: Mapping[str, Any], name: str) -> None:
+    """Refuse a record iaso could not read back, with the reader itself, before the first one of
+    the document is written: numer-u, 2027-01-02, a capture that stopped half-way left the records
+    it had written, unread by the judge, and the next try wrote them again."""
+    from iaso.model import RecordError, record_from_parts
+    from iaso.store import ordered_frontmatter
+
+    try:
+        record_from_parts(ordered_frontmatter(kind, record_id, fields), "", "")
+    except RecordError as exc:
+        why = str(exc).removeprefix(f"{record_id}: ")
+        raise CaptureError(f"{name} ({fields.get('title') or 'no title'}): {why}; nothing was "
+                           "written") from exc
 
 
 class _Plan:
@@ -256,6 +297,13 @@ class _Plan:
                 raise CaptureError(f"updates[{n}]: {record.id} ({record.kind}) takes "
                                    + ", ".join(allowed))
             self.updates.append((record.id, self._changes(record, changes)))
+        for kind, items in (("intent", [self.intent] if self.intent else []),
+                            ("requirement", [r["fields"] for r in self.requirements]),
+                            ("decision", [d["fields"] for d in self.decisions])):
+            for fields in items:
+                _readable(kind, f"{KIND_PREFIX[kind]}-001", fields, f"the new {kind}")
+        for rid, changes in self.updates:
+            _readable(index[rid].kind, rid, {**record_fields(index[rid]), **changes}, rid)
 
     def _cover(self, index: Mapping[str, Any]) -> None:
         """SR-383: a requirement or decision an existing live record already covers supersedes
@@ -313,7 +361,7 @@ class _Plan:
     @staticmethod
     def _changes(record: Any, changes: Mapping[str, Any]) -> dict[str, Any]:
         out: dict[str, Any] = {}
-        for key, value in changes.items():
+        for key, value in sorted(changes.items(), key=lambda c: c[0].startswith("add_")):
             if key == "examples":
                 out["examples"] = _examples(value, f"{record.id}.examples")
             elif key == "add_examples":
@@ -323,6 +371,11 @@ class _Plan:
 
                 start = int(next_example_id(raw)[3:])
                 out["examples"] = raw + _examples(value, f"{record.id}.add_examples", start)
+            elif key == "add_assumptions":
+                held = out.get("assumptions", record.fields.get("assumptions") or [])
+                out["assumptions"] = [*held, *(
+                    v for v in (" ".join(str(v).split()) for v in _as_list(value, key))
+                    if v not in held)]
             elif key in ("will", "wont", "assumptions", "alternatives"):
                 out[key] = [" ".join(str(v).split()) for v in _as_list(value, key)]
             elif key == "problem":     # one answer corrected leaves the others as they are
@@ -457,13 +510,14 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
 
     got = stages.active(core.root)   # SR-593/DEC-876: capture writes records at clarify and plan
     allowed = next(r for r in access.ROWS if r.name == "records").stages
-    if got and got[1] not in allowed and not dry_run:
+    if got and got[1] not in allowed:
         frozen = levels.stop("guard.stage", (
             f"{got[0] or 'the loop'} is at {got[1]}, which freezes the intent records; run iaso "
             "intent reopen --to plan --reason <why> first."), core.root, about=got[1])
         if frozen:
             raise CaptureError(frozen)
-        stages.let_through(core.root)
+        if not dry_run:
+            stages.let_through(core.root)
     from iaso.approvals import Refused
     from iaso.awareness.answer import unbacked_choice
 
@@ -578,6 +632,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             repin_own_target(core, member, intent_id)
     updated: list[str] = []
     again: list[str] = []
+    gone_lines: list[str] = []
     for record_id, changes in plan.updates:
         record = core.index()[record_id]
         merged = {**record_fields(record), **changes}
@@ -585,6 +640,7 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
             continue
         rewritten = rewrite(core, record, changes)
         updated.append(record_id)
+        gone_lines += _dropped(record_id, record.fields, merged)
         if record.kind == "requirement" and rewritten.hash != record.hash:   # SR-237 EX-1
             superseded_lines.append(f"{record_id} reworded ({record.title})")
         before = statuses_before.get(record_id)
@@ -598,7 +654,8 @@ def capture(core: Core, doc: Mapping[str, Any], *, prompt_digest: str | None = N
 
     answered = bind_links(core, evidence, intent_id, sr_ids, decision_ids)
     statuses = core.status(written + updated)
-    lines = [f"{rid} {statuses[rid].confirmation}" for rid in written + updated]
+    lines = [*gone_lines,
+             *(f"{rid} {statuses[rid].confirmation}" for rid in written + updated)]
     lines += [f"iaso: {m}" for m in plan.merged]
     if any(premise.unclear(entry) for entry, *_ in evidence):
         lines.append(READ_AS_UNCLEAR)
@@ -681,9 +738,10 @@ def _understand_after(core: Core, doc: Mapping[str, Any], result: CaptureResult,
     copied into the tracked log, DEC-116); a failing understanding layer never fails a
     capture."""
     try:
-        from iaso.understand import judge
+        from iaso.understand import clash, judge
 
         judge.queue_for_capture(core, result, prompt_digest=prompt_digest)
+        clash.queue_for_capture(core, [*result.written, *result.updated])
     except Exception:  # noqa: BLE001
         pass
 

@@ -1,0 +1,20 @@
+{
+  "id": "quickcheck.v1",
+  "title": "Whether lines changed after a plan's review go against the owner or miss a requirement",
+  "type": "object",
+  "required": ["answers"],
+  "properties": {
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["n", "against", "fits"],
+        "properties": {
+          "n": {"type": "integer"},
+          "against": {"type": "integer"},
+          "fits": {"type": "string", "enum": ["yes", "no", "unsure"]}
+        }
+      }
+    }
+  }
+}

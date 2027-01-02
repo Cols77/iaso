@@ -17,7 +17,7 @@ from iaso.api import open_core
 from iaso.capture import cli as capture_cli
 from iaso.capture import proof, records
 from iaso.evaluate import proofcheck
-from understand.fakes import agree_plan
+from understand.fakes import agree_plan, no_design
 from understand.test_clarification_stage import SESSION, _run, intent  # noqa: F401
 
 pytestmark = pytest.mark.sr("SR-621")
@@ -42,6 +42,7 @@ def _proven(root: Path, tmp_path: Path) -> None:
                 assert _run(root, "verify", "--intent", "INT-001", "--line", dec.id,
                             "--no-env") == 0
             agree_plan(root, SESSION)
+            no_design(root)
         assert _run(root, "gate", stage, "--intent", "INT-001", "--findings", str(findings)) == 0
     (root / "out.txt").write_text("it worked\n", encoding="utf-8")
     for sr in ("SR-040", "SR-041"):

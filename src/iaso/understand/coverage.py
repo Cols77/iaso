@@ -53,13 +53,32 @@ def _inputs(core: Any, session: str, intent: str, requirements: list[str], since
 
     # SR-634: the decisions that record the owner's choices on this intent and its requirements
     mine = {intent, *requirements}
+    before = _before_the_loop(core, session, intent)
     decisions = [{"question": d.fields.get("question"), "chosen": d.fields.get("chosen"),
                   "why": d.fields.get("rationale")}
                  for d in index.values() if d.kind == "decision"
-                 and any(link.target.record in mine for link in d.links)]
+                 and (any(link.target.record in mine for link in d.links)
+                      # written down in this loop and linked to nothing yet (numer-r, 2027-01-01)
+                      or (not d.links and before is not None and d.path not in before))]
     return {"owner_words": words, "owner_answers": answers, "intent": show(intent),
             "requirements": [show(r) for r in requirements], "decisions": decisions,
             **_design(core, session, intent)}
+
+
+def _before_the_loop(core: Any, session: str, intent: str) -> set[str] | None:
+    """The files of the commit the loop opened on; None when that is not known."""
+    import subprocess
+
+    from iaso.understand.cmd_intent import loops
+
+    # a loop names its intent only once its first gate is done
+    start = next((d.get("baseline") for _, d in reversed(loops(Path(core.root), session))
+                  if d.get("intent") in (intent, None)), None)
+    if not start:
+        return None
+    listed = subprocess.run(["git", "ls-tree", "-r", "--name-only", "-z", str(start)],
+                            cwd=core.root, capture_output=True, text=True, encoding="utf-8")
+    return set(listed.stdout.split("\0")) if listed.returncode == 0 else None
 
 
 def _design(core: Any, session: str, intent: str) -> dict[str, Any]:

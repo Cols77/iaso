@@ -13,7 +13,7 @@ from iaso.api import open_core
 from iaso.capture import proof
 from iaso.contracts import Target
 from iaso.understand import cmd_intent, loops
-from understand.fakes import agree_plan
+from understand.fakes import agree_plan, no_design
 from understand.test_intent_loop import DIGEST, SESSION, _findings, _run
 from understand.test_loops import LIVE
 from understand.test_read_job import int_text, record_text
@@ -34,6 +34,7 @@ def _built(repo: Path, write_record: Any, tmp_path: Path, *, post: bool,
     for stage in ("clarify", "plan"):
         if stage == "plan":
             agree_plan(repo, SESSION)
+            no_design(repo)
         assert _run(repo, "gate", stage, "--intent", "INT-001", "--findings", low) == 0
     if post:
         proof.set_plan(open_core(repo), "SR-040", "see it from main", "command", True,

@@ -94,10 +94,11 @@ def repin_own_source(core: Core, record_id: str) -> list[dict[str, Any]]:
 
 def new_record(core: Core, kind: str, fields: Mapping[str, Any], body: str = "", *,
                derives_from: Sequence[str] = ()) -> Record:
-    """``iaso new <kind>``: one record with the next ID, proposed."""
+    """``iaso new <kind>``: one record with the next ID, proposed. Its title was held to the limit
+    where it was written (``short_title``, ``title_or``): one taken from a question stands whole."""
     if kind not in KINDS:
         raise CaptureError(f"unknown kind {kind!r} (one of {', '.join(KINDS)})")
-    title = short_title(str(fields.get("title") or ""))
+    title = " ".join(str(fields.get("title") or "").split())
     if not title:
         raise CaptureError("a record needs a title")
     index = core.index()

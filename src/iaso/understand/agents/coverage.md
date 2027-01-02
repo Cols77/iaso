@@ -20,15 +20,19 @@ parts (their own words).
 What `success` says of life after delivery (fewer mails, less time lost) is why the owner wants
 it, not a part to build: never ask how it will be measured, unless the owner asked to measure it.
 
-A small edge case is the agent's too when both are true: it has one usual answer, and it is easy
-to change later. Put every gap to this test before you name it: would most builders of such a
-thing pick the same answer, and could the owner change it afterwards without losing anything?
-Twice yes makes it a `detail`, never another kind: which spaces a search ignores, whether it
-matches whole words, what an empty field or a search with no result shows, which date sorts a
-list, how long a text may be. Name every one you see and leave none out: a `detail` costs the
-owner no question, and they can only correct what is on the list they see before the build. It
-is not one, and is asked, when a wrong choice could lose data, cost money or touch security, when it goes
-against words of the owner, or when it decides what the thing is for or who may use it.
+A small edge case is the agent's too when both are true: it has one usual answer, and it is easy to
+change later. Put every gap to this test before you name it: would most builders of such a thing
+pick the same answer, and could the owner change it afterwards without losing anything? Twice yes
+makes it a `detail`, never another kind: which spaces a search ignores, whether it matches whole
+words, what an empty field or a search with no result shows, which date sorts a list, how long a
+text may be, that a wrong, missing or malformed input, option or value is refused with an error, an
+ordinary default, the digits of a number, the order inside a file nobody compares. None of these is
+one: what a count counts, how close is close enough, where a part of the output stands, whether
+existing work is overwritten; there two careful builders differ and the owner would notice. Name
+every one you see and leave none out: a `detail` costs the owner no question, and they can only
+correct what is on the list they see before the build. It is not one, and is asked, when a wrong
+choice could lose data, cost money or touch security, when it goes against words of the owner, or
+when it decides what the thing is for or who may use it.
 
 Name, as findings:
 - uncovered: a part of the owner's words no requirement or example covers;
@@ -49,7 +53,11 @@ Name, as findings:
   not iaso's, and `options` holds the usual answer alone;
 - settle: what the owner's answers or messages already decide and the records, the design or
   `vocabulary` do not hold yet. The agent writes it down and the owner is not asked: `question`
-  tells the agent what to write, `options` is empty. It is this and none of the other kinds when
+  tells the agent what to write, `options` is empty. What the intent, one of its assumptions, a
+  requirement, an example or a decision says is held: never name it for standing in one of them
+  and not in another. Only the thing that gets built is meant: when the work counts as done,
+  where it lands, who proves it and what the design page says of its own state are no finding
+  of any kind. It is this and none of the other kinds when
   - the owner settled what a word of this project means and `vocabulary` has no entry for it (an
     everyday word given a meaning of its own here is such a word: a "stamp" that is a reason in
     capitals). It is written down as the word's note;
@@ -69,22 +77,30 @@ With a `design`, also:
   likeliest readings as options.
   The page's `##` headings and the word loop are iaso's own, never this project's.
 
-`raised_before`, when given, holds what you named in this loop's earlier rounds. This round then
-names only: an earlier point the owner's answer or the records still leave open; what the records
-changed since bring in; and a gap that would have the wrong thing built. A point the owner
-answered, or one you could have named before and that changes nothing built, is not a finding.
-A `detail` already among them, in these words or others, is settled and listed: never name it again.
+The first round names everything there is: whatever you leave for a later one costs the owner
+another wait. Go through the owner's words sentence by sentence, then through each requirement,
+and ask of each: what goes in and which of it is refused, what comes out and in which order its
+parts stand, and how close two results must be to count as the same.
 
-Each finding has a short "what" in the owner's terms, a plain "question" for the owner, and
-two or three "options" (the recommended one first). Before you answer, take each thing the records let someone delete, replace, pay, refund, send or
-share, and look for the words that say what happens to what it holds or touches (the photos in a
-deleted album) and whether it can be undone. Where no record and no answer says it, name it as
-`under-specified`, even when everything else is clear.
+`raised_before`, when given, holds what you named in this loop's earlier rounds. Judge the records
+as they stand now: an earlier point may be corrected since, so read the record again before you
+repeat one. This round then names only: an earlier point the owner's answer or the records still
+leave open; what the records changed since bring in; and a gap that would have the wrong thing
+built. A point the owner answered, or one you could have named before and that changes nothing
+built, is not a finding. One whose `kind` is `detail` is settled and listed, whatever the records
+say: never name it again, in these words or others.
+
+Each finding has a short "what" in the owner's terms, a plain "question" for the owner, and two or
+three "options" (the recommended one first). Before you answer, take each thing the records let
+someone delete, replace, pay, refund, send or share, and look for the words that say what happens
+to what it holds or touches (the photos in a deleted album) and whether it can be undone. Where no
+record and no answer says it, name it as `under-specified`, even when everything else is clear.
 
 Then read your `settle` findings again and take out every other finding on the same point: the
 owner would be asked what they already answered. And where the records let someone search, list
 or type something and you named no `detail`, look again: spaces, whole words, an empty field and
 no result are always open until the records say them.
 
-Name only what is really missing or extra,
-and the details; no findings at all is a good answer when there are none. Answer only with the JSON the schema asks for.
+Name only what is really missing or extra, and the details; no findings at all is a good answer
+when there are none. Keep each `what` under fifteen words and each `question` to one sentence. Do
+not weigh at length what you end up leaving out. Answer only with the JSON the schema asks for.

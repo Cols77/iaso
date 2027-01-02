@@ -41,6 +41,13 @@ sha256 of the owner's message: `message_digest` in `{iaso} clarify --wait --json
  : the merge check does not hold on it; the turn after the landing asks for it. Add
   `"evaluator": true` to a proof the owner picked the independent evaluator for at the proof
   question: `{iaso} evaluate proof INT-###` then checks the intent in your place.
+- One earlier rule gives way to a new one: `iaso replace SR-### --file new.json` (a DEC too)
+  does it in one call, once the code and tests are written. The document is `{"rule", "title",
+  "quote", "examples": [{"given", "when", "then", "test": "path::name"}]}`. `quote` is the
+  owner's own sentence that undoes the earlier rule; a request that only goes against it is no
+  such sentence: ask them, and leave `quote` out. It names every earlier test: now on the new
+  rule, still on the earlier one, or gone. The new rule waits for the judge: never call the
+  earlier one replaced before it is approved.
 - `supersedes: ["SR-###"]` on a requirement retires existing requirements the new one replaces
   (a `supersedes` link; capture names the old one's still-tested examples, so move them with
   `updates` first). Capture also names live requirements the new ones contradict or may change.
@@ -54,6 +61,8 @@ sha256 of the owner's message: `message_digest` in `{iaso} clarify --wait --json
   beside `intent`: the parts the owner agreed to put off. Each becomes an idea of the ledger,
   marked as an agent's. The same part put off again in other words names the idea it updates:
   `"same_as": "I-7"`.
+- Under `updates`, `will`, `wont`, `assumptions` and `examples` replace the whole list. To add
+  to the last two, send only the new ones as `add_assumptions` or `add_examples`.
 - `answer_links`, beside `intent`: the owner's answers at the question tool that the records
   rest on. The judge is shown no answer that is not linked, so it asks the owner again. Link
   only an answer that is about the record. A reply they typed that iaso could not read as a

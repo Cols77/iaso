@@ -4,6 +4,7 @@ next one reads only what changed since (report-7325ef5f: 13 full reviews of one 
 from __future__ import annotations
 
 import difflib
+import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -12,6 +13,8 @@ from typing import Any
 from iaso import concepts
 from iaso.study import brief_check
 from iaso.study.preview import digest
+from iaso.study.preview import text as text_of
+from iaso.study.quick_check import lines_of
 from iaso.understand import files
 
 ROUNDS = 2      # the owner, 2027-01-01: "Yes, at most two reviews (Recommended)"
@@ -106,7 +109,11 @@ def opening(data: Mapping[str, Any], args: Any, second: Path) -> str:
         f"- brief: {Path(args.preview_file).resolve()}", f"- second part: {second}",
         f"- save your answer in: {second.with_suffix('').with_suffix('.answer.json')}", "",
         "Read the brief alone and write down your first-pass answers. Only then open the second "
-        "part: it shows the plan.", ""])
+        "part: it shows the plan.", "",
+        "Save this form, also when your task asks for another one:", "",
+        '{"revision": "' + data["revision"] + '", "examples": [], "untested": {}, "findings": '
+        '[{"level": "high|medium|low", "what": "", "owner": "only when the plan goes against the '
+        'owner: their words, word for word"}]}', ""])
 
 
 def task(core: Any, data: Mapping[str, Any], args: Any, last: Mapping[str, Any],
@@ -129,9 +136,14 @@ def task(core: Any, data: Mapping[str, Any], args: Any, last: Mapping[str, Any],
         lines += ["This is the first review: read everything.", ""]
     if said:
         lines += ["## The owner's own words in this loop", "",
-                  *(f"- asked: {' '.join(s['asked'].split())}\n  answered: "
+                  "Before anything else, in every review: take these one by one and compare each "
+                  "with the plan as it is now. Where the plan does something they rule out, report "
+                  "it with the words in `owner`: nothing else holds the plan after its second "
+                  "review.", "",
+                  *(f"{n}. asked: {' '.join(s['asked'].split())}\n   answered: "
                     f"{' '.join(s['words'].split())}" if s.get("asked")
-                    else f"- {' '.join(s['words'].split())}" for s in said), ""]
+                    else f"{n}. {' '.join(s['words'].split())}"
+                    for n, s in enumerate(said, 1)), ""]
     notes = [s for s, was_ in data["notes"].items() if last.get("notes", {}).get(s) != was_]
     if notes:
         lines += ["## Concept notes that are new or changed" if last else "## Concept notes", "",
@@ -192,9 +204,77 @@ def rounds(loop_path: Path) -> int:
     return len(given(loop_path).get("answers", ()))
 
 
-def anew(loop_path: Path) -> None:
-    """The loop went back to its plan: the new one gets its own reviews."""
-    if held := given(loop_path):
+def claim(loop_path: Path) -> None:
+    """A saved answer that names no revision answers the task it was saved after: the reviewers of
+    numer-r (2027-01-01) followed a form of the agent's, and nine reviews counted as two."""
+    saved, held = answer(loop_path), given(loop_path)
+    task_file = _kept(loop_path).with_suffix(".md")
+    try:
+        raw = json.loads(saved.read_text(encoding="utf-8"))
+        late = saved.stat().st_mtime_ns >= task_file.stat().st_mtime_ns
+    except (OSError, ValueError):
+        return
+    raw = {"findings": raw} if isinstance(raw, list) else raw
+    if late and isinstance(raw, dict) and not raw.get("revision") and "first" not in held \
+            and isinstance(raw.get("findings"), list) and held.get("revision"):
+        files.write_json_atomic(saved, {**raw, "revision": held["revision"]})
+
+
+def _required(records: Iterable[Mapping[str, Any]]) -> set[str]:
+    return {r["id"] for r in records if str(r["id"]).startswith("SR-")}
+
+
+def spent(loop_path: Path, records: Sequence[Mapping[str, Any]]) -> bool:
+    """The plan had its reviews. What is reworded after them, in it or in a requirement, is checked
+    quickly; a requirement added or dropped makes it another plan. A reviewer's finding in the
+    owner's own words still brings a review: cmd_intent asks _still_against beside this."""
+    held = given(loop_path)
+    return (rounds(loop_path) >= ROUNDS and "findings" in held
+            and _required(held["records"]) == _required(records))
+
+
+def quick(loop_path: Path) -> Path:
+    """What the quick check after the last review found, in a reviewer's form for the gate."""
+    return _kept(loop_path).with_suffix(".quick.json")
+
+
+def checked(loop_path: Path, revision: str) -> bool:
+    """Whether this revision, which nobody reviewed, had the quick check."""
+    held = files.read_json(quick(loop_path))
+    return isinstance(held, Mapping) and held.get("revision") == revision
+
+
+def check_quickly(core: Any, loop_path: Path, data: Mapping[str, Any],
+                  said: Sequence[Mapping[str, str]]) -> dict[str, Any]:
+    """The plan as it is now against the one reviewed last, in seconds and with no reviewer."""
+    from iaso.study import quick_check
+
+    held = given(loop_path)
+    found = quick_check.check(core, held, data, said)
+    files.write_json_atomic(quick(loop_path), {
+        "revision": data["revision"], "findings": [*held["findings"], *found["findings"]]})
+    return found
+
+
+def _before(path: Path) -> str:
+    try:
+        return text_of(path)
+    except ValueError:
+        return ""
+
+
+def changed(loop_path: Path) -> bool:
+    """Whether the plan or its brief is no longer the one reviewed last."""
+    held = given(loop_path)
+    return any(_before(Path(held["files"][name])) != held[key]
+               for name, key in (("plan", "plan"), ("brief", "body")))
+
+
+def anew(loop_path: Path, records: Sequence[Mapping[str, Any]]) -> None:
+    """A plan gets its two reviews again only when a requirement was added or dropped since the
+    last one. What a new answer of the owner changes is checked quickly, like any other change."""
+    held = given(loop_path)
+    if held.get("answers") and _required(held["records"]) != _required(records):
         files.write_json_atomic(_kept(loop_path), {**held, "answers": []})
 
 
@@ -206,7 +286,7 @@ def untested(index: Mapping[str, Any], ids: Iterable[str], plan: str) -> list[st
 
 def forget(loop_path: Path) -> None:
     """SR-308: the ended loop leaves no working file."""
-    for end in (".json", ".md", ".plan.md", ".answer.json"):
+    for end in (".json", ".md", ".plan.md", ".answer.json", ".quick.json"):
         _kept(loop_path).with_suffix(end).unlink(missing_ok=True)
 
 
@@ -225,24 +305,27 @@ def prepare(core: Any, loop_path: Path, data: Mapping[str, Any], args: Any,
         first.append("the plan names no test for these examples: " + ", ".join(bare))
     out: dict[str, Any] = {"first": first, "terms": unexplained(root, data["body"]),
                            "review": None, "answer": str(answer(loop_path))}
-    if first and levels.stop("gate.form", "no review yet: settle what `first` lists", root,
-                             hint="settle what `first` lists before you start the reviewer"):
-        return out
     last = given(loop_path)
     answers = list(last.get("answers", ()))
     task_file = _kept(loop_path).with_suffix(".md")
     named = {"plan": str(Path(args.plan_file).resolve()),
              "brief": str(Path(args.preview_file).resolve()),
              "baseline": args.baseline, "sources": list(args.baseline_source)}
+    if first and levels.stop("gate.form", "no review yet: settle what `first` lists", root,
+                             hint="settle what `first` lists before you start the reviewer"):
+        # the files are kept, so a reviewer started too early is told why there is nothing to read
+        files.write_json_atomic(_kept(loop_path), {**last, "files": named, "first": first})
+        return out
     if (last.get("revision") != data["revision"] or "findings" in last
-            or last.get("files") != named or not task_file.is_file()):
+            or last.get("files") != named or "first" in last or not task_file.is_file()):
         notes = _notes(root, data["body"])
         if "findings" not in last:      # nobody read that one, or its answer never came back
             last = {}
         text = task(core, {**data, "notes": notes}, args, last, said)
         files.write_json_atomic(_kept(loop_path), {
             **{k: data[k] for k in ("revision", "body", "plan", "records")}, "notes": notes,
-            "files": named, "answers": answers})
+            "files": named, "answers": answers,
+            "texts": {r["id"]: lines_of(core.index()[r["id"]]) for r in data["records"]}})
         second = task_file.with_suffix(".plan.md")
         second.write_text(text, encoding="utf-8")
         task_file.write_text(opening(data, args, second), encoding="utf-8")
