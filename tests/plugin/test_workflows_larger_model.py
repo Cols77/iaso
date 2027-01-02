@@ -11,12 +11,13 @@ from .test_workflows import OK, PLAN, run
 pytestmark = pytest.mark.sr("SR-514")
 CASE = {"id": "c1", "kind": "stale-link", "target": "SR-1", "detail": "d"}
 FAIL = {"resolved": False, "finding": "still stale"}
+ROUNDS = ["haiku", *["sonnet", "sonnet"] * 3]      # the facts, then three times fix and check
 
 
-def test_debug_cases_failed_round_asks_instead_of_running_on_opus() -> None:
+def test_debug_cases_failed_rounds_ask_instead_of_running_on_opus() -> None:
     ran = run("debug-cases", {"cases": [CASE], "worktree": "/w"},
               {"fix c1": [{"resolved": True, "finding": "x"}], "verify c1": [FAIL]})
-    assert [c["model"] for c in ran["calls"]] == ["sonnet", "sonnet"]
+    assert [c["model"] for c in ran["calls"]] == ROUNDS
     assert ran["result"]["resolved"] == [] and len(ran["result"]["questions"]) == 1
     asked = ran["result"]["questions"][0]
     assert asked["id"] == "c1" and "model" in asked["question"].lower() and asked["options"]
@@ -26,7 +27,7 @@ def test_debug_cases_benchmark_run_asks_too_and_names_free_only() -> None:
     ran = run("debug-cases", {"cases": [CASE], "worktree": "/w", "benchmark": True,
                               "free_only": True},
               {"fix c1": [{"resolved": True, "finding": "x"}], "verify c1": [FAIL]})
-    assert [c["model"] for c in ran["calls"]] == ["sonnet", "sonnet"]
+    assert [c["model"] for c in ran["calls"]] == ROUNDS
     assert ran["result"]["resolved"] == [] and len(ran["result"]["questions"]) == 1
     assert "free models only" in ran["result"]["questions"][0]["question"]
 
