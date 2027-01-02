@@ -194,17 +194,40 @@ def answered(core: Any, asked: str, *, session: str = "",
     return sorted(found, key=lambda row: row[0])[-1] if found else None   # a tie: the later
 
 
-def show(core: Any, intent: str, data: dict[str, Any]) -> list[str]:
+ASKABLE = 1800      # shortcut: a host's question window refuses about 2,000 characters, and none
+#                     says its limit; one number for all until a host is seen to take less
+
+
+def show(core: Any, intent: str, data: dict[str, Any], ask: str = "") -> list[str]:
+    """The plan, and the question that puts it to the owner: iaso's own, or ``ask``, the agent's
+    short wording of it, which their yes answers for the plan as printed here (SR-620 EX-5)."""
     from iaso import levels
+    from iaso.understand import cmd_intent
 
     shown = lines(core, intent, data)
     asked = question(core, intent, data)
-    data.setdefault("verification", {}).update(
-        shown=shown, question=asked["questions"][0]["question"])
+    whole, ask = asked["questions"][0]["question"], " ".join(ask.split())
+    if len(ask) > ASKABLE:
+        raise ValueError(f"--ask is {len(ask):,} characters; a question window takes about "
+                         f"{ASKABLE:,}")
+    text = ask or (whole if len(whole) <= ASKABLE else "")
+    asked["questions"][0]["question"] = text
+    held = data.setdefault("verification", {})
+    if (held.get("question"), held.get("whole", held.get("question"))) != (text, whole):
+        held["asked_at"] = cmd_intent._now()    # a yes from before was to another plan
+    held.update(shown=shown, question=text, whole=whole)
     if levels.level("gate.verification-plan", core.root) != levels.BLOCK:
         return [*shown, "iaso: the owner is not asked here: change a line that checks too little "
                 "(verify --line <ID> --check --by --when) and note the plan in one line of your "
                 "reply"]
+    if not text:
+        return [whole, f"iaso: that is {len(whole):,} characters, too long for a question window. "
+                "Give the owner this plan in your reply, in plain words, then ask for their "
+                "decision in a short question of your own: verify --show --ask \"<question>\" "
+                "prints it with its options"]
+    if ask:
+        return [whole, "iaso: give the owner this plan in your reply, in plain words, and then ask "
+                "exactly this:", json.dumps(asked)]
     return [*shown, json.dumps(asked)]
 
 
@@ -281,7 +304,10 @@ def _not_agreed(core: Any, intent: str, data: Mapping[str, Any], held: Mapping[s
                 session: str) -> str:
     if held["shown"] != lines(core, intent, data):
         return "it changed since the owner saw it (iaso intent verify --show)"
-    said = answer(core, held.get("question") or "", session=session)
+    if not held.get("question"):
+        return ("it is too long for a question window. Give it to the owner in your reply and ask "
+                "in your own short words (iaso intent verify --show --ask \"<question>\")")
+    said = answer(core, held["question"], session=session, since=held.get("asked_at", ""))
     if said is None:
         return ("the owner has not answered it. Put the question verify --show prints to them in "
                 "the question tool, word for word")
