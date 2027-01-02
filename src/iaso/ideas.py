@@ -711,6 +711,16 @@ def put_off(root: Path | str, items: list[dict[str, str]], loop: str,
     """SR-647: each part the loop ``loop`` puts off is an idea. The same part again, from it or
     from an intent it ``replaces``, updates its idea; one only close to another is added and
     names it, for the clean-up to sort out."""
+    from iaso import gitfolder
+
+    if gitfolder.closed(root):
+        # shortcut: a sandboxed command only adds; a part said again in other words keeps its
+        # first ones. A write that rewords in ``gitfolder`` is the upgrade if that is missed
+        have = [r["text"] for r in load(root) if r["loop"] in (loop, *replaces)]
+        fresh = [{"text": i["idea"], "why": i["why"], "loop": loop, "priority": "none",
+                  "reason": ""} for i in items
+                 if not i.get("same_as") and not any(_same(t, i["idea"]) for t in have)]
+        return gitfolder.ask(root, "ideas", ideas=fresh) if fresh else []
     out = []
     with change(root) as rows:
         for item in items:
@@ -733,10 +743,6 @@ def put_off(root: Path | str, items: list[dict[str, str]], loop: str,
 def add(root: Path | str, text: str, *, by: str = "agent", why: str = "", loop: str = "",
         said: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Save one idea. The same owner message seen twice (a hook run again) stays one idea."""
-    from iaso import gitfolder
-
-    if by == "agent" and not said and gitfolder.closed(root):
-        return gitfolder.ask(root, "idea", text=text, why=why, loop=loop)
     with change(root) as rows:
         if said:
             key = [said.get(k) for k in ("digest", "session", "at")]
@@ -893,16 +899,25 @@ def _add(root: Path, args: argparse.Namespace) -> list[str]:
         items = [{"idea": args.text, "why": args.why, "priority": args.priority,
                   "reason": args.reason}]
     loop = args.loop if args.loop is not None else _loop_here(root)
+    from iaso import gitfolder
+
+    out = [f"not added, already built by {item['built']}: {item['idea']}"
+           for item in items if item.get("built")]
+    found = [{"text": str(item["idea"]).strip(), "why": str(item["why"]).strip(),
+              "loop": str(item.get("loop") or loop), "priority": str(item["priority"]),
+              "reason": str(item.get("reason") or "").strip()}
+             for item in items if not item.get("built")]
+    return out + (gitfolder.ask(root, "ideas", ideas=found) if gitfolder.closed(root)
+                  else agents_ideas(root, found))
+
+
+def agents_ideas(root: Path | str, found: list[dict[str, str]]) -> list[str]:
+    """Save ideas of the agent's; a line for each."""
     out = []
     with change(root) as rows:
-        for item in items:
-            if item.get("built"):
-                out.append(f"not added, already built by {item['built']}: {item['idea']}")
-                continue
-            near = nearest(rows, str(item["idea"]))
-            row = new(rows, str(item["idea"]).strip(), why=str(item["why"]).strip(),
-                      loop=str(item.get("loop") or loop), priority=str(item["priority"]),
-                      reason=str(item.get("reason") or "").strip(), near=near)
+        for idea in found:
+            near = nearest(rows, idea["text"])
+            row = new(rows, near=near, **idea)
             out += [f"{row['id']} added, marked as the agent's: {row['text']}",
                     *filter(None, [near_line(near)])]
     return out

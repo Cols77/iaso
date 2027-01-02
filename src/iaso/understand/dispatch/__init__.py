@@ -173,6 +173,9 @@ class Logged:
             on_step: Callable[[str], None]) -> Mapping[str, Any]:
         from iaso import modelruns
 
+        if os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED"):    # Codex's name for it
+            raise DispatchError("run", "Codex's sandbox has no network, so iaso asks at the end "
+                                       "of the turn, outside it")
         try:
             answer = self.inner.run(job, system=system, user=user, schema=schema,
                                     on_step=on_step)

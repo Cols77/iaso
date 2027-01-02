@@ -162,11 +162,18 @@ def _pin(main: Path, _tree: Any, pin: Any, text: Any) -> None:
                                    data=_text(text).encode()))
 
 
-def _idea(main: Path, _tree: Any, text: Any, why: Any, loop: Any) -> dict[str, Any]:
-    """Add an idea, always as the agent's. At worst the list gets one nobody wants."""
-    from iaso import ideas
+def _ideas(main: Path, _tree: Any, ideas: Any) -> list[str]:
+    """Add ideas, always as the agent's. At worst the list gets some nobody wants."""
+    from iaso import ideas as ledger
 
-    return ideas.add(main, _text(text), by="agent", why=_text(why), loop=_text(loop))
+    fields = {"text", "why", "loop", "priority", "reason"}
+    if not isinstance(ideas, list) or not all(
+            isinstance(i, dict) and set(i) == fields
+            and all(isinstance(v, str) for v in i.values()) for i in ideas):
+        raise Refused("not ideas with their words")
+    for idea in ideas:
+        ledger._rated(idea["priority"], idea["reason"])
+    return ledger.agents_ideas(main, ideas)
 
 
 def _copy(main: Path, _tree: Any, kind: Any, slug: Any, branch: Any, serves: Any) -> str:
@@ -206,7 +213,7 @@ def _copy(main: Path, _tree: Any, kind: Any, slug: Any, branch: Any, serves: Any
     return str(entry)
 
 
-WRITES: dict[str, Callable[..., Any]] = {"ids": _ids, "pin": _pin, "idea": _idea, "copy": _copy}
+WRITES: dict[str, Callable[..., Any]] = {"ids": _ids, "pin": _pin, "ideas": _ideas, "copy": _copy}
 
 
 # ---- the worker's side -----------------------------------------------------------------------

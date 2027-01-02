@@ -18,12 +18,14 @@ from ids.gitrepo import add_worktree, make_repo, run_git
 
 from iaso import gitfolder, ideas, ids, links, log, workcopy
 from iaso.awareness import gitfiles
+from iaso.cli import main
 from iaso.normalize import canonical_json
 from iaso.paths import IasoPaths
 
 pytestmark = [pytest.mark.sr("SR-257"),
               pytest.mark.skipif(os.name == "nt", reason="Codex's sandbox of a POSIX system")]
 PIN = "sha256:" + "a" * 64
+IDEA = {"text": "colours", "why": "w", "loop": "", "priority": "low", "reason": "r"}
 COPY = {"kind": "fix", "slug": "x", "branch": "fix/x", "serves": {"session": "s1"}}
 
 
@@ -87,8 +89,10 @@ def project(root: Path) -> list[tuple[str, bytes]]:
     {"what": "ids", "data": {"counts": {"requirement": 1}, "high": {"../SR": 1}}},
     {"what": "pin", "data": {"pin": "../../config", "text": "x"}},
     {"what": "pin", "data": {"pin": PIN, "text": None}},
-    {"what": "idea", "data": {"text": "x", "why": "", "loop": "", "by": "owner"}},
-    {"what": "idea", "data": {"text": "x", "why": "", "loop": "", "said": {"digest": "d"}}},
+    {"what": "ideas", "data": {"ideas": [{**IDEA, "by": "owner"}]}},
+    {"what": "ideas", "data": {"ideas": [{**IDEA, "said": {"digest": "d"}}]}},
+    {"what": "ideas", "data": {"ideas": [{**IDEA, "priority": "owner"}]}},
+    {"what": "ideas", "data": {"ideas": [{**IDEA, "why": ["x"]}]}},
 ])
 def test_only_a_named_write_with_plain_data_is_made(repo: Path, raw: Any) -> None:
     before = state(repo)
@@ -179,7 +183,7 @@ def test_whoever_asks_each_write_does_no_more_than_it_says(repo: Path) -> None:
     served(repo, "pin", pin=PIN, text="first")
     served(repo, "pin", pin=PIN, text="second")
     assert links._kept_text(repo, PIN) == "first"       # a version kept is never replaced
-    served(repo, "idea", text="colours", why="", loop="")
+    served(repo, "ideas", ideas=[IDEA])
     assert [row["by"] for row in ideas._read(ideas.path(repo))] == ["agent"]
     head = run_git(repo, "rev-parse", "HEAD")
     assert "yes" in served(repo, "copy", **COPY)
@@ -241,7 +245,7 @@ def _sandbox(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 def test_the_commands_work_in_the_sandbox(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with gitfolder.serving(repo), _sandbox(monkeypatch):
         assert ids.reserve(IasoPaths(repo), "requirement", 2) == ["SR-001", "SR-002"]
-        assert ideas.add(repo, "colours")["by"] == "agent"
+        assert main(["ideas", "add", "colours", "--why", "w", "--root", str(repo)]) == 0
         copy = workcopy.make(repo, "fix", "x", {"session": "s1"}, free_gb=99)
         again = workcopy.make(repo, "fix", "x", {"session": "s1"}, free_gb=99)
     assert copy == again == repo / ".iaso" / "wt" / "fix-x"
@@ -263,7 +267,7 @@ def test_without_the_helper_a_command_says_so_and_waits_once(
             ids.reserve(IasoPaths(repo), "requirement", 1)
         began = time.monotonic()
         with pytest.raises(gitfolder.Closed):
-            ideas.add(repo, "colours")
+            gitfolder.ask(repo, "ideas", ideas=[IDEA])
     assert time.monotonic() - began < 0.1
     monkeypatch.setattr(gitfolder, "_gone", False)
 
