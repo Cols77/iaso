@@ -6,10 +6,13 @@ links are re-checked here, so the hook fits the stop budget: the ones still stal
 no card block the stop once, named as the main session's hold names them (an agent that
 edited nothing is never held); a second stop (``stop_hook_active``) lets it go with a stale
 card per link. Never fails the stop.
+
+It also notes which plan the agent read, for the plan gate (SR-725).
 """
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import TextIO
 
@@ -27,7 +30,25 @@ def _recorded(ctx: HookContext) -> dict[Path, list[str]]:
             if isinstance(ids, list) and ids}
 
 
+def _note_reader(ctx: HookContext) -> None:
+    """A reviewer's transcript holds the path of the task iaso gave it: only then are the loops
+    looked at, in every work copy, since a loop may stand in another one than the session."""
+    transcript = Path(str(ctx.data.get("agent_transcript_path") or "-")).read_bytes()
+    if b"plan-review" not in transcript:
+        return
+    from iaso.awareness.gitfiles import worktrees
+    from iaso.study import plan_review
+    from iaso.understand.cmd_intent import loops
+
+    agent = str(ctx.data.get("agent_id") or "a subagent")
+    for root in dict.fromkeys([ctx.root, *(tree.path for tree in worktrees(ctx.root))]):
+        for path, _data in loops(root):
+            plan_review.ended(path, agent, transcript)
+
+
 def handle(ctx: HookContext) -> HookOutput | None:
+    with contextlib.suppress(Exception):    # no transcript, or none that can be read
+        _note_reader(ctx)
     try:
         recorded = _recorded(ctx)
         if not recorded:
