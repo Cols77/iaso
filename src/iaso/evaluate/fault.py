@@ -35,8 +35,8 @@ def complete(said: Any) -> dict[str, str]:
     """``said`` when every part of it is there, else empty: the code is at fault."""
     if not isinstance(said, Mapping):
         return {}
-    kept = {k: " ".join(str(said.get(k) or "").split())
-            for k in ("requirement", "example", *PARTS, "why")}
+    kept = {k: str(said.get(k) or "").strip() for k in PARTS}   # as written: its spaces count
+    kept |= {k: " ".join(str(said.get(k) or "").split()) for k in ("requirement", "example", "why")}
     return kept if all(kept.values()) else {}
 
 
@@ -160,5 +160,9 @@ def correct(core: Any, said: Mapping[str, str]) -> str:
                 "ends, so change nothing and ask nothing of your own about it. Once they answered, "
                 "run the check again: after a yes iaso puts the new wording in itself")
     _put(core, record, said)
+    if any(getattr(e, k) != said[k] for e in core.index()[record.id].examples
+           if e.id == said["example"] for k in PARTS):
+        return (f"{at}. iaso could not put its right wording in the record: {_now(said)}. Report "
+                "that as a fault of iaso's; the same check would only say it again")
     return (f"{at}. iaso corrected that example, leave its wording: {_now(said)}. Run the check "
             "again; the owner is not asked")
