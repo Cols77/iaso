@@ -846,7 +846,7 @@ def lines(rows: list[dict[str, Any]]) -> list[str]:
                        "open and nothing is merged")
         else:   # SR-472: the owner checks it by hand
             # only told and asked, never filed against iaso (owner, 2026-12-07)
-            limit = " (the evaluator's own closed-off place kept it from that, not the code)" \
+            limit = " (the evaluator's own limit, not a fault it saw in the code)" \
                 if r.get("limit") else ""
             run_it = (f"offer the guided check it wrote: iaso proof {i} --guided "
                       f"{shlex.quote(r['check'])} --expect {shlex.quote(r['expect'])} "
