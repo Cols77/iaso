@@ -134,6 +134,10 @@ def run_event(kind: str, data: dict[str, Any], *, host: str, fmt: str,
 
     if stdout is None:
         use_utf8_stdio()
+    if kind == "prompt":    # SR-745: the one text and session logged, and looked for in the record
+        said = event_from_data(kind, data, Path(), host, fmt)
+        data = {**{k: v for k, v in data.items() if k != "text"},
+                "prompt": said.text or "", "session_id": said.session_id}
 
     def handler(ctx: Any) -> Rendered:
         event = event_from_data(kind, ctx.data, ctx.root, host, fmt)

@@ -669,7 +669,7 @@ def _left_open(core: Any, session: str, entry: dict) -> str:
     from iaso import debug
     from iaso.awareness import edit_conflict
     from iaso.awareness.answer import ASKED_FILE
-    from iaso.boundary import one_question
+    from iaso.boundary import no_judge, one_question
     from iaso.capture import proof
     from iaso.mergedriver import conflicts
     from iaso.understand import files, judge
@@ -684,7 +684,8 @@ def _left_open(core: Any, session: str, entry: dict) -> str:
 
     if proof.YES in labels or filed(proof.QUESTIONS_FILE):
         return owner_text.SEEN_WORKING
-    if WAIVE in labels or one_question.asked(entry) or filed(WAIVER_QUESTIONS_FILE):
+    if WAIVE in labels or one_question.asked(entry) or no_judge.asked(entry) \
+            or filed(WAIVER_QUESTIONS_FILE):
         return owner_text.LET_THROUGH
     if filed(conflicts.QUESTIONS_FILE, ASKED_FILE) or any(
             row.get("question") == entry["question"]
@@ -706,7 +707,7 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
     each start only with time left. Returns the keys of the judge questions the answers were
     matched to."""
     from iaso.api import open_core
-    from iaso.boundary import one_question
+    from iaso.boundary import no_judge, one_question
     from iaso.mergedriver.conflicts import stage_choice
     from iaso.understand import files, judge, profile
 
@@ -774,6 +775,10 @@ def _log_answers(ctx: HookContext, entries: list[dict], skipped: list[str],
         core, _pending_files(core, ctx.session_id, one_question.ASKED_FILE), live,
         [digest_of.get(id(e), "") for e in live], lines), []) \
         if any(map(one_question.asked, live)) else []
+    approved += _step(ctx, skipped, "approve-texts", lambda: no_judge.approve(     # SR-743
+        core, _pending_files(core, ctx.session_id, one_question.ASKED_FILE), live,
+        [digest_of.get(id(e), "") for e in live], lines), []) \
+        if any(map(no_judge.asked, live)) else []
     # after the answers are logged: a store it cannot read never costs an answer its entry
     _step(ctx, skipped, "replaced",
           lambda: _say_replaced(core, live, set(matched or ()), key_of, lines))

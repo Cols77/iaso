@@ -918,6 +918,14 @@ BY_PROGRAM = ("  {kind} entry {path} says it is the owner's, and {host}'s own re
               + ", then ask the owner")
 
 
+IN_NO_RECORD = ("  {kind} entry {path} says it is the owner's, and no coding agent on this machine "
+                "has a record of the conversation it names ({host}), so a program may have made it "
+                "up; iaso looked in Claude Code's folder ~/.claude and in Codex's ~/.codex. If "
+                "that conversation was real and is kept in another folder, set CLAUDE_CONFIG_DIR "
+                "or CODEX_HOME to that folder and merge again; otherwise " + PUT_BACK
+                + ", then ask the owner again")
+
+
 OWNER_GONE = ("is the owner's, and this takes it away, so an earlier word of theirs could count "
               "again; " + PUT_BACK + ", and iaso puts it back; the owner changes their mind by "
               "saying so again, not by removing it")
@@ -1035,7 +1043,8 @@ def owner_entries(root: Path, base: str, tip: str = "HEAD", starts: Sequence[str
                 out[path] += SIGNED_BY.format(signer=signer)
         elif entry and _host_doubts(root, entry):      # SR-745
             state, host = hostrecord.doubt(root, entry)
-            out[path] = (BY_PROGRAM if state == hostrecord.PROGRAM else NOT_SAID).format(
+            said = {hostrecord.PROGRAM: BY_PROGRAM, hostrecord.UNKNOWN: IN_NO_RECORD}
+            out[path] = said.get(state, NOT_SAID).format(
                 kind=entry.get("kind"), path=path, host=host, base=_against(base))
     for start in (base,) if starts is None else starts:
         for path, _, before, entry in _changed_entries(root, start, tip, "MTD"):
@@ -1884,8 +1893,11 @@ def hold_lines(report: Any, into: str) -> list[str]:
         out.extend(_capped([owner_text.PREMERGE_SET.format(
             title=r["title"], waiting=", ".join(r["waiting"])) for r in sets]))
         from iaso import levels
+        from iaso.api import open_core
+        from iaso.boundary import no_judge
 
-        if levels.level("ask.judge", Path.cwd()) != levels.BLOCK:    # SR-703 EX-19
+        if levels.level("ask.judge", Path.cwd()) != levels.BLOCK \
+                or no_judge.applies(open_core(Path.cwd())):    # SR-703 EX-19
             out.append("  iaso spec ask makes the one question that can approve them")
     failing = getattr(report, "failing_tests", ())
     if failing:
