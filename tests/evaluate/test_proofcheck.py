@@ -161,8 +161,8 @@ def test_evaluator_timeout_is_not_reported_as_a_sandbox_limit(core, monkeypatch)
 @pytest.mark.sr("SR-397")
 def test_sr397_ex12_the_evaluators_own_limit_is_told_and_asked_and_filed_nowhere(
         core, monkeypatch) -> None:
-    def fake(message, **kwargs):
-        (kwargs["scratch"] / "verdict.json").write_text(json.dumps({
+    def fake(binary, scratch, message, **kwargs):
+        (Path(scratch) / "verdict.json").write_text(json.dumps({
             "verdict": "could not check", "limit": True,
             "summary": "iaso's judge isn't reachable in the box"}), encoding="utf-8")
         return {"text": "done", "session_id": "s", "capped": False, "error": ""}
