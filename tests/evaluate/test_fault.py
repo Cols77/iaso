@@ -66,6 +66,8 @@ def test_an_example_no_code_can_meet_is_corrected_once_by_iaso(core, second) -> 
     assert _example(core) == {"id": "EX-1", "given": "a thing that is ready", "when": "it runs",
                               "then": "it works", "by": "evaluator"}
     assert "(worded by the evaluator)" in "\n".join(_shown(core))
+    (owed,) = proof.unconfirmed_proofs(open_core(core.root), ["SR-001"])     # checked again first
+    assert owed["id"] == "SR-001"
     # the same example again: the code is at fault, and this is the builder's first try
     line = _check(core, Refuses(given="nothing at all"))
     assert "at fault: the code (the evaluator held SR-001 EX-1 at fault, but it was " \
