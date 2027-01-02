@@ -583,6 +583,7 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
     from iaso.capture.records import new_record
     from iaso.contracts import Target
     from iaso.query import superseded_ids
+    from iaso.trace import is_source
 
     base = _base(wt)
     changed = set(_changed(wt, base))       # the whole fix, the rounds kept before this one too
@@ -594,7 +595,7 @@ def _trace_new_code(core: Any, wt_core: Any, wt: Path, case: dict[str, Any],
             if link.target.path and r.id not in gone:
                 linked.setdefault(link.target.path, {})[r.id] = r
     new = _git(wt, "diff", "--cached", "--diff-filter=A", "--name-only", base).split()
-    untraced = [p for p in new if p.startswith("src/") and p not in linked]
+    untraced = [p for p in new if is_source(wt_core, p) and p not in linked]
     made = []
     for path in untraced:
         title = f"{path} added by the fix of {case['id']}"[:80]
@@ -774,7 +775,9 @@ def _checked(core: Any, wt_core: Any, wt: Path, test: str, runner: Runner, judge
             late.append(said)
         return ok, said
 
-    src = [p for p in _changed(wt, _base(wt)) if p.startswith("src/")]
+    from iaso.trace import is_source
+
+    src = [p for p in _changed(wt, _base(wt)) if is_source(wt_core, p)]
     if src and not (ran := covering(src))[0]:
         return ("late", LATE) if late else ("fail", f"the covering tests do not pass ({ran[1]})")
     if rewritten := _rewritten(wt):     # SR-499 EX-3: only the owner changes what a record says
