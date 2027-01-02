@@ -278,7 +278,7 @@ def test_a_line_nobody_typed_is_said_once_with_no_question(
 
 def test_the_hosts_record_makes_up_for_a_missing_row(
         repo: Path, homes: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The hook was cut off, or the store could not be written."""
+    """An older iaso in an open window leaves no row, and a full disk or a cut may not either."""
     _type(repo, "first")
     _write(homes / "claude/projects/-work/s1.jsonl", {
         "type": "user", "timestamp": _now(), "message": {"content": "add a  search page"}})

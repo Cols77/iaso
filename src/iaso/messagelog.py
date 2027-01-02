@@ -32,6 +32,10 @@ NOT_THEIRS = ("iaso: a message of {at} in session {session} is in iaso's log, bu
 
 _ROWS: dict[str, tuple[Any, dict[str, list[str]]]] = {}     # store file -> (its state, its rows)
 
+# store file -> the lines already seen to count, by Python's own hash: a row is never taken back,
+# and a hook reads the log several times
+_SURE: dict[str, set[int]] = {}
+
 
 def _key(line: str) -> str:
     return hashlib.sha256(line.strip().encode("utf-8", "surrogatepass")).hexdigest()
@@ -129,21 +133,27 @@ def known(root: Path | str, lines: Iterable[str]) -> list[str]:
         rows = _rows(path)
     except OSError:
         return lines
-    out: dict[str, str] = {}
+    sure = _SURE.setdefault(str(path), set())
+    out: dict[str, None] = {}
     for line in lines:
-        key = _key(line)
-        if key in out or not line.strip():
+        if line in out or not line.strip():
             continue
+        if hash(line) in sure:
+            out[line] = None
+            continue
+        key = _key(line)
         row = rows.get(key)
         if row is None:
             seen = _in_host(line)
             if seen is not None:
-                row = ["found"] if seen else ["missing", str(int(time.time()))]
-                with contextlib.suppress(OSError):
-                    _add(path, key, *row)
+                late = ["found"] if seen else ["missing", str(int(time.time()))]
+                with contextlib.suppress(OSError):      # no row, no reading: only a row counts
+                    _add(path, key, *late)
+                    row = late
         if row is not None and row[0] != "missing":
-            out[key] = line
-    return list(out.values())
+            out[line] = None
+            sure.add(hash(line))
+    return list(out)
 
 
 def not_theirs(paths: Any) -> list[str]:
