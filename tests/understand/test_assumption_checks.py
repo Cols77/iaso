@@ -17,7 +17,6 @@ from iaso.api import open_core
 from iaso.capture import cli as capture_cli
 from iaso.capture import proof, records
 from iaso.evaluate import proofcheck
-from iaso.understand import cmd_intent, verification
 from understand.fakes import agree_plan
 from understand.test_clarification_stage import SESSION, _run, intent  # noqa: F401
 
@@ -81,6 +80,8 @@ def test_ex2_the_evaluator_is_given_the_assumptions_with_checks_and_results(
 
 
 def test_ex2_a_decisions_result_is_the_one_of_its_check_in_the_plan(intent: Path) -> None:
+    from iaso.understand import cmd_intent, verification
+
     dec = _assume(intent, "Does the terminal draw colours?", "draw colours")
     line = ("verify", "--intent", "INT-001", "--line", dec)
 
