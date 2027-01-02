@@ -598,6 +598,17 @@ def test_a_joined_quote_of_an_answer_holds_the_plan_after_two_reviews(plan, caps
     assert code and "a fixed bound" in said.err and "made up" not in said.err
 
 
+def _hooks_run(root):
+    """The owner's message, as the session's prompt hook takes it in."""
+    import io
+
+    from iaso.hosts.claude_code import prompt
+
+    prompt.main(stdin=io.StringIO(json.dumps({
+        "session_id": SESSION, "cwd": str(root), "hook_event_name": "UserPromptSubmit",
+        "prompt": "go on"})), stdout=io.StringIO(), root=root)
+
+
 def _ends(root, tmp_path, text):
     """A subagent ends in Claude Code: what its hook is given, its transcript among it."""
     import io
@@ -622,6 +633,7 @@ def test_an_answer_the_agent_wrote_itself_is_refused_until_a_reviewer_was_seen(
     path = cmd_intent._find(root, SESSION, "INT-001")[0]
     task = Path(_asked(root, capsys)["review"])
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SESSION)
+    _hooks_run(root)
     forged = json.dumps({"revision": out["revision"], "findings": []})
     for _ in range(3):      # nor do several of them add up to two reviews
         assert _bare(plan, forged) == 1 and _stage(root) == "open"
@@ -634,7 +646,7 @@ def test_an_answer_the_agent_wrote_itself_is_refused_until_a_reviewer_was_seen(
     _ends(root, tmp_path, f"{task}\n{task.read_text(encoding='utf-8')}")
     capsys.readouterr()
     assert _bare(plan, forged) == 0 and _stage(root) == "passed"
-    assert "tells iaso nothing" not in capsys.readouterr().out
+    assert "not known who wrote" not in capsys.readouterr().out
     assert plan_review.rounds(path) == 1
 
 
@@ -644,7 +656,19 @@ def test_where_no_reviewer_can_be_seen_the_gate_passes_and_says_so(plan, capsys)
     out, _ = _inputs(plan, BRIEF, capsys)
     capsys.readouterr()
     assert _bare(plan, json.dumps({"revision": out["revision"], "findings": []})) == 0
-    assert "tells iaso nothing of its subagents" in capsys.readouterr().out
+    assert "not known who wrote the review" in capsys.readouterr().out
+
+
+@pytest.mark.sr("SR-725")
+def test_a_session_where_iasos_hooks_never_ran_is_not_held_for_a_reviewer(
+        plan, capsys, monkeypatch):
+    """An older plugin is still loaded there: no reviewer could ever be seen."""
+    root, *_ = plan
+    out, _ = _inputs(plan, BRIEF, capsys)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SESSION)
+    capsys.readouterr()
+    assert _bare(plan, json.dumps({"revision": out["revision"], "findings": []})) == 0
+    assert "not known who wrote the review" in capsys.readouterr().out
 
 
 @pytest.mark.sr("SR-725")
@@ -656,6 +680,7 @@ def test_with_hints_only_an_unseen_reviewer_is_a_hint(plan, capsys, monkeypatch)
     root, *_ = plan
     out, _ = _inputs(plan, BRIEF, capsys)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SESSION)
+    _hooks_run(root)
     machine("gate.findings: warn")
     levels.forget()
     capsys.readouterr()
