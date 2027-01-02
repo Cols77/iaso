@@ -134,7 +134,8 @@ def _tests(core: Any, record_id: str) -> list[str]:
 def _example_text(example: Any) -> str:
     if example.criterion:
         return f"{example.id}: {example.criterion}"
-    return f"{example.id}: given {example.given}, when {example.when}, then {example.then}"
+    by = f" (worded by the {example.by})" if example.by else ""
+    return f"{example.id}{by}: given {example.given}, when {example.when}, then {example.then}"
 
 
 def record_chain(core: Any, record_id: str, statuses: Mapping[str, Any]) -> list[str]:

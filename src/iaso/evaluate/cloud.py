@@ -237,6 +237,7 @@ def _moved(root: Path, job: Mapping[str, Any]) -> bool:
 
 def _answers(job: Mapping[str, Any], raw: bytes) -> list[Any] | None:
     """The verdicts of ``job``, each for what was asked; None when the text is anything else."""
+    from iaso.evaluate import fault
     from iaso.evaluate.proofcheck import VERDICTS, Verdict
 
     try:
@@ -253,7 +254,9 @@ def _answers(job: Mapping[str, Any], raw: bytes) -> list[Any] | None:
             out.append(Verdict(name, v["verdict"], str(v["summary"]), Path(),
                                *(kind(v[key]) for key, kind in (
                                    ("checked", str), ("limit", bool), ("check", str),
-                                   ("expect", str), ("failure", str)))))
+                                   ("expect", str), ("failure", str))),
+                               # a machine with an older iaso names no fault
+                               fault.complete(v.get("fault"))))
         return out
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
@@ -319,7 +322,8 @@ def remote(job_file: Path, result_file: Path) -> int:
         v = proofcheck.guarded(proofcheck.evaluate, tree, e["name"], e["subject"],
                                model=job["model"], minutes=e["minutes"])
         return {"name": v.name, "verdict": v.verdict, "summary": v.summary, "checked": v.checked,
-                "limit": v.limit, "check": v.check, "expect": v.expect, "failure": v.failure}
+                "limit": v.limit, "check": v.check, "expect": v.expect, "failure": v.failure,
+                "fault": v.fault}
 
     with ThreadPoolExecutor(max_workers=len(job["evaluations"]) or 1) as pool:
         verdicts = list(pool.map(one, job["evaluations"]))

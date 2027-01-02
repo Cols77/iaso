@@ -14,11 +14,12 @@ import subprocess
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from iaso.contracts import OUT_OF_QUOTA
+from iaso.evaluate import fault
 from iaso.evaluate import run as runmod
 from iaso.paths import state_dir
 
@@ -77,7 +78,14 @@ repository. Judge everything else as strictly as ever.
 Be strict: verified only when you saw what the proof states. End by writing verdict.json in \
 your working folder: {"verdict": "verified" | "not verified" | "could not check", \
 "checked": "<what your case checked, in one or two sentences>", \
-"summary": "<what you saw, or what was not shown, or why you could not check>"}. When you \
+"summary": "<what you saw, or what was not shown, or why you could not check>"}. A "not \
+verified" is the code's fault, and stays so whenever you are unsure. Only when no correct code \
+could meet one example as it is written (its arithmetic is wrong, it contradicts the requirement \
+or another example, or it asks for something impossible), you saw the behaviour the requirement \
+asks for work, and nothing else is wrong, add "example_fault": {"requirement": "<its id>", \
+"example": "<EX-n>", "given": "...", "when": "...", "then": "...", "why": "<one sentence>"}, \
+with the whole wording the example should have: it asks for what the requirement's statement \
+already asks, no less and no more. When you \
 could not check only because of your own sandbox (a command your shell refuses, claude or the \
 scripted owner not logged in, no judge key, no network, out of time) and you found no failure \
 in the tree, add "limit": true; never for a proof that only the owner's own screen shows, never \
@@ -178,6 +186,7 @@ class Verdict:
     check: str = ""       # SR-472: the guided check's script, in the repository once kept
     expect: str = ""
     failure: str = ""
+    fault: dict[str, str] = field(default_factory=dict)   # SR-727: an example held at fault
 
 
 def subject(record: Any) -> str:
@@ -487,7 +496,8 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
             summary += f" (not in the evaluated copy, because not committed: {uncopied})"
         check, expect, failure = _read_check(workspace) if verdict == "could not check" \
             else ("", "", "")
-        return Verdict(name, verdict, summary, Path(), checked, limit, check, expect, failure)
+        return Verdict(name, verdict, summary, Path(), checked, limit, check, expect, failure,
+                       fault.read(workspace) if verdict == "not verified" else {})
     finally:
         from iaso.understand.recover import forget_sessions_under
 
@@ -525,16 +535,15 @@ def _report(folder: Path, stamp: str, v: Verdict) -> Verdict:
         text = proof.with_prelude(v.check)
         script = path.with_name(path.stem + "-check.sh")
         _own_write(script, text)
-        fault = proof.guided_faults(text)
-        if fault:
+        wrong = proof.guided_faults(text)
+        if wrong:
             script.unlink(missing_ok=True)
-            summary += f" (the check script it wrote is not offered: {' '.join(fault.split())})"
+            summary += f" (the check script it wrote is not offered: {' '.join(wrong.split())})"
         else:
             check = str(script)
     _own_write(path, f"# {v.name}: the evaluator's verdict\n\nVerdict: {v.verdict}\n\n"
                      f"Checked: {v.checked or 'not stated'}\n\nSaw: {summary}\n")
-    return Verdict(v.name, v.verdict, summary, path, v.checked, v.limit, check, v.expect,
-                   v.failure)
+    return replace(v, summary=summary, report=path, check=check)
 
 
 def _relative(root: Any, path: str) -> str:
@@ -696,6 +705,9 @@ def record(core: Any, members: dict[str, list[str]], given: dict[str, str],
     rows = []
     for v in verdicts:
         limited = []
+        # SR-727: settled before the verdict is logged, which says which example it was
+        said, against = fault.found(core, v, [i for i in members[v.name] if (
+            r := core.index().get(i)) is not None and r.hash == given[i]])
         for sr_id in members[v.name]:
             verdict, summary = v.verdict, v.summary
             # SR-397 EX-6: a verdict counts only for the words the evaluator was given
@@ -705,7 +717,8 @@ def record(core: Any, members: dict[str, list[str]], given: dict[str, str],
                 verdict, summary = "could not check", \
                     "the requirement was reworded while the evaluator ran"
             limit = verdict == "could not check" and bool(getattr(v, "limit", False)) and same
-            got = proof.record_verdict(core, sr_id, verdict, summary, str(v.report), limit)
+            got = proof.record_verdict(core, sr_id, verdict, summary, str(v.report), limit,
+                                       fault.name(said), said)
             if limit:
                 limited.append(sr_id)
             rows.append({"id": sr_id, "verdict": verdict, "summary": summary,
@@ -713,6 +726,9 @@ def record(core: Any, members: dict[str, list[str]], given: dict[str, str],
                          "limit": limit, "check": _relative(core.root, getattr(v, "check", "")),
                          "expect": getattr(v, "expect", ""),
                          "failure": getattr(v, "failure", "")})
+        done = fault.correct(core, said) if said else ""
+        for row in rows[-len(members[v.name]):]:
+            row.update(fault=done, against=against)
         if limited:   # DEC-620: the limit is filed as a defect, once per evaluator run
             from iaso import debug
 
@@ -726,17 +742,20 @@ def lines(rows: list[dict[str, Any]]) -> list[str]:
     out = []
     for r in rows:
         i, why = r["id"], r["summary"]
+        code = "at fault: the code" + (f" ({r['against']})" if r.get("against") else "")
         if r["verdict"] == "verified":
             out.append(f"iaso: {i} verified: {why} (evidence: {r['report']}); the proof is "
                        "confirmed: tell the owner this verdict, that it is confirmed (not "
                        "pending their acceptance) and where the evidence is; ask nothing")
+        elif r["verdict"] == "not verified" and r.get("fault"):   # SR-727
+            out.append(f"iaso: {i} not verified: {why}; {r['fault']}")
         elif r["verdict"] == "not verified" and r["retry_left"]:
-            out.append(f"iaso: {i} not verified: {why}; fix it and run iaso evaluate proof "
-                       f"{i} again; the owner is not asked")
+            out.append(f"iaso: {i} not verified: {why}; {code}; fix it and run iaso "
+                       f"evaluate proof {i} again; the owner is not asked")
         elif r["verdict"] == "not verified":
             out.append(f"iaso: {i} still not verified after the retry: tell the owner in one "
-                       f"plain line what was not shown ({why}); the loop stays open and "
-                       "nothing is merged")
+                       f"plain line what was not shown ({why}); {code}; the loop stays "
+                       "open and nothing is merged")
         else:   # SR-472: the owner checks it by hand
             filed = "; the evaluator's own sandbox limit is filed as a defect" \
                 if r.get("limit") else ""

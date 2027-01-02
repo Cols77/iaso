@@ -126,7 +126,8 @@ def parse_examples(record_id: str, raw: Any) -> tuple[Example, ...]:
             raise RecordError(f"{record_id}: example {i} needs an id of the form EX-n or AC-n")
         out.append(Example(id=str(item["id"]), given=str(item.get("given") or ""),
                            when=str(item.get("when") or ""), then=str(item.get("then") or ""),
-                           criterion=str(item.get("criterion") or "")))
+                           criterion=str(item.get("criterion") or ""),
+                           by=str(item.get("by") or "")))
     return tuple(out)
 
 

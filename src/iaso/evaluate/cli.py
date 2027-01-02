@@ -18,7 +18,7 @@ def _proof(command: str, argv: list[str], own: bool = False) -> int:
     from iaso.api import open_core
     from iaso.capture.records import CaptureError
     from iaso.cliutil import resolve_root
-    from iaso.evaluate import proofcheck, waiting
+    from iaso.evaluate import fault, proofcheck, waiting
 
     parser = argparse.ArgumentParser(
         prog=f"iaso {command} proof",
@@ -38,6 +38,9 @@ def _proof(command: str, argv: list[str], own: bool = False) -> int:
     args = parser.parse_args(argv)
     try:
         core = open_core(resolve_root(args.root))
+        if not own and (settled := fault.settle(core, args.ids)):
+            print("\n".join(settled))
+            core = open_core(core.root)
         if args.cloud:
             from iaso.evaluate import cloud
 
