@@ -1171,7 +1171,7 @@ def host_lines(root: Path, base: str, tip: str) -> list[str]:
                     f"{host}'s own record of the conversation does not show it, which is only a "
                     "hint there" if state == hostrecord.MISSING else
                     f"{host}'s own record of the conversation does not say in a way iaso knows "
-                    "whether the owner typed it" if state == hostrecord.UNCLEAR else
+                    "whether the owner typed it" if state == hostrecord.UNMARKED else
                     "no record of that conversation was there to confirm it"))
     return out
 

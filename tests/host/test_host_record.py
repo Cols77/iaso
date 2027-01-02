@@ -412,7 +412,7 @@ def test_an_unknown_mark_takes_nothing_from_the_owner_and_is_named(
     _later(repo, monkeypatch)
     hostrecord.look_all(repo)
     find_prompt(open_core(repo), prompt_digest("add a search page"))
-    assert hostrecord.doubt(repo, _approval("add a search page")) == ("unclear", "Claude Code")
+    assert hostrecord.doubt(repo, _approval("add a search page")) == (hostrecord.UNMARKED, "Claude Code")
     assert not premerge._host_doubts(repo, _approval("add a search page"))
 
 

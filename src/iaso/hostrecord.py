@@ -26,9 +26,9 @@ from typing import Any
 from iaso.paths import IasoPaths
 
 FOUND, MISSING, NO_RECORD = "found", "not found", "no record"
-# the host holds it, but says a program sent it (``claude -p``, a prompt an agent scheduled), or
-# says nothing iaso knows about where it came from
-PROGRAM, UNCLEAR = "sent by a program", "unclear"
+# the host's record holds these words too (so no line an agent only added), but says a program sent
+# them (``claude -p``, a prompt an agent scheduled), or has no mark iaso knows of who sent them
+PROGRAM, UNMARKED = "sent by a program", "found, sender not marked"
 STAND_IN = "stand-in"       # in the owner's store of a scratch repository: a scripted owner speaks
 CLAUDE, CODEX = "Claude Code", "Codex"
 HOLDS = (CLAUDE,)           # a host's real click was seen to be in its record; Codex only hints
@@ -167,7 +167,7 @@ def _typed_in_claude(entry: Mapping[str, Any]) -> Iterator[str]:
 
 
 def _sender(entry: Mapping[str, Any]) -> str:
-    """Who sent a message, by Claude Code's own marks. ``UNCLEAR`` for a mark iaso doesn't know
+    """Who sent a message, by Claude Code's own marks. ``UNMARKED`` for a mark iaso doesn't know
     and for none, as an older or newer Claude Code may leave: that takes nothing from the owner."""
     held = entry.get("attachment")
     origin = (held if isinstance(held, Mapping) else entry).get("origin")
@@ -180,7 +180,7 @@ def _sender(entry: Mapping[str, Any]) -> str:
     if kind in ("peer", "task-notification", "auto-continuation") \
             or source == "system" and entry.get("turnOrigin") == "scheduled":
         return PROGRAM
-    return UNCLEAR
+    return UNMARKED
 
 
 def _headless(entry: Mapping[str, Any]) -> bool:
@@ -198,7 +198,7 @@ def _in_claude(event: Mapping[str, Any]) -> str | None:
         seen = {_sender(entry) for entry in _lines(paths, '"type":"user"', '"prompt"')
                 if _near(event, entry)
                 and any(_words(text) == event["said"] for text in _typed_in_claude(entry))}
-        return next((s for s in (FOUND, PROGRAM, UNCLEAR) if s in seen), MISSING)
+        return next((s for s in (FOUND, PROGRAM, UNMARKED) if s in seen), MISSING)
     asked: Any = None
     for entry in _lines(paths, event["call"]) if event["call"] else ():
         message = entry.get("message")
@@ -276,12 +276,12 @@ def _settle(path: Path) -> tuple[str, str]:
     event = read_json(path)
     if not isinstance(event, dict):
         return "", ""
-    if event.get("seen") in (FOUND, PROGRAM, UNCLEAR):
+    if event.get("seen") in (FOUND, PROGRAM, UNMARKED):
         return str(event["seen"]), str(event.get("host") or "")
     state, host = _look(event, path.parent.parent)
     if state == FOUND:
         kept: dict[str, Any] = {"seen": FOUND}
-    elif state in (PROGRAM, UNCLEAR):
+    elif state in (PROGRAM, UNMARKED):
         kept = {"seen": state, "host": host}
     elif time.time() - float(event.get("at") or 0) < SETTLES_S:
         return "", ""

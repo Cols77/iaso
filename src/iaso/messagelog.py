@@ -128,7 +128,7 @@ def _in_host(line: str, store: Path) -> str | None:
         return "missing"
     state = hostrecord._look({"session": session, "at": at, "said": hostrecord._words(text)},
                              store)[0] if Path(session).name == session else hostrecord.MISSING
-    if state in (hostrecord.FOUND, hostrecord.UNCLEAR):
+    if state in (hostrecord.FOUND, hostrecord.UNMARKED):    # both: the host's record holds it
         return "found"
     if state == hostrecord.PROGRAM:
         return "program"
