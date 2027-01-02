@@ -403,7 +403,11 @@ def test_attempt_a_program_runs_the_owners_side_of_codex(
 
 
 @pytest.mark.sr("SR-746")
-@pytest.mark.parametrize("marks", [{}, {"origin": {"kind": "phone"}, "promptSource": "remote"}])
+@pytest.mark.parametrize("marks", [
+    {}, {"origin": {"kind": "phone"}, "promptSource": "remote"},
+    # Claude Code's own server for a phone or an editor may host the session as a program does
+    {"entrypoint": "sdk-ts", "promptSource": "sdk", "origin": {"kind": "human"}},
+    {"entrypoint": "sdk-ts"}])
 def test_an_unknown_mark_takes_nothing_from_the_owner_and_is_named(
         repo: Path, homes: Path, monkeypatch: pytest.MonkeyPatch, marks: dict[str, Any]) -> None:
     """An older or newer Claude Code, or a message from another device."""
@@ -424,11 +428,26 @@ def test_attempt_a_click_in_a_session_with_no_window_is_held(
     asked = ask._asked(mine)
     record = _claude(homes, asked)
     record.write_text(record.read_text("utf-8").replace(
-        '"toolUseResult"', '"entrypoint":"sdk-ts","toolUseResult"'), encoding="utf-8")
+        '"toolUseResult"', '"entrypoint":"sdk-ts","toolUseResult"').replace(
+        '"human"', '"sdk"'), encoding="utf-8")
     _hook(mine, asked)
     _later(mine, monkeypatch)
     [line] = _merge(mine)[0].values()
     assert "a program sent" in line and "ask the owner" in line
+
+
+@pytest.mark.sr("SR-746")
+def test_a_click_in_a_hosted_session_where_a_person_types_is_named_and_not_held(
+        raised: tuple[Path, Path, Any], homes: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Claude Code's own server hosts a session for the owner's phone."""
+    _other, mine, _dec = raised
+    asked = ask._asked(mine)
+    record = _claude(homes, asked)
+    record.write_text(record.read_text("utf-8").replace(
+        '"toolUseResult"', '"entrypoint":"sdk-ts","toolUseResult"'), encoding="utf-8")
+    _hook(mine, asked)
+    _later(mine, monkeypatch)
+    assert _merge(mine)[0] == {}
 
 
 @pytest.mark.sr("SR-746")

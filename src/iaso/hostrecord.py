@@ -166,25 +166,28 @@ def _typed_in_claude(entry: Mapping[str, Any]) -> Iterator[str]:
             yield f"/{command[1].rpartition(':')[2]} {command[2]}"
 
 
+def _kind(entry: Mapping[str, Any]) -> Any:
+    held = entry.get("attachment")
+    origin = (held if isinstance(held, Mapping) else entry).get("origin")
+    return origin.get("kind") if isinstance(origin, Mapping) else None
+
+
 def _sender(entry: Mapping[str, Any]) -> str:
     """Who sent a message, by Claude Code's own marks. ``UNMARKED`` for a mark iaso doesn't know
     and for none, as an older or newer Claude Code may leave: that takes nothing from the owner."""
-    held = entry.get("attachment")
-    origin = (held if isinstance(held, Mapping) else entry).get("origin")
-    kind = origin.get("kind") if isinstance(origin, Mapping) else None
-    source = entry.get("promptSource")
-    if _headless(entry) or source == "sdk":
-        return PROGRAM
-    if kind == "human":
-        return FOUND
-    if kind in ("peer", "task-notification", "auto-continuation") \
+    kind, source = _kind(entry), entry.get("promptSource")
+    if kind == "human":     # also in a session a program hosts: the owner's phone may be behind
+        return UNMARKED if _headless(entry) else FOUND      # it, and a script can set the mark
+    if source == "sdk" or entry.get("turnOrigin") == "sdk" or entry.get("entrypoint") == "sdk-cli":
+        return PROGRAM      # as every ``claude -p`` in the owner's record, and no typed message
+    if kind in ("peer", "task-notification", "auto-continuation", "coordinator") \
             or source == "system" and entry.get("turnOrigin") == "scheduled":
         return PROGRAM
     return UNMARKED
 
 
 def _headless(entry: Mapping[str, Any]) -> bool:
-    """A session started with no window: ``claude -p`` or a program using the SDK."""
+    """A session a program hosts: ``claude -p``, or one that uses the SDK."""
     return str(entry.get("entrypoint") or "").startswith("sdk")
 
 
@@ -211,7 +214,11 @@ def _in_claude(event: Mapping[str, Any]) -> str | None:
                 result = entry.get("toolUseResult")
                 if isinstance(result, Mapping) \
                         and _click(asked, result.get("answers")) == event["said"] != "":
-                    return PROGRAM if _headless(entry) else FOUND
+                    if not _headless(entry):
+                        return FOUND
+                    # a click has no mark of its own: does a person type in this conversation?
+                    return UNMARKED if any(_kind(e) == "human" for e in _lines(
+                        paths, '"human"')) else PROGRAM
     return MISSING
 
 
