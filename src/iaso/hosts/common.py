@@ -118,6 +118,15 @@ def shared_argv(root: Path, path: Path, argv: Sequence[str]) -> list[str]:
     return launcher_argv(root, "auto")
 
 
+def isolated(argv: Sequence[str]) -> list[str]:
+    """``argv`` for what a host starts by itself: with ``-P`` Python loads no module from the
+    folder it starts in, the project's."""
+    out = list(argv)
+    if "-m" in out and "-P" not in out:
+        out.insert(out.index("-m"), "-P")
+    return out
+
+
 def command_line(argv: Sequence[str]) -> str:
     """One command line for an agent to type (POSIX quoting; Windows paths use forward
     slashes, which bash and PowerShell both run)."""

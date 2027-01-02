@@ -114,7 +114,7 @@ def _spawn(url: str) -> None:
     from iaso.background import launch
 
     try:
-        launch([sys.executable, "-m", "iaso.build", url], root=Path.cwd(), kind="build",
+        launch([sys.executable, "-P", "-m", "iaso.build", url], root=Path.cwd(), kind="build",
                job="build")
     except OSError:
         pass

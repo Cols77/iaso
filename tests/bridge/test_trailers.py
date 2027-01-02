@@ -101,7 +101,7 @@ def test_install_hook_writes_and_leaves_foreign_hook(repo: Path) -> None:
 def test_install_hook_uses_installing_interpreter(repo: Path) -> None:
     path = install_commit_msg_hook(repo, "C:\\Py\\python.exe")
     text = path.read_text(encoding="utf-8")
-    assert '"C:/Py/python.exe" -m iaso trailers check-msg "$1"' in text
+    assert '"C:/Py/python.exe" -P -m iaso trailers check-msg "$1"' in text
 
 
 def test_install_hook_serves_worktrees(repo: Path, tmp_path: Path) -> None:

@@ -73,7 +73,7 @@ def test_launcher_matches_commit_msg_hook(tmp_path: Path) -> None:
     hook = (root / ".git" / "hooks" / "commit-msg").read_text(encoding="utf-8")
     exe = hook.split('exec "', 1)[1].split('"', 1)[0]
     driver = run_git(root, "config", "--get", "merge.iaso-record.driver").stdout.strip()
-    assert driver.startswith(f'"{exe}" -m iaso merge-driver ')
+    assert driver.startswith(f'"{exe}" -P -m iaso merge-driver ')
 
 
 def test_init_installs_the_driver(tmp_path: Path, capsys) -> None:

@@ -194,7 +194,7 @@ def test_launcher_selection(repo: Path) -> None:
     venv = install.choose_launcher(repo, "auto", which=which_none)
     assert venv.kind == "venv"
     rel = exe.relative_to(repo).as_posix()
-    assert venv.hook_prefix == f'"$CLAUDE_PROJECT_DIR/{rel}" -m iaso'
+    assert venv.hook_prefix == f'"$CLAUDE_PROJECT_DIR/{rel}" -P -m iaso'
     assert venv.agent_prefix == f"{rel} -m iaso"
     # iaso on PATH only because the project's own venv is active: still the venv launcher
     inside = str(scripts / "iaso.exe")

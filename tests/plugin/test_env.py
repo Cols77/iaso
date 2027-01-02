@@ -64,7 +64,7 @@ def test_hook_uses_bundled_env(tmp_path: Path, event: str) -> None:
     result = run_hook(event, root, hook_data(event), env)
     assert result.returncode == 0, result.stderr
     calls = log.read_text(encoding="utf-8").splitlines()
-    assert f"argv:-m iaso hook {event}" in calls
+    assert f"argv:-P -m iaso hook {event}" in calls
     assert any(line.startswith("root:") and line.endswith("/plugin") for line in calls)
     assert not sentinel.exists(), sentinel.read_text(encoding="utf-8")
 
@@ -176,7 +176,7 @@ def test_the_user_launcher_sets_iaso_up_again_when_its_python_is_gone(tmp_path: 
         ran.unlink(missing_ok=True)
         done = _user_launcher(home, env)
         assert done.returncode == 0, done.stderr
-        assert ran.read_text(encoding="utf-8").count("argv:-m iaso merge-check --hook x") == 1
+        assert ran.read_text(encoding="utf-8").count("argv:-P -m iaso merge-check --hook x") == 1
     assert log.read_text(encoding="utf-8").count("uv venv") == 3
 
 
@@ -254,7 +254,7 @@ def test_launcher_runs_the_bundled_python(tmp_path: Path) -> None:
     result = subprocess.run([SH, slashes(LAUNCHER), "status"], env=env, capture_output=True,
                             text=True, timeout=60, input="")
     assert result.returncode == 0, result.stderr
-    assert "argv:-m iaso status" in Path(f"{log}.python").read_text(encoding="utf-8")
+    assert "argv:-P -m iaso status" in Path(f"{log}.python").read_text(encoding="utf-8")
     assert not sentinel.exists()
 
 
@@ -334,7 +334,8 @@ def test_outside_the_plugin_hooks_keep_the_interpreter(tmp_path: Path) -> None:
     from iaso.boundary import prepush
 
     assert prepush.hook_text(sys.executable).endswith(
-        f'exec "{slashes(sys.executable)}" -m iaso merge-check --hook pre-push --push-url "$2"\n')
+        f'exec "{slashes(sys.executable)}" -P -m iaso merge-check --hook pre-push '
+        '--push-url "$2"\n')
 
 
 def _stale_home(home: Path, python: Path) -> None:
@@ -355,7 +356,7 @@ def test_reinstalled_plugin_keeps_checks_on_previous_copy(tmp_path: Path) -> Non
     env = env_with(IASO_HOME=str(home), CLAUDE_PROJECT_DIR=str(root))
     result = run_hook("post-edit", root, hook_data("post-edit"), env)
     assert result.returncode == 0, result.stderr
-    assert "argv:-m iaso hook post-edit" in log.read_text(encoding="utf-8").splitlines()
+    assert "argv:-P -m iaso hook post-edit" in log.read_text(encoding="utf-8").splitlines()
 
 
 @pytest.mark.sr("SR-354")

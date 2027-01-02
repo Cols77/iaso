@@ -130,7 +130,7 @@ export function install(on: On, w: World, env: Record<string, string> = {}): Moc
     const argv = [...e.argv]
     if (w.broken) return { deny: 'the process could not start' }
     w.runs.push({ argv, stdin: e.init?.stdin ?? '', env: { ...(e.init?.env ?? {}) } })
-    const { exitCode, data, stderr } = w.answer(argv[4] ?? '', argv)
+    const { exitCode, data, stderr } = w.answer(argv[5] ?? '', argv)
     return {
       value: {
         exitCode,

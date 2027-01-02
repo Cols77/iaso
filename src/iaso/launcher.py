@@ -5,7 +5,8 @@ hooks and the record merge driver call the user-level launcher ``IASO_HOME/bin/i
 they follow plugin updates without being rewritten, and each hook script starts with a guard:
 on a machine without the plugin (a teammate, a build server) it prints one line and lets git
 go on. Outside the plugin (the legacy CLI-only use) they keep today's interpreter path,
-``"<python>" -m iaso``.
+``"<python>" -P -m iaso``: with ``-P`` Python loads no module from the folder it starts in,
+which is the project's.
 
 ``IASO_HOME`` is ``$IASO_HOME``, else ``$CLAUDE_PLUGIN_DATA`` (set by Claude Code for a
 plugin's hooks), else ``~/.iaso``. Standard library only."""
@@ -123,10 +124,10 @@ def runnable(text: str) -> str:
 
 def prefix(interpreter: str) -> str:
     """What a git hook or the merge driver runs to call iaso: the user-level launcher under
-    the plugin, else ``"<interpreter>" -m iaso``."""
+    the plugin, else ``"<interpreter>" -P -m iaso``."""
     if plugin_root():
         return f'"{user_launcher()}"'
-    return f'"{_slashes(interpreter)}" -m iaso'
+    return f'"{_slashes(interpreter)}" -P -m iaso'
 
 
 def hook_guard(hook: str) -> str:

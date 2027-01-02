@@ -33,6 +33,7 @@ from iaso.hosts.common import (
     context_file,
     has_block,
     instruction_block,
+    isolated,
     launcher_argv,
     rel,
     remove_file,
@@ -70,7 +71,8 @@ _ROOT_VALUE = re.compile(r"^ROOT: str = (.+?)\s+# iaso:root", re.MULTILINE)
 def render(name: str, argv: list[str], root: Path | None = None) -> str:
     text = (TEMPLATES / name).read_text(encoding="utf-8")
     if name == "plugin.py":
-        line = f"IASO: list[str] = {argv!r}  # iaso:argv (set by iaso hosts install hermes)"
+        line = (f"IASO: list[str] = {isolated(argv)!r}  "
+                "# iaso:argv (set by iaso hosts install hermes)")
         text = _ARGV_LINE.sub(lambda _m: line, text)
         if root is not None:
             line = (f"ROOT: str = {str(Path(root).resolve())!r}  "

@@ -122,11 +122,11 @@ export async function makeKey(): Promise<{ key: string; digest: string }> {
   return { key: hex(bytes), digest: hex(digest) }
 }
 
-/** `<python> -m iaso mod <action> --session <s> --root <root> --json [...]` with one JSON
+/** `<python> -P -m iaso mod <action> --session <s> --root <root> --json [...]` with one JSON
  * object on stdin; IASO_AGENT_SESSION emptied, so iaso knows its panel, not the agent, ran it. */
 export async function iasoMod(io: Io, link: IasoLink, action: string,
   stdin: Record<string, unknown>, extra: string[] = []): Promise<Ran> {
-  const argv = [link.python, '-m', 'iaso', 'mod', action, '--session', link.session,
+  const argv = [link.python, '-P', '-m', 'iaso', 'mod', action, '--session', link.session,
     '--root', link.root, '--json', ...extra]
   const ran = await io.run(argv, {
     cwd: link.root,

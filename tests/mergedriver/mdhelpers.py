@@ -106,7 +106,7 @@ def install_driver(root: Path) -> None:
 
 
 def launcher_for(interpreter: str) -> str:
-    return f'"{interpreter.replace(chr(92), "/")}" -m iaso'
+    return f'"{interpreter.replace(chr(92), "/")}" -P -m iaso'
 
 
 def iaso(root: Path, *args: str, stdin: str | None = None,

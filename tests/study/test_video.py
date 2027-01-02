@@ -118,7 +118,7 @@ def test_sr316_ex1_render_starts_in_the_background_and_the_turn_does_not_wait(
     assert _render(accepted, tmp_path) == 0
     assert _state(accepted) == "rendering" and study.get(accepted, SLUG)["depth"] == "video"
     [cmd] = popen
-    assert cmd[:3] == [sys.executable, "-m", "iaso"] and "render-job" in cmd
+    assert cmd[:4] == [sys.executable, "-P", "-m", "iaso"] and "render-job" in cmd
     assert video.path(accepted, SLUG, CLIP, ".py").read_text(encoding="utf-8") == SCENE
 
 
