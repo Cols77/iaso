@@ -1,8 +1,9 @@
-"""SR-726: the agent waits for a running proof check with iaso's own command."""
+"""SR-726: one command starts a proof check, goes on with it and gives its answer."""
 
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -11,120 +12,151 @@ from pathlib import Path
 
 import pytest
 
+from iaso import background
 from iaso.evaluate import cli, proofcheck, waiting
 
 pytestmark = pytest.mark.sr("SR-726")
 SRC = Path(waiting.__file__).parents[2]
+# a check of its own process: it answers once the file "go" is there
+CHECK = """
+import sys, time
+from pathlib import Path
+from iaso.evaluate import waiting
+waiting.BEAT_S = 0.05
+root = Path(sys.argv[1])
+def work():
+    while not (root / "go").exists():
+        time.sleep(0.02)
+    return (root / "go").read_text(), 0
+waiting.run(root, sys.argv[2:], work)
+"""
 
 
-@pytest.fixture(autouse=True)
-def quick(monkeypatch) -> None:
-    for name, value in (("BEAT_S", 0.05), ("SILENT_S", 1.5), ("POLL_S", 0.02),
-                        ("GRACE_S", 0.3)):
+@pytest.fixture
+def started(repo, monkeypatch):
+    """Every check really started, as processes of their own; ended after the test."""
+    procs: list[subprocess.Popen] = []
+
+    def start(root, ids, options) -> None:
+        procs.append(subprocess.Popen(
+            [sys.executable, "-c", CHECK, str(root), *ids],
+            **{**background.popen_options(root),
+               "env": {**os.environ, "PYTHONPATH": str(SRC)}}))
+
+    for name, value in (("SILENT_S", 3.0), ("POLL_S", 0.02), ("start", start)):
         monkeypatch.setattr(waiting, name, value)
+    monkeypatch.setattr(proofcheck, "grouped", lambda core, ids: {})
+    yield procs
+    for p in procs:
+        p.kill()
+        p.wait()
 
 
-def _wait(root: Path, capsys, seconds: float) -> tuple[int, str]:
-    code = cli.run("evaluate", ["wait", "--root", str(root), "--seconds", str(seconds)])
+def _call(root: Path, capsys, seconds: str = "0.2", *ids: str) -> tuple[int, str]:
+    code = cli.run("evaluate", ["proof", *(ids or ("SR-001",)), "--root", str(root),
+                                "--seconds", seconds])
     return code, capsys.readouterr().out
 
 
-def _check(root: Path, monkeypatch, run) -> int:
-    monkeypatch.setattr(proofcheck, "evaluate_proofs", run)
-    return cli.run("evaluate", ["proof", "SR-001", "--root", str(root)])
+def _answer(root: Path, text: str) -> None:
+    (root / "new").write_text(text)
+    (root / "new").replace(root / "go")
 
 
-def _rows(verdict: str) -> list[dict]:
-    return [{"id": "SR-001", "verdict": verdict, "summary": "says hello", "report": "r.md",
-             "retry_left": True}]
+def test_ex1_the_call_returns_the_verdict_when_the_check_ends_in_time(
+        repo, started, capsys) -> None:
+    _answer(repo, "iaso: SR-001 verified: says hello")
+    assert _call(repo, capsys, "20") == (0, "iaso: SR-001 verified: says hello\n")
 
 
-@pytest.mark.parametrize(("verdict", "code"), [("verified", 0), ("not verified", 1)])
-def test_ex1_the_wait_returns_the_verdict_of_the_running_check(
-        repo, monkeypatch, capsys, verdict, code) -> None:
-    go = threading.Event()
-
-    def run(core, ids, **_):
-        go.wait(10)
-        return _rows(verdict)
-
-    worker = threading.Thread(target=_check, args=(repo, monkeypatch, run))
-    worker.start()
-    until = time.monotonic() + 20
-    while not waiting._runs(repo) and time.monotonic() < until:
-        time.sleep(0.01)
-    threading.Timer(0.3, go.set).start()
-    got, said = _wait(repo, capsys, 20)
-    worker.join()
-    assert got == code and f"iaso: SR-001 {verdict}: says hello" in said
-    again, old = _wait(repo, capsys, 20)     # asked again: the same answer, named as an old one
-    assert again == code and f"iaso: SR-001 {verdict}: says hello" in old
-    assert "the last one, of SR-001, ended 0s ago" in old
+def test_ex2_the_same_command_goes_on_with_the_check_that_works(repo, started, capsys) -> None:
+    code, said = _call(repo, capsys)
+    assert code == 3 and "still running: the check of SR-001" in said
+    assert "Run the same command again" in said
+    assert _call(repo, capsys)[0] == 3 and len(started) == 1
+    _answer(repo, "iaso: SR-001 verified: says hello")
+    assert _call(repo, capsys, "20") == (0, "iaso: SR-001 verified: says hello\n")
+    assert len(started) == 1
 
 
-def test_ex2_a_check_still_at_work_after_the_limit_is_said_to_run(
-        repo, monkeypatch, capsys) -> None:
-    end = waiting.start(repo, ["SR-001"])
-    began = time.monotonic()
-    code, said = _wait(repo, capsys, 0.3)
-    assert code == 3 and time.monotonic() - began < 1.5
-    assert "still running: the check of SR-001" in said and "iaso evaluate wait again" in said
-    end("iaso: SR-001 verified", 0)
-    assert _wait(repo, capsys, 0.3)[0] == 0
+def test_ex3_an_answer_nobody_read_is_given_then_a_new_check_starts(
+        repo, started, capsys) -> None:
+    assert _call(repo, capsys)[0] == 3
+    _answer(repo, "iaso: SR-001 not verified: old")
+    started[0].wait(20)
+    code, said = _call(repo, capsys)
+    assert code == 0 and "ended 0s ago" in said and "not verified: old" in said
+    (repo / "go").unlink()
+    code, said = _call(repo, capsys)        # read by now: this one checks anew
+    assert code == 3 and "old" not in said and len(started) == 2
 
 
-def test_ex3_a_check_that_was_killed_is_said_to_have_ended_without_a_verdict(
-        repo, capsys) -> None:
-    child = subprocess.Popen(
-        [sys.executable, "-c", "import sys, time; from iaso.evaluate import waiting; "
-         "waiting.BEAT_S = 0.05; waiting.start(sys.argv[1], ['SR-001']); "
-         "print('on', flush=True); time.sleep(60)", str(repo)],
-        env={**os.environ, "PYTHONPATH": str(SRC)}, stdout=subprocess.PIPE)
-    assert child.stdout.readline().strip() == b"on"
-    assert _wait(repo, capsys, 0.3)[0] == 3
-    child.kill()
-    child.wait()
-    # however short the limit: a dead check is never called running
-    code, said = _wait(repo, capsys, 0.1)
+def test_ex4_two_calls_at_once_start_one_check(repo, started, capsys) -> None:
+    calls = [threading.Thread(target=waiting.check, args=(repo, ids, (), 20)) for ids in
+             (["SR-001", "SR-002"], ["SR-002", "SR-001"], ["SR-001", "SR-002"])]
+    for c in calls:
+        c.start()
+    time.sleep(0.5)
+    _answer(repo, "iaso: both verified")
+    for c in calls:
+        c.join()
+    assert len(started) == 1 and capsys.readouterr().out == "iaso: both verified\n" * 3
+    assert _call(repo, capsys, "20", "SR-003")[0] == 0 and len(started) == 2    # another one's
+
+
+def test_ex5_a_check_that_died_is_said_and_the_next_call_starts_a_new_one(
+        repo, started, capsys) -> None:
+    assert _call(repo, capsys)[0] == 3
+    os.kill(started[0].pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+    started[0].wait()
+    code, said = _call(repo, capsys, "0")       # however short the limit: never "still running"
     assert code == 1 and "SR-001 ended without a verdict" in said
-    assert "iaso evaluate proof SR-001" in said
-    assert "no proof check runs here" in _wait(repo, capsys, 0.1)[1]
+    _answer(repo, "iaso: SR-001 verified: says hello")
+    assert _call(repo, capsys)[0] == 0 and len(started) == 2
 
 
-def test_ex4_the_line_that_starts_a_check_names_the_wait(repo, monkeypatch, capsys) -> None:
-    seen = []
-
-    def run(core, ids, **_):
-        seen.append(capsys.readouterr().out)        # said before the evaluator works
-        return _rows("verified")
-
-    assert _check(repo, monkeypatch, run) == 0
-    assert "iaso evaluate wait" in seen[0]
+def test_ex6_where_the_host_ends_what_a_command_leaves_the_call_stays(
+        repo, started, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(waiting, "_ends_with_the_command", lambda: True)
+    threading.Timer(1.0, _answer, (repo, "iaso: SR-001 verified: says hello")).start()
+    assert _call(repo, capsys, "0.1")[0] == 0
 
 
-@pytest.mark.parametrize("before", [True, False])
-def test_ex5_a_check_started_in_the_same_moment_is_waited_for(
-        repo, capsys, before) -> None:
-    """The old answer, or none at all, is not taken for the check that is just starting."""
-    if before:
-        waiting.start(repo, ["SR-001"])("iaso: SR-001 not verified: old", 1)
-
-    def later() -> None:
-        end = waiting.start(repo, ["SR-001"])
-        time.sleep(0.3)
-        end("iaso: SR-001 verified: new", 0)
-
-    timer = threading.Timer(0.1, later)
-    timer.start()
-    assert _wait(repo, capsys, 20) == (0, "iaso: SR-001 verified: new\n")
-    timer.join()
+def test_ex6_after_one_died_the_call_stays_with_the_next(repo, started, capsys) -> None:
+    """A sandbox iaso does not know: without this, every call would start one that dies."""
+    assert _call(repo, capsys)[0] == 3
+    started[0].kill()
+    started[0].wait()
+    assert _call(repo, capsys)[0] == 1
+    threading.Timer(1.0, _answer, (repo, "iaso: SR-001 verified: says hello")).start()
+    assert _call(repo, capsys, "0.1")[0] == 0
 
 
-def test_a_refused_check_is_told_to_the_one_who_waits(repo, monkeypatch, capsys) -> None:
-    def run(core, ids, **_):
+@pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0,
+                    reason="a folder nobody can write needs POSIX and no root")
+def test_ex7_no_check_starts_where_its_verdict_could_not_be_saved(repo, started, capsys) -> None:
+    (repo / ".git").chmod(0o555)
+    try:
+        code, said = _call(repo, capsys)
+    finally:
+        (repo / ".git").chmod(0o755)
+    assert code == 2 and "no check was started" in said and not started
+
+
+def test_what_is_refused_starts_nothing(repo, started, capsys, monkeypatch) -> None:
+    def no(core, ids):
         raise ValueError("the owner did not pick the evaluator for SR-001")
 
-    assert _check(repo, monkeypatch, run) == 2
-    capsys.readouterr()
-    code, said = _wait(repo, capsys, 5)
-    assert code == 2 and "did not pick the evaluator" in said
+    monkeypatch.setattr(proofcheck, "grouped", no)
+    code, said = _call(repo, capsys)
+    assert code == 2 and "did not pick the evaluator" in said and not started
+
+
+def test_the_check_gets_the_call_s_options_and_its_own_process(repo, monkeypatch) -> None:
+    seen = []
+    monkeypatch.setattr(background, "launch", lambda argv, **kw: seen.append((argv, kw)))
+    (repo / ".iaso/cache/proof-checks").mkdir(parents=True)
+    waiting.start(repo, ["SR-001"], ["--max-minutes", "2"])
+    argv, kw = seen[0]
+    assert argv[3:] == ["evaluate", "proof-run", "SR-001", "--root", str(repo),
+                        "--max-minutes", "2"] and kw["job"] == "SR-001"

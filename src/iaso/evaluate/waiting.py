@@ -1,21 +1,27 @@
-"""SR-726: wait for a proof check that runs on this machine with ``iaso evaluate wait``, never
-with a loop of the agent's own (one that looked for the check's command line found itself and
-never ended). Each check keeps one file: it touches it while it works and writes its lines there
-when it ends. Who waits watches that file alone: a process id says nothing from inside a host's
-sandbox, and the clock jumps when the machine sleeps."""
+"""SR-726: ``iaso evaluate proof`` starts a check as a process of its own, waits for it within a
+host's usual limit for one command, and run again goes on with the same check until its answer
+was given. So an agent has nothing to put in the background and no loop to write: one it wrote
+looked for the check's command line, found itself and never ended.
+
+Each set of requirements has one file: the check touches it while it works and writes its lines
+there when it ends. Who waits watches that file alone: a process id says nothing from inside a
+host's sandbox, and the clock jumps when the machine sleeps."""
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
+import sys
 import threading
 import time
-import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from iaso.debug import _locked
+from iaso.heavy import common_dir
 from iaso.paths import state_dir
 from iaso.progress import elapsed_text
 from iaso.understand import files
@@ -23,83 +29,111 @@ from iaso.understand import files
 LIMIT_S = 100.0     # a host's shell tool ends a command after two minutes by default
 BEAT_S = 5.0
 SILENT_S = 30.0     # not touched for so long while it was watched: ended
-POLL_S = 1.0
-GRACE_S = 5.0       # a check started in the same moment shows itself a little later
-OLD_S = 86400.0
-STARTED = ("iaso: the evaluator checks {ids}. If this runs in the background, wait for it with: "
-           "iaso evaluate wait (never with a loop of your own)")
-RUNNING = ("iaso: still running: the check of {ids}. Run iaso evaluate wait again; do not start "
-           "it a second time")
-ENDED = ("iaso: the check of {ids} ended without a verdict (it was stopped or it crashed): start "
-         "it again with iaso evaluate proof {ids}")
-LAST = "iaso: no proof check runs now; the last one, of {ids}, ended {ago} ago and said:\n{said}"
-NONE = ("iaso: no proof check runs here and none left an answer; iaso show SR-### says what the "
-        "last one found")
+POLL_S = 0.5
+OLD_S = 86400.0     # an answer nobody read for a day is not worth giving
+RUNNING = ("iaso: still running: the check of {ids}. Run the same command again: it goes on with "
+           "this check and starts no other")
+DIED = ("iaso: the check of {ids} ended without a verdict (it was stopped or it crashed{why}). "
+        "Run the same command again: it starts a new one")
+EARLIER = ("iaso: this check ended {ago} ago, its answer was not read yet; run the same command "
+           "again for a new check")
+READ_ONLY = ("iaso: no check was started: git's folder can't be written here ({git}), so its "
+             "verdict would be lost. Codex's sandbox keeps it read-only: run this command outside "
+             "the sandbox")
+# a sandbox whose first process ends everything in it once the command returns: Codex's on Linux
+# (seen with 0.180), and bubblewrap's own
+SANDBOXES = ("codex", "bwrap")
 
 
-def _runs(root: Path) -> dict[Path, tuple[dict[str, Any], float]]:
-    """Each check's file with what it holds and when it was touched."""
-    out = {}
-    for path in sorted((state_dir(Path(root)) / "cache" / "proof-checks").glob("*.json")):
-        with contextlib.suppress(OSError, ValueError):      # gone meanwhile
-            out[path] = (json.loads(path.read_text(encoding="utf-8")), path.stat().st_mtime)
-    return out
+def _file(root: Path, ids: Sequence[str]) -> Path:
+    name = hashlib.sha256(" ".join(sorted(set(ids))).encode()).hexdigest()[:16]
+    return state_dir(Path(root)) / "cache" / "proof-checks" / f"{name}.json"
 
 
-def start(root: Path, ids: Sequence[str]) -> Callable[[str, int], None]:
-    """Say that a check of ``ids`` runs; the returned call says how it ended. A process that
-    dies first leaves a file nobody touches any more."""
-    for old, (run, touched) in _runs(root).items():
-        if "said" in run or run.get("ids") == list(ids) or time.time() - touched > OLD_S:
-            old.unlink(missing_ok=True)
-    path = state_dir(Path(root)) / "cache" / "proof-checks" / f"{uuid.uuid4().hex}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    files.write_json_atomic(path, {"ids": list(ids)})
-    over = threading.Event()
+def _read(path: Path) -> tuple[dict[str, Any], float]:
+    """What the check left and when it was touched; an empty one is nobody's."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8")), path.stat().st_mtime
+    except (OSError, ValueError):
+        return {}, 0.0
+
+
+def _ends_with_the_command() -> bool:
+    try:
+        return Path("/proc/1/comm").read_text(encoding="utf-8").startswith(SANDBOXES)
+    except OSError:
+        return False
+
+
+def start(root: Path, ids: Sequence[str], options: Sequence[str]) -> None:
+    from iaso.background import launch
+
+    path = _file(root, ids)
+    with path.with_suffix(".log").open("wb") as log:
+        launch([sys.executable, "-m", "iaso", "evaluate", "proof-run", *ids, "--root", str(root),
+                *options], root=root, kind="proof-check", job=" ".join(ids), stdout=log, stderr=log)
+
+
+def run(root: Path, ids: Sequence[str], work: Callable[[], tuple[str, int]]) -> int:
+    """The check's own process: ``work`` with a sign of life beside it, then its answer."""
+    path, over = _file(root, ids), threading.Event()
 
     def beat() -> None:
-        while not over.wait(BEAT_S):
+        while True:
             with contextlib.suppress(OSError):
                 os.utime(path)
+            if over.wait(BEAT_S):
+                return
 
     threading.Thread(target=beat, daemon=True).start()
-
-    def end(said: str, code: int) -> None:
-        over.set()
-        files.write_json_atomic(path, {"ids": list(ids), "said": said, "code": code})
-
-    return end
+    said, code = work()
+    over.set()
+    files.write_json_atomic(path, {"ids": list(ids), "said": said, "code": code})
+    return code
 
 
-def wait(root: Path, seconds: float = LIMIT_S) -> tuple[str, int]:
-    """What the checks of this checkout said once all have ended, or that they still run (3)
-    after ``seconds``; that only of one seen at work, so a dead one is never waited for twice.
-    An answer that was there already is given as an old one, and only when no new check shows."""
-    begun = time.monotonic()
-    last: dict[Path, tuple[float, float]] = {}      # when touched, and when that was first seen
-    working: set[Path] = set()
-    while True:
-        now, runs = time.monotonic(), _runs(root)
-        silent, still = [], []
-        for path, (run, touched) in runs.items():
-            if "said" in run:
-                continue
-            if path not in last or last[path][0] != touched:
-                if path in last:
-                    working.add(path)
-                last[path] = (touched, now)
-            (still if now - last[path][1] < SILENT_S else silent).append(path)
-        if not still and (last or now - begun >= GRACE_S):
+def check(root: Path, ids: Sequence[str], options: Sequence[str] = (),
+          seconds: float = LIMIT_S) -> int:
+    """Print what the check of ``ids`` says and return its code, or 3 when it still works after
+    ``seconds``. It joins one that works, gives an answer nobody read, else starts one."""
+    git = common_dir(Path(root))
+    if git.is_dir() and not os.access(git, os.W_OK):
+        print(READ_ONLY.format(git=git))
+        return 2
+    path = _file(root, ids)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _locked(path):     # the same call from two shells starts one check
+        found, touched = _read(path)
+        if not found or found.get("read") or ("said" in found and time.time() - touched > OLD_S):
+            # where one died, the next is not left alone: whatever ends it, ends it in sight
+            found = {"ids": list(ids), "stay": bool(found.get("died"))}
+            files.write_json_atomic(path, found)
+            start(root, ids, options)
+    if found.get("stay") or _ends_with_the_command():
+        seconds = float("inf")
+    if "said" in found:
+        print(EARLIER.format(ago=elapsed_text(time.time() - touched)))
+    begun = since = time.monotonic()
+    seen: list[float] = []
+    while "said" not in (found := (got := _read(path))[0]):
+        now = time.monotonic()
+        if got[1] not in seen[-1:]:
+            seen, since = [*seen[-1:], got[1]], now
+        if not found or found.get("died") or now - since >= SILENT_S:
+            found = {**found, "ids": list(ids), "died": True}
             break
-        if still and now - begun >= seconds and working.issuperset(still):
-            return "\n".join(RUNNING.format(ids=" ".join(runs[p][0]["ids"])) for p in still), 3
+        if now - begun >= seconds and len(seen) > 1:    # seen at work: not a dead one
+            print(RUNNING.format(ids=" ".join(ids)))
+            return 3
         time.sleep(POLL_S)
-    for path in silent:
-        path.unlink(missing_ok=True)
-    said = []
-    for run, touched in runs.values():
-        ids = " ".join(run["ids"])
-        text = run.get("said") or ENDED.format(ids=ids)
-        said.append(text if last else LAST.format(
-            ids=ids, ago=elapsed_text(time.time() - touched), said=text))
-    return "\n".join(said) or NONE, max((run.get("code", 1) for run, _ in runs.values()), default=1)
+    if "said" in found:
+        print(found["said"], flush=True)
+    else:
+        with contextlib.suppress(OSError, IndexError):
+            last = path.with_suffix(".log").read_text("utf-8", "replace").splitlines()[-1]
+            found["why"] = f": {last.strip()[:200]}"
+        print(DIED.format(ids=" ".join(ids), why=found.get("why", "")), flush=True)
+    with _locked(path):     # given: the same command starts a new check from now on
+        if _read(path) == got or _read(path)[0].get("died"):
+            files.write_json_atomic(path, {**found, "read": True})
+    return int(found.get("code", 1))

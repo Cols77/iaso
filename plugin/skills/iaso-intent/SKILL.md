@@ -184,9 +184,9 @@ after its tests pass, relink it when the code moved, or ask it with the question
 the meaning changed.
 
 Proofs the owner picked the evaluator for are not shown by you: run `iaso evaluate proof
-INT-###` in the background once the build is done (one evaluator exercises the intent
-through all its proofs and gives one verdict). Wait for it with `iaso evaluate wait`, again
-while it says still running, never with a loop of your own, and do what its line says.
+INT-###` once the build is done (one evaluator exercises the intent through all its
+proofs and gives one verdict), the same command again while it says still running, and do
+what its line says.
 Verified: the proof is confirmed; tell the owner the verdict, that it is
 confirmed (never that their acceptance is pending) and where the evidence is in your
 final message, ask nothing. Not verified: fix what it names and run it again, asking
