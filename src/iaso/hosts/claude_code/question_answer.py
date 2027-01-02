@@ -164,7 +164,9 @@ def handle(ctx: HookContext) -> HookOutput | None:
                         "purpose": "unclassified",
                         "point": item["question"],
                         "options": shown, "answer": answer, "via": "question-tool",
-                        "lineage": 1, **({"note": note} if note else {})})
+                        "lineage": 1, **({"note": note} if note else {}),
+                        **({"preview": True} if any(isinstance(o, dict) and o.get("preview")
+                                                    for o in item.get("options") or []) else {})})
         if unassigned:
             entries[-1].update(unassigned=True, presentations=possible, host_question_id=None)
         if item.get("response_question_id") is not None:
@@ -1029,8 +1031,14 @@ def _tag_waivers(core, session: str, entries: list[dict], key_of) -> None:
     leaves its file; a WAIVE answer is the owner's ``waiver`` of the digest it was asked on,
     logged in the checkout that filed it, where that merge is checked."""
     from iaso.api import open_core
+    from iaso.awareness.answer import _shown, _shown_as
     from iaso.understand import files
-    from iaso.verify.policy import WAIVE, WAIVER_QUESTIONS_FILE
+    from iaso.verify.policy import (
+        WAIVE,
+        WAIVER_OPTIONS,
+        WAIVER_QUESTIONS_FILE,
+        waiver_question,
+    )
 
     for root, path in _pending_files(core, session, WAIVER_QUESTIONS_FILE):
         asked = files.read_json(path)
@@ -1044,11 +1052,14 @@ def _tag_waivers(core, session: str, entries: list[dict], key_of) -> None:
         except Exception:  # noqa: BLE001 - a broken checkout never loses the owner's answer
             continue
         for entry, found in hits:
+            also = [d for d in found.get("also") or () if isinstance(d, str)]
+            if entry.get("preview") or not _shown_as(entry["options"], _shown(WAIVER_OPTIONS)) \
+                    or entry["question"] != waiver_question(where, found.get("diff_digest"), also):
+                continue    # not iaso's question about that change: ``_say_uncounted``
             if found in asked:
                 asked.remove(found)
-            if entry["answer"] == WAIVE and WAIVE in [o["label"] for o in entry["options"]]:
+            if entry["answer"] == WAIVE:
                 entry["waiver"] = found.get("diff_digest")
-                also = [d for d in found.get("also") or () if isinstance(d, str)]
                 where.log_append("events", "waiver", {
                     "diff_digest": found.get("diff_digest"), "by": "owner",
                     **({"also": also} if also else {}),

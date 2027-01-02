@@ -414,7 +414,7 @@ def record_answer(core: Any, early: Early, key: str, *, by: str, quote: str | No
                   note: str = "", answer: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Write the owner's choice into the decision and pin it with one approval. ``answer``
     (``by="owner-answer"``): the logged question-tool answer it cites (``confirm``)."""
-    from iaso.capture.records import rewrite
+    from iaso.capture.records import repin_own_source
     from iaso.normalize import sha256_text
 
     current = _current(core)
@@ -429,7 +429,15 @@ def record_answer(core: Any, early: Early, key: str, *, by: str, quote: str | No
         block["texts"] = dict(early.texts)
     if early.differ:
         block["differ"] = dict(early.differ)
-    rewrite(core, record, {"chosen": chosen, "alternatives": alternatives, FIELD: block})
+    # only what the question showed: nothing else in the file is approved with it
+    title = index[early.record].title if early.record in index else ""
+    core.write_record("decision", {
+        "title": f"{early.record} {title}: which version holds",
+        "question": str(record.fields.get("question") or ""), "chosen": chosen,
+        "alternatives": alternatives, "matters": True,
+        "rationale": "The owner chose between the two versions in the question.",
+        FIELD: block}, "", record_id=early.dec)
+    repin_own_source(core, early.dec)
     from iaso.approvals import approval_items
 
     payload: dict[str, Any] = {
@@ -671,7 +679,8 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
             where = where or (core if Path(root) == Path(core.root) else open_core(root))
             record = where.index().get(dec)
             early = early_of(record)
-            if early is None \
+            if early is None or not _asks(record, early, entry, str(take)) \
+                    or _used(where, dec, digests[n] if n < len(digests) else "") \
                     or (record.hash != hit.get("hash")
                         and not _rewritten(record, early, str(take))) \
                     or not _shown_as(entry.get("options"), hit.get("shown")) \
@@ -689,6 +698,27 @@ def apply_asked(core: Any, filed_at: Sequence[tuple[Any, Any]],
         if done:
             _mark_answered(path, filed, done)
     return lines
+
+
+def _asks(record: Any, early: Early, entry: Mapping[str, Any], take: str) -> bool:
+    """The owner was shown this decision's own question, in iaso's words, and picked ``take``.
+    The filed question says what to ask; an agent can write it, so it settles none of this."""
+    from iaso.understand.judge import question_key
+
+    question = " ".join(str(record.fields.get("question") or "").split())
+    asked = _QUESTION.fullmatch(question)
+    return bool(asked and asked["branch"] == early.other and not entry.get("preview")
+                and question_key(str(entry.get("question") or "")) == question_key(question)
+                and _shown_as(entry.get("options"), _shown(filed_options(early)))
+                and take in (*early.branches, BOTH) and option(take) == entry.get("answer"))
+
+
+def _used(core: Any, dec: str, digest: str) -> bool:
+    """This answer approved once already, and the decision waits again: it was changed since, or
+    the owner took the approval back. Neither is for an old answer to settle."""
+    return bool(digest) and not _settled(core, dec) and any(
+        (e.payload.get("answer") or {}).get("digest") == digest
+        for e in core.events_of(("approval",)) if e.kind == "approval")
 
 
 def _mark_answered(path: Any, filed: Sequence[Mapping[str, Any]], done: set[str]) -> None:
