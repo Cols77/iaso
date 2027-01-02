@@ -12,7 +12,8 @@ nothing else is needed.
    workflow `iaso:debug-cases`, with args {cases: [{id, kind, target, detail}], worktree}.
    It collects a case's facts at the Haiku-like level, then fixes and checks it at the
    Sonnet-like level, three rounds at most, and goes a level up only on the owner's pick;
-   `models` in its args sets the model of a level (haiku, sonnet, opus, fable). Its result lists resolved, open and questions. You write no workflow script.
+   `models` in its args sets the model of a level (haiku, sonnet, opus, fable). Its
+   result lists resolved, open and questions. You write no workflow script.
 1. A fault the owner tells you about in iaso is filed in their words with
    `iaso debug report --owner <their words>`; a fault you found yourself, without `--owner`.
    Run `iaso debug`: it lists the cases and counts them open and resolved in seconds,
