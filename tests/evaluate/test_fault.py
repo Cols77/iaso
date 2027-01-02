@@ -52,6 +52,32 @@ class Refuses(Fake):
         return got
 
 
+def test_two_yeses_for_one_requirement_both_arrive_and_each_counts_once(core, second) -> None:
+    from iaso.capture.records import rewrite
+
+    now = open_core(core.root)
+    old = [{**_example(core), "id": i, "then": f"old {i}", "quote": "a thing"}
+           for i in ("EX-1", "EX-2")]
+    rewrite(now, now.index()["SR-001"], {"examples": old})
+    for i in ("EX-1", "EX-2"):
+        _check(core, Refuses(example=i, then=f"new {i}"))
+    asked = questions.open_(core.root)
+    assert len(asked) == 2
+    for q in asked:
+        open_core(core.root).log_append("events", "question-answer", {
+            "question": q["question"], "answer": "Yes, change it", "via": "question-tool"})
+    assert len(fault.settle(open_core(core.root), ["SR-001"])) == 2
+
+    def thens() -> list[str]:
+        return [e["then"] for e in open_core(core.root).index()["SR-001"].fields["examples"]]
+
+    assert thens() == ["new EX-1", "new EX-2"]
+    now = open_core(core.root)
+    rewrite(now, now.index()["SR-001"], {"examples": old})      # the owner says the old one again
+    assert not fault.settle(open_core(core.root), ["SR-001"])
+    assert thens() == ["old EX-1", "old EX-2"]
+
+
 def _check(core, fake) -> str:
     return proofcheck.lines(go(open_core(core.root), ["SR-001"], fake))[0]
 
@@ -122,12 +148,14 @@ def test_an_example_in_the_owners_words_is_asked_about(core, second) -> None:
     assert "said once already" in _check(core, Refuses())       # checked again before the answer
     assert _example(core) == before and len(questions.open_(core.root)) == 1
 
+    proof.set_plan(open_core(core.root), "SR-003", "run it", "command", evaluator=True)
+
     def settled(answer: str) -> list[str]:
         now = open_core(core.root)
         if answer:
             now.log_append("events", "question-answer", {
                 "question": asked["question"], "answer": answer, "via": "question-tool"})
-        return fault.settle(open_core(core.root), ["SR-001"])
+        return fault.settle(open_core(core.root), ["INT-001"])      # as the skill types it
 
     assert not settled("") and not settled("No, keep it") and _example(core) == before
     (line,) = settled("Yes, change it (Recommended)")

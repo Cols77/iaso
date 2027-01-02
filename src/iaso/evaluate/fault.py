@@ -14,6 +14,7 @@ from iaso.config import LEVELS
 
 KIND = "examplefault"
 YES = "Yes, change it"
+SETTLED = "example-settled"
 PARTS = ("given", "when", "then")
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["fault", "why"],
           "properties": {"fault": {"type": "string", "enum": ["code", "example"]},
@@ -112,14 +113,20 @@ def _put(core: Any, record: Any, said: Mapping[str, str], *drop: str) -> None:
 
 def settle(core: Any, ids: Collection[str]) -> list[str]:
     """Before a check: put in each wording the owner said yes to, to exactly iaso's question. Their
-    earlier sentence goes with it. Agents told to write it themselves did not manage to."""
+    earlier sentence goes with it. Agents told to write it themselves did not manage to. ``ids``
+    as typed, an intent's too; one yes counts once, also when they say the old wording again."""
     from iaso.capture.proof import NOT_VERIFIED
+    from iaso.evaluate.proofcheck import grouped
     from iaso.understand import verification
 
-    done = []
-    for event in core.events():
+    ids = {r.id for _, members in grouped(core, list(ids)).values() for r in members}
+    events, done = list(core.events()), []
+    used = {(e.payload.get("example"), e.payload.get("asked")) for e in events
+            if e.kind == SETTLED}
+    for event in events:
         said = {**(event.payload.get("wording") or {})}
-        if event.kind != NOT_VERIFIED or said.get("requirement") not in ids:
+        if event.kind != NOT_VERIFIED or said.get("requirement") not in ids \
+                or (name(said), str(event.at)) in used:
             continue
         record = core.index().get(said["requirement"])
         example = next((e for e in record.fields["examples"] if e["id"] == said["example"]),
@@ -127,6 +134,8 @@ def settle(core: Any, ids: Collection[str]) -> list[str]:
         if example.get("quote") and verification.answer(
                 core, _question(record.title, example, said), since=str(event.at)) == YES:
             _put(core, record, said, "quote")
+            core.log_append("events", SETTLED, {"record": record.id, "example": name(said),
+                                                "asked": str(event.at)})
             done.append(f"iaso: {name(said)} now has the wording the owner said yes to: "
                         f"{_now(said)}")
     return done
