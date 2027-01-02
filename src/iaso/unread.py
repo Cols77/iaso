@@ -1,6 +1,6 @@
-"""SR-747: what a record file says and iaso does not read: a comment, a key written twice (the last one
-counts), a "derived" block. None of it is in the record's hash, so no approval covers it, and an
-agent reading the file takes it for the owner's word."""
+"""SR-747: what a record file says and iaso does not read: a comment, a key written twice (the
+last one counts), a "derived" block. None of it is in the record's hash, so no approval covers
+it, and an agent reading the file takes it for the owner's word."""
 
 from __future__ import annotations
 
