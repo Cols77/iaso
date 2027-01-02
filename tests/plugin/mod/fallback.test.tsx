@@ -33,7 +33,7 @@ for (const surface of SURFACES) {
       expect(w.runs).toHaveLength(0)
       w.files[`${ROOT}/.iaso/session/${SESSION}/host.json`] = host
       await $.turn.start(TURN)
-      expect(w.runs.map(r => r.argv[4])).toEqual(['hello'])
+      expect(w.runs.map(r => r.argv[5])).toEqual(['hello'])
     })
 
     test('while it works, each turn refreshes the heartbeat in mod.json', async ($, on) => {

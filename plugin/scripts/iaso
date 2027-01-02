@@ -216,7 +216,7 @@ sys.exit(base.startswith(home) and not base.startswith(own))' "$HOME" "$IASO_HOM
     printf '#!/bin/sh\nexport IASO_HOME="%s" IASO_PLUGIN_ROOT="%s"\niaso_python="%s"\n' \
       "$IASO_HOME" "$plugin_root" "$python"
     cat <<'LAUNCHER'
-[ -f "$iaso_python" ] && exec "$iaso_python" -m iaso "$@"
+[ -f "$iaso_python" ] && exec "$iaso_python" -P -m iaso "$@"
 # no input for the setup: a pre-push hook reads what is pushed from there
 if sh "$IASO_PLUGIN_ROOT/scripts/iaso" --iaso-bootstrap </dev/null; then
   exec sh "$IASO_PLUGIN_ROOT/scripts/iaso" "$@"
@@ -227,7 +227,7 @@ LAUNCHER
   } > "$IASO_HOME/bin/iaso.tmp"
   chmod +x "$IASO_HOME/bin/iaso.tmp" 2>/dev/null
   mv "$IASO_HOME/bin/iaso.tmp" "$IASO_HOME/bin/iaso"    # a shell may be running the old one
-  printf '@set "IASO_HOME=%s"\r\n@set "IASO_PLUGIN_ROOT=%s"\r\n@"%s" -m iaso %%*\r\n' \
+  printf '@set "IASO_HOME=%s"\r\n@set "IASO_PLUGIN_ROOT=%s"\r\n@"%s" -P -m iaso %%*\r\n' \
     "$(mixed "$IASO_HOME")" "$plugin_root" "$python" > "$IASO_HOME/bin/iaso.cmd"
   # keep the two newest environments
   n=0
@@ -251,4 +251,4 @@ if [ "$1" = --iaso-bootstrap ]; then
 fi
 ready || bootstrap || exit $?
 ready || exit 1
-exec "$python" -m iaso "$@"
+exec "$python" -P -m iaso "$@"

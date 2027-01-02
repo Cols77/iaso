@@ -5,6 +5,8 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -184,3 +186,63 @@ def test_iaso_still_finds_the_repositorys_hooks_folder(repo, ran):
         assert premerge.hook_path(repo) == folder / premerge.HOOK
         assert prepush.hook_path(repo) == folder / "pre-push"
         assert claims._git_path(repo, "hooks/commit-msg") == folder / "commit-msg"
+
+
+
+# a start of iaso without -P, and why it stays: (file, a part of its line)
+WITHOUT_P = {
+    ("src/iaso/__main__.py", "Allow ``python -m iaso``"): "says what a person may type",
+    ("src/iaso/build.py", "Runs detached"): "the module's name in a docstring",
+    ("src/iaso/boundary/landing.py", 'prog="python -m'): "the name its --help shows",
+    ("src/iaso/capture/proof.py", "IASO_CHECK_PY"): "a check the owner runs in a terminal",
+    ("src/iaso/capture/proof.py", "it calls python -m iaso itself"): "what a message quotes",
+    ("src/iaso/evaluate/ask_server.py", "stands in for it"): "the module's name in a docstring",
+    ("src/iaso/evaluate/cloud.py", 'iaso="python -m iaso"'): "a copy on the cloud machine",
+    ("src/iaso/evaluate/proofcheck.py", "never call python -m iaso"): "what an agent may not do",
+    ("src/iaso/guard.py", "``<path>/scripts/iaso``"): "the forms the guard reads",
+    ("src/iaso/guard.py", "(.exe) -m iaso"): "the forms the guard reads",
+    # what an agent types runs inside its host's sandbox, and the deny rules match that text
+    ("src/iaso/hosts/claude_code/install.py", "STANDARD_PREFIXES"): "what an agent types",
+    ("src/iaso/hosts/claude_code/install.py", 'f"{rel} -m iaso")'): "what an agent types",
+    ("src/iaso/plugin/cli.py", "launchers.append"): "what an agent types",
+    ("src/iaso/hosts/common.py", "return ["): "what an agent types; isolated() adds it",
+}
+STARTS = re.compile(r"""(?<!-P )(?<!-P", )(?<!-P', )(?:-m iaso|["']-m["'], ["']iaso)""")
+
+
+@pytest.mark.sr("SR-440")
+def test_every_start_of_iaso_loads_no_module_of_the_project():
+    top, bare = SRC.parent, []
+    for folder in ("src/iaso", "plugin/scripts", "plugin/hooks"):
+        for file in sorted((top / folder).rglob("*")):
+            if not file.is_file() or file.suffix in (".pyc", ".md", ".json"):
+                continue
+            rel = file.relative_to(top).as_posix()
+            bare += [f"{rel}: {line.strip()}" for line in
+                     file.read_text("utf-8", errors="replace").splitlines()
+                     if STARTS.search(line) and "commit" not in line and "update-ref" not in line
+                     and not any(rel == f and part in line for f, part in WITHOUT_P)]
+    assert not bare, "\n".join(["start iaso with -P, or name the exception here:", *bare])
+
+
+@pytest.mark.sr("SR-440")
+def test_what_iaso_and_git_start_runs_no_python_file_of_the_project(repo, tmp_path):
+    from iaso.understand import backlog
+    from iaso.verify import api
+
+    ran = tmp_path / "ran"
+    for name in ("json.py", "argparse.py", "iaso.py"):
+        (repo / name).write_text(f"open({str(ran)!r}, 'a').write(__name__)\nraise SystemExit(9)\n",
+                                 encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(SRC)}     # a work copy's own src is still read
+    subprocess.run([sys.executable, "-m", "iaso", "--version"], cwd=repo, env=env,
+                   capture_output=True)
+    assert ran.exists()
+    ran.unlink()
+    for start in (background.worker_argv(repo, "s"), backlog.spawn_argv(repo, "s"),
+                  api.map_build_argv(repo), shlex.split(launcher.prefix(sys.executable)),
+                  common.isolated([sys.executable, "-m", "iaso"])):
+        done = subprocess.run([*start[:start.index("iaso") + 1], "--version"], cwd=repo, env=env,
+                              capture_output=True, text=True)
+        assert done.returncode == 0 and "iaso" in done.stdout, done.stderr
+    assert not ran.exists()

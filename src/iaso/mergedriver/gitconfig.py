@@ -31,7 +31,7 @@ def driver_command(launcher: str) -> str:
 
 
 def launcher_for(interpreter: str) -> str:
-    """The launcher of the record merge driver: ``"<interpreter>" -m iaso``, or the user-level
+    """The launcher of the record merge driver: ``"<interpreter>" -P -m iaso``, or the user-level
     launcher under the plugin (``iaso.launcher``, SP7 4.6)."""
     from iaso import launcher
 

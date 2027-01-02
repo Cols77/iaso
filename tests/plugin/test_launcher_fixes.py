@@ -427,7 +427,7 @@ def test_iaso_cmd_finds_git_sh(tmp_path: Path) -> None:
     result = subprocess.run(["cmd.exe", "/c", str(PLUGIN / "scripts" / "iaso.cmd"), "status"],
                             env=env, capture_output=True, text=True, timeout=60, input="")
     assert result.returncode == 0, (result.stdout, result.stderr)
-    assert "argv:-m iaso status" in log.read_text(encoding="utf-8")
+    assert "argv:-P -m iaso status" in log.read_text(encoding="utf-8")
 
 
 # after the second review: the probe before any folder, iaso.cmd's home, the guard's cut,

@@ -284,7 +284,7 @@ if [ -f "$root/src/iaso/__main__.py" ] && [ -f "$root/plugin/.claude-plugin/plug
       if [ -f "$candidate" ]; then
         # captured: a run that fails (the checkout cannot import) shows nothing of itself
         if out=$(printf '%s\n' "$input" | PYTHONPATH="$root/src" IASO_HOME=$home \
-                 IASO_PLUGIN_ROOT=$plugin_root "$candidate" -m iaso hook "$event"); then
+                 IASO_PLUGIN_ROOT=$plugin_root "$candidate" -P -m iaso hook "$event"); then
           [ -n "$out" ] && printf '%s\n' "$out"
           exit 0
         fi
@@ -434,11 +434,11 @@ fi
 [ -f "$root/$sd/session/not-ready" ] && clear_not_ready
 if [ -n "$own" ]; then
   out=$(printf '%s\n' "$input" | IASO_HOME=$home IASO_PLUGIN_ROOT=$plugin_root \
-        "$python" -m iaso hook "$event")
+        "$python" -P -m iaso hook "$event")
   ready=1
   fallback_notice
   exit 0
 fi
 printf '%s\n' "$input" | IASO_HOME=$home IASO_PLUGIN_ROOT=$plugin_root \
-  "$python" -m iaso hook "$event" || error_line "the check failed (exit $?)"
+  "$python" -P -m iaso hook "$event" || error_line "the check failed (exit $?)"
 exit 0

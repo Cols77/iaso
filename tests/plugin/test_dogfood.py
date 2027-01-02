@@ -55,7 +55,7 @@ def test_ex3_own_checkout_runs_its_own_code(tmp_path: Path) -> None:
     env["CLAUDE_PROJECT_DIR"] = slashes(root)
     run_hook("prompt", root, hook_data("prompt"), env)
     text = log.read_text(encoding="utf-8")
-    assert "argv:-m iaso hook prompt" in text
+    assert "argv:-P -m iaso hook prompt" in text
     assert f"pythonpath:{slashes(root / 'src')}" in text
     assert not bundled_log.exists()
 
@@ -72,7 +72,7 @@ def test_ex4_worktree_runs_the_worktrees_code(tmp_path: Path) -> None:
     env["CLAUDE_PROJECT_DIR"] = slashes(tree)
     run_hook("stop", tree, hook_data("stop"), env)
     text = log.read_text(encoding="utf-8")
-    assert "argv:-m iaso hook stop" in text
+    assert "argv:-P -m iaso hook stop" in text
     assert f"pythonpath:{slashes(tree / 'src')}" in text
     assert not bundled_log.exists()
 
@@ -86,7 +86,7 @@ def test_ex5_another_project_runs_the_packaged_copy(tmp_path: Path) -> None:
     env, bundled_log = bundled(tmp_path)
     env["CLAUDE_PROJECT_DIR"] = slashes(root)
     run_hook("prompt", root, hook_data("prompt"), env)
-    assert "argv:-m iaso hook prompt" in bundled_log.read_text(encoding="utf-8")
+    assert "argv:-P -m iaso hook prompt" in bundled_log.read_text(encoding="utf-8")
     assert not log.exists()
 
 
@@ -97,7 +97,7 @@ def test_ex6_checkout_without_an_environment_falls_back_and_says_so(tmp_path: Pa
     env, bundled_log = bundled(tmp_path)
     env["CLAUDE_PROJECT_DIR"] = slashes(root)
     result = run_hook(event, root, hook_data(event), env)
-    assert f"argv:-m iaso hook {event}" in bundled_log.read_text(encoding="utf-8")
+    assert f"argv:-P -m iaso hook {event}" in bundled_log.read_text(encoding="utf-8")
     assert "packaged copy" in result.stdout
 
 
@@ -109,7 +109,7 @@ def test_ex6_checkout_that_cannot_start_falls_back_and_says_so(tmp_path: Path) -
     env["CLAUDE_PROJECT_DIR"] = slashes(root)
     result = run_hook("prompt", root, hook_data("prompt"), env)
     assert result.returncode == 0
-    assert "argv:-m iaso hook prompt" in bundled_log.read_text(encoding="utf-8")
+    assert "argv:-P -m iaso hook prompt" in bundled_log.read_text(encoding="utf-8")
     assert "packaged copy" in result.stdout
     assert "partial" not in result.stdout
 

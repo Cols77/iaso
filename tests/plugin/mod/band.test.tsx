@@ -93,7 +93,7 @@ for (const surface of SURFACES) {
       await ui.press({ key: 'chip:overview' })
       const [ran, ...more] = w.runs.filter(r => r.argv.includes('--overview'))
       expect(more).toHaveLength(0)
-      expect(ran!.argv[4]).toBe('room')
+      expect(ran!.argv[5]).toBe('room')
       const key = JSON.parse(ran!.stdin).key
       expect(key).toMatch(/^[0-9a-f]{64}$/)
       expect(ran!.argv.join(' ')).not.toContain(key)

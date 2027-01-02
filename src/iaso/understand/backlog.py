@@ -152,7 +152,7 @@ def spawn_argv(root: Any, session: str) -> list[str]:
     """The process that queues a session's waiting records, no pass marked."""
     import sys
 
-    return [sys.executable, "-m", "iaso", "understand", "backlog", "--session", session,
+    return [sys.executable, "-P", "-m", "iaso", "understand", "backlog", "--session", session,
             "--root", str(root), "--queue-only"]
 
 

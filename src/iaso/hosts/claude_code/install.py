@@ -119,7 +119,8 @@ def choose_launcher(root: Path, requested: str = "auto", *,
 
     def venv_launcher(python: Path) -> Launcher:
         rel = python.relative_to(root).as_posix()
-        return Launcher("venv", f'"$CLAUDE_PROJECT_DIR/{rel}" -m iaso', f"{rel} -m iaso")
+        return Launcher("venv", f'"$CLAUDE_PROJECT_DIR/{rel}" -P -m iaso',
+                        f"{rel} -m iaso")
 
     if requested == "path":
         return path_launcher

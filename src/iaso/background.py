@@ -148,8 +148,9 @@ def worker_waits(root: Path | str, session: str, own: tuple[int, ...] = ()) -> b
 
 
 def worker_argv(root: Path | str, session: str) -> list[str]:
-    """The session's waiting worker (``--stay``): it goes when the session ends."""
-    return [sys.executable, "-m", "iaso", "understand", "worker", "--session", session,
+    """The session's waiting worker (``--stay``): it goes when the session ends. ``-P``, as in
+    each start of iaso: Python loads no module from the folder it starts in, the project's."""
+    return [sys.executable, "-P", "-m", "iaso", "understand", "worker", "--session", session,
             "--root", str(root), "--stay"]
 
 

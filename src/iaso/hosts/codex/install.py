@@ -34,6 +34,7 @@ from iaso.hosts.common import (
     has_block,
     instruction_block,
     is_iaso_command,
+    isolated,
     json_text,
     launcher_argv,
     marker_lines,
@@ -80,7 +81,7 @@ def host_argv(root: Path, argv: Sequence[str], *,
 def hook_command(argv: Sequence[str], event: str) -> str:
     """A hook ``command`` of .codex/hooks.json: Codex runs it through the platform shell, so
     it is rendered by the one shell renderer (common.shell_command)."""
-    return shell_command([*argv, "hook", event, "--host", HOST, "--format", "claude"])
+    return shell_command([*isolated(argv), "hook", event, "--host", HOST, "--format", "claude"])
 
 
 def _paths(root: Path) -> tuple[Path, Path]:

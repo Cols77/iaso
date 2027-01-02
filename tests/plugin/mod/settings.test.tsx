@@ -50,7 +50,7 @@ function settingsWorld() {
 }
 
 const saves = (w: { runs: { argv: string[]; stdin: string }[] }) =>
-  w.runs.filter(r => r.argv[4] === 'settings' && JSON.parse(r.stdin || '{}').tab).map(r => JSON.parse(r.stdin))
+  w.runs.filter(r => r.argv[5] === 'settings' && JSON.parse(r.stdin || '{}').tab).map(r => JSON.parse(r.stdin))
 
 async function open($: any, on: any, surface: 'terminal' | 'desktop', row: string, w = settingsWorld()) {
   install(on, w)

@@ -157,7 +157,7 @@ def spawn(root: Path, head: str, before: str, checked: bool = False,
                 "line": f"iaso: landing {head[:12]}: its merge check let it through",
                 "head": head, "before": before, "checked": checked, "unheld": list(unheld)})
         merged_by = own_session()
-        launch([sys.executable, "-m", "iaso.boundary.landing", "--head", head,
+        launch([sys.executable, "-P", "-m", "iaso.boundary.landing", "--head", head,
                 "--before", before, *(["--checked"] if checked else []),
                 *(["--unheld", ",".join(unheld)] if unheld else []),
                 *(["--merged-by", merged_by] if merged_by else [])],

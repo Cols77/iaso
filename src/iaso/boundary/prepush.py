@@ -2,7 +2,7 @@
 
 ``iaso merge-check --install-pre-push`` writes ``pre-push`` in the shared hooks directory
 (``git rev-parse --git-path hooks/pre-push``, which honours ``core.hooksPath`` and is shared by
-every worktree), running ``<interpreter> -m iaso merge-check --hook pre-push``. A hook iaso
+every worktree), running ``<interpreter> -P -m iaso merge-check --hook pre-push``. A hook iaso
 did not write is left untouched and reported. ``iaso init`` and ``iaso hooks install`` install
 it by default with the quick merge check (R17: the merge hook runs no tests because the single
 full suite runs here, at push); ``iaso hooks uninstall`` removes it. ``git push --no-verify``

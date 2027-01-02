@@ -52,7 +52,7 @@ const pane = (surface: 'terminal' | 'desktop') => ({
   props: { title: 'iaso', bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
 }) as any
 
-const loopsRuns = (w: { runs: { argv: string[] }[] }) => w.runs.filter(r => r.argv[4] === 'loops')
+const loopsRuns = (w: { runs: { argv: string[] }[] }) => w.runs.filter(r => r.argv[5] === 'loops')
 
 for (const surface of SURFACES) {
   describe(`the loops class on the ${surface}`, () => {
@@ -64,7 +64,7 @@ for (const surface of SURFACES) {
       expect(await band.find({ type: 'Text', text: 'loops 4' })).toBeDefined()
       expect(await band.find({ type: 'Text', text: /charge late fees|stop hook|simple task/ })).toBeUndefined()
       const ran = loopsRuns(w)[0]
-      expect(ran?.argv.slice(3)).toEqual(['mod', 'loops', '--session', SESSION, '--root', ROOT, '--json'])
+      expect(ran?.argv.slice(4)).toEqual(['mod', 'loops', '--session', SESSION, '--root', ROOT, '--json'])
       expect(ran?.env.IASO_AGENT_SESSION).toBe('')
       await band.unmount()
     })
@@ -263,16 +263,16 @@ for (const surface of SURFACES) {
       const view = await $.ui.mount(pane(surface))
       await view.press({ key: 'row:loops:cccccccccccc' })
       await view.press({ key: 'act:reopen' })
-      const ran = w.runs.filter(r => r.argv[4] === 'reopen')
+      const ran = w.runs.filter(r => r.argv[5] === 'reopen')
       expect(ran.length).toBe(1)
-      expect(ran[0]?.argv.slice(3)).toEqual(['mod', 'reopen', '--session', SESSION, '--root', ROOT, '--json', '--loop', 'cccccccccccc'])
+      expect(ran[0]?.argv.slice(4)).toEqual(['mod', 'reopen', '--session', SESSION, '--root', ROOT, '--json', '--loop', 'cccccccccccc'])
       expect(JSON.parse(ran[0]?.stdin ?? '{}').key).toMatch(/^[0-9a-f]{64}$/)
       expect(ran[0]?.argv.join(' ')).not.toContain(JSON.parse(ran[0]?.stdin ?? '{}').key) // never in argv
       expect(w.toasts).toEqual(['iaso is opening a new session on that loop; its window can take a few seconds', 'opened a new session for an old loop'])
       // SR-394: the row says it is opening, and a second press while it opens runs nothing
       expect(await view.find({ type: 'Text', text: 'opening a new session…' })).toBeDefined()
       await view.press({ key: 'act:reopen' }) // the same action, pressed again
-      expect(w.runs.filter(r => r.argv[4] === 'reopen').length).toBe(1)
+      expect(w.runs.filter(r => r.argv[5] === 'reopen').length).toBe(1)
       await view.unmount()
       await band.unmount()
     })
@@ -386,9 +386,9 @@ for (const surface of SURFACES) {
       const view = await $.ui.mount(pane(surface))
       await view.press({ key: 'row:loops:bbbbbbbbbbbb' }) // the message field is on the expanded row only
       await view.input({ key: 'loops:say:bbbbbbbbbbbb', text: 'skip the colours slice' })
-      const ran = w.runs.filter(r => r.argv[4] === 'send')
+      const ran = w.runs.filter(r => r.argv[5] === 'send')
       expect(ran.length).toBe(1)
-      expect(ran[0]?.argv.slice(3)).toEqual(['mod', 'send', '--session', SESSION, '--root', ROOT, '--json', '--loop', 'bbbbbbbbbbbb'])
+      expect(ran[0]?.argv.slice(4)).toEqual(['mod', 'send', '--session', SESSION, '--root', ROOT, '--json', '--loop', 'bbbbbbbbbbbb'])
       const stdin = JSON.parse(ran[0]?.stdin ?? '{}')
       expect(stdin.text).toBe('skip the colours slice')
       expect(ran[0]?.argv.join(' ')).not.toContain(stdin.key) // the key is never in argv
