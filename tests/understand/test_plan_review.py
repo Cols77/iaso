@@ -516,6 +516,20 @@ def test_a_changed_line_against_an_answer_holds_and_names_it(plan, capsys, monke
 
 
 @pytest.mark.sr("SR-725")
+def test_a_plan_line_that_names_no_example_is_held_against_the_requirements(
+        plan, capsys, monkeypatch):
+    """The evaluator, 2027-01-02: the plan lost its Keep button and was "all clear"."""
+    judge = _Decides(misses="NEW sentence of the plan: - Leave the toolbar without a button.")
+    _twice_reviewed(plan, capsys, monkeypatch, judge)
+    body = plan[2].with_name("plan.md")
+    body.write_text(body.read_text("utf-8") + "\n- Leave the toolbar without a button.\n", "utf-8")
+    out = _next_review(plan, capsys, BRIEF + " Two.")
+    assert "1 changed line(s), 1 go to the builder" in out["next"]
+    asked = next(c for c in judge.asked if c.startswith("REQUIREMENTS:"))
+    assert quick_check.lines_of(open_core(plan[0]).index()["SR-040"])[0] in asked
+
+
+@pytest.mark.sr("SR-725")
 def test_what_the_quick_check_cannot_tie_to_one_answer_goes_to_the_builder(
         plan, capsys, monkeypatch):
     judge = _Decides(against="720 hours", entry="1. Asked: If the factoring meets a zero, should "

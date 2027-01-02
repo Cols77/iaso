@@ -1,7 +1,8 @@
 """What changed in a plan after its last review, read in seconds (SR-725). The owner, 2027-01-01: "a
 review is overkill when it's just a rewording", and the decision model should clear those cases.
 Each changed line is asked on its own: does it go against an answer of the owner, and does it still
-fit the requirement it is about. Haiku answers where the decision model does not."""
+fit the requirement it is about, or all of them when it names none. Haiku answers where the
+decision model does not."""
 
 from __future__ import annotations
 
@@ -31,6 +32,12 @@ TEST = ("Does the test check something else than the example says, or with other
         "the test misses what the example says", "the test checks the example")
 PLAN = ("Is there something in this sentence that the plan does otherwise, or that no part of the "
         "plan does or checks?", "the plan misses it or does it otherwise", "the plan does it")
+
+# 20 made-up changes, 2027-01-02: what misses a requirement scored 0.53 and more alone, what does
+# not 0.13 and less but for one; among 11,000 characters of other requirements one of nine was lost
+NEEDS = ("Does the plan miss, or do otherwise than, something the requirements ask for because of "
+         "this change?", "the change makes the plan miss or contradict a requirement",
+         "the requirements are still met, or they say nothing about it")
 
 
 def lines_of(record: Any) -> list[str]:
@@ -64,6 +71,8 @@ def _items(index: Mapping[str, Any], held: Mapping[str, Any], data: Mapping[str,
            ) -> list[dict[str, str]]:
     """Every changed line with the text it has to fit, if any: ``ask`` is how."""
     plan, out = _lines(data["plan"]), []
+    needs = "\n".join(line for r in data["records"] if index[r["id"]].kind == "requirement"
+                      for line in lines_of(index[r["id"]]))
     for where, key in (("the plan", "plan"), ("the brief", "body")):
         for was, now in changed(_lines(held[key]), _lines(data[key])):
             named = _NAMED.search(now) if key == "plan" else None
@@ -71,7 +80,7 @@ def _items(index: Mapping[str, Any], held: Mapping[str, Any], data: Mapping[str,
                             if line.startswith(f"{named[2]}:")), "") \
                 if named and named[1] in index else ""
             out.append({"where": where, "was": was, "now": now, "example": example,
-                        "test": now if example else ""})
+                        "test": now if example else "", "needs": "" if example else needs})
     for record in data["records"]:
         rid = record["id"]
         for was, now in changed(held["texts"].get(rid, []), lines_of(index[rid])):
@@ -99,11 +108,14 @@ def _decided(core: Any, items: list[dict[str, str]], said: Sequence[Mapping[str,
     except (JudgmentUnavailable, AttributeError):
         return None
     with ThreadPoolExecutor(6) as pool:
-        def owner(item: Mapping[str, str], entries: str) -> Any:
+        def change(item: Mapping[str, str]) -> str:
             new = item["now"] or "(this sentence was taken out, and nothing took its place)"
-            return pool.submit(ask, OWNER[0], f"The owner's answers:\n{entries}\n\nOLD sentence of "
-                               f"the plan: {item['was'] or '(none)'}\nNEW sentence of the plan: "
-                               f"{new}\n", true=OWNER[1], false=OWNER[2])
+            return (f"OLD sentence of the plan: {item['was'] or '(none)'}\n"
+                    f"NEW sentence of the plan: {new}\n")
+
+        def owner(item: Mapping[str, str], entries: str) -> Any:
+            return pool.submit(ask, OWNER[0], f"The owner's answers:\n{entries}\n\n{change(item)}",
+                               true=OWNER[1], false=OWNER[2])
 
         entries = {n: _entry(n, s) for n, s in enumerate(said, 1)}
         # a long request beside the short answers hid five of seven real contradictions
@@ -115,7 +127,10 @@ def _decided(core: Any, items: list[dict[str, str]], said: Sequence[Mapping[str,
                 if i["example"] else
                 pool.submit(ask, PLAN[0], f"THE PLAN:\n{plan}\n\nSENTENCE of a requirement, "
                             f"reworded just now: {i['sentence']}\n", true=PLAN[1], false=PLAN[2])
-                if i.get("sentence") else None for i in items]
+                if i.get("sentence") else
+                pool.submit(ask, NEEDS[0], f"REQUIREMENTS:\n{i['needs']}\n\n{change(i)}",
+                            true=NEEDS[1], false=NEEDS[2])
+                if i.get("needs") else None for i in items]
         out = []
         for item, first, own, fit in zip(items, whole, wrote, fits, strict=True):
             p, q = (f.result() if f else 0.0 for f in (first, fit))
@@ -140,7 +155,9 @@ def _small_model(core: Any, items: list[dict[str, str]], said: Sequence[Mapping[
     from iaso.understand.dispatch import configured
 
     inputs = {"owner": [_entry(n, s) for n, s in enumerate(said, 1)], "plan": plan,
-              "changes": [{"n": n, **item} for n, item in enumerate(items, 1)]}
+              "requirements": next((i["needs"] for i in items if i.get("needs")), ""),
+              "changes": [{"n": n, **{k: v for k, v in item.items() if k != "needs"}}
+                          for n, item in enumerate(items, 1)]}
     key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode("utf-8")).hexdigest()
     try:
         schema = json.loads((Path(agents.__file__).parent.parent / "schemas" / f"{KIND}.json")
