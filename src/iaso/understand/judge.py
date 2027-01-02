@@ -286,10 +286,25 @@ def recompute(core: Any, job: Job) -> Mapping[str, Any] | None:
         return None
     ids = [str(r.get("id")) if isinstance(r, Mapping) else str(r)
            for r in job.inputs.get("records") or ()]
+    if not job.inputs.get("pass") and _read_by_a_later_job(core, job):
+        return None
     records = entries_for(core, ids)
     if not records:
         return None
     return {**{k: v for k, v in job.inputs.items() if k != "records"}, "records": records}
+
+
+def _read_by_a_later_job(core: Any, job: Job) -> bool:
+    """Whether every record of ``job`` changed since and a waiting job reads it as it is now: a
+    record written with its examples one command at a time is not read once for each."""
+    from iaso.understand.backlog import queued_ids
+
+    index = core.index()
+    mine = {str(r["id"]): r.get("hash") for r in job.inputs.get("records") or ()
+            if isinstance(r, Mapping)}
+    return bool(mine) and len(mine) == len(job.inputs["records"]) \
+        and all(i in index and index[i].hash != h for i, h in mine.items()) \
+        and set(mine) <= queued_ids(core, job.session)
 
 
 def describe(job: Job) -> str:

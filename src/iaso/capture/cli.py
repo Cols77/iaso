@@ -123,6 +123,15 @@ def cmd_replace(command: str, argv: list[str]) -> int:
 # --------------------------------------------------------------------------- records
 
 
+def _judge(core: Any, record_id: str, prompt: str | None = None) -> None:
+    """Queue the judge for the record this command wrote, as a capture does (benchmark numer-t,
+    2027-01-01: records written one by one stayed unapproved, and nobody was told)."""
+    from iaso.capture.capture import _understand_after
+    from iaso.contracts import CaptureResult
+
+    _understand_after(core, {}, CaptureResult(written=(record_id,)), prompt)
+
+
 def cmd_new(command: str, argv: list[str]) -> int:
     from iaso.capture.records import KINDS, intent_fields, new_record, short_title
 
@@ -150,6 +159,7 @@ def cmd_new(command: str, argv: list[str]) -> int:
             if value is not None:
                 fields[key] = value
         record = new_record(core, args.kind, fields, args.body, derives_from=args.derives)
+        _judge(core, record.id)
         lines = [f"iaso: {record.id} proposed ({record.path})"]
         if args.kind == "intent":  # no --prompt here: the quote is never checked
             from iaso.capture.capture import UNCHECKED_NOTE
@@ -189,6 +199,7 @@ def cmd_intent(command: str, argv: list[str]) -> int:
         record = write_intent(core, args.quote, args.readback, will=args.will,
                               wont=args.wont, assumptions=args.assumptions, title=args.title,
                               prompt=prompt, question=args.question)
+        _judge(core, record.id, prompt)
         lines = [f"iaso: {record.id} proposed ({record.path})"]
         if prompt is None:
             lines.append("iaso: " + UNCHECKED_NOTE)
@@ -224,6 +235,7 @@ def cmd_example(command: str, argv: list[str]) -> int:
         was = core.status([args.sr]).get(args.sr)
         record, example_id = add_example(core, args.sr, args.given, args.when, args.then,
                                          args.quote, prompt)
+        _judge(core, record.id, prompt)
         state = core.status([record.id])[record.id].confirmation
         lines = [f"iaso: {record.id} {example_id} added; {record.id} {state}"]
         if args.quote and prompt is None:
