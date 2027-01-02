@@ -142,7 +142,8 @@ def test_attempt_an_old_click_or_an_entry_written_by_hand_approves_nothing(
     write(root, ".iaso/intents/INT-002.md", (root / ".iaso/intents/INT-002.md").read_text(
         encoding="utf-8").replace("[SR-010]", "[SR-010, SR-011]"))
     click = next(e for e in core.events() if e.kind == "question-answer")
-    for hook, text in ((True, None), (False, _question(_ask(root)[0]))):    # the old click, then a click of its own
+    # the old click named for another record, then a click the script logs itself
+    for hook, text in ((True, None), (False, _question(_ask(root)[0]))):
         monkeypatch.setattr(log, "OWNER_HOOK", hook)    # only the hook's own writes get a receipt
         if text:
             click = core.log_append("events", "question-answer", {

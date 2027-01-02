@@ -12,6 +12,12 @@ or agent-run conflict relay; passages below that name them are history.
 Current judge (INT-142): iaso uses HeyGen Decision Turbo and falls back to Perplexity Decider
 V1.3 through OpenRouter. When the owner enables automatic confirmation, it uses a 0.9 base threshold without requiring calibration.
 Use `iaso judge setup`, `iaso judge status`, and `iaso judge calibrate` for the current judge.
+
+On a machine with no judge at all (no agent CLI that can judge, and no key), the requirements of a
+large request still hold a landing. `iaso spec ask` then makes the owner's question itself: each
+text in full, at most three to a question, and only a click on its yes approves them. Claude Code,
+Codex and Hermes all report that click. A judge that is only slow, out of credit or unreachable
+keeps the records waiting, and so does a project setting that takes the judge away.
 The sections that describe TypeSafe or the retired JEV configuration are historical.
 
 Status: reference document. Written 2026-10-05 from the owner intent brief of the same day.
