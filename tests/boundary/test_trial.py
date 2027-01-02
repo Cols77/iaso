@@ -851,10 +851,10 @@ def test_an_answer_never_approves_more_than_its_question_listed() -> None:
     logged = {"question": one_question._text([f"- Totals [{codes['SR-010']}]"]),
               "answer": one_question.YES, "options": one_question.OPTIONS}
     pins = [{"id": i, "hash": "h"} for i in codes]
-    assert one_question.problem({"records": pins[:1]}, logged) is None
-    assert one_question.problem({"records": pins}, logged)
-    assert one_question.problem({"records": [{"id": "SR-010", "hash": "h2"}]}, logged)
-    assert one_question.problem({"records": pins[:1]}, {**logged, "answer": "No"})
+    assert one_question.problem({"records": pins[:1]}, logged, {}) is None
+    assert one_question.problem({"records": pins}, logged, {})
+    assert one_question.problem({"records": [{"id": "SR-010", "hash": "h2"}]}, logged, {})
+    assert one_question.problem({"records": pins[:1]}, {**logged, "answer": "No"}, {})
 
 
 def test_the_judge_reads_each_waiting_member_before_the_one_question(

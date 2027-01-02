@@ -203,7 +203,7 @@ def take_back(core: Any, record_id: str, digest: str = "", logged: Mapping[str, 
 
 def _undoable(state: Any) -> bool:
     return state is not None and state.confirmation == "confirmed" and state.approved_by in (
-        "auto-judge", "owner-words", "auto-model")
+        "auto-judge", "owner-words", "owner-answer", "auto-model")
 
 
 def _undo_which(core: Any) -> list[str]:

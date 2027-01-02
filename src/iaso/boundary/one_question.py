@@ -100,23 +100,32 @@ def _text(rows: Sequence[str]) -> str:
     return "\n".join([HEAD, *rows, TAIL])
 
 
-def ask(core: Any, base: str | None, session: str) -> tuple[dict[str, Any] | None, list[str]]:
-    """The question for the question tool, or None, and what the agent is told with it.
-    ``base``: what the landing goes into (default: the default branch)."""
+def waiting(core: Any, base: str | None) -> list[str]:
+    """What holds the landing of this branch in ``base`` for want of an approval."""
     from iaso.boundary.premerge import default_branch_of
     from iaso.boundary.report import _unapproved_sets
     from iaso.merge import _git
+
+    fork = _git(core, "merge-base", base or default_branch_of(Path(core.root)), "HEAD").strip()
+    paths = _git(core, "diff", "--name-only", "-z", fork).split("\0")
+    sets = _unapproved_sets(core, fork, paths)
+    return list(dict.fromkeys(i for s in sets for i in s["waiting"]))
+
+
+def left_out(out: Iterable[tuple[str, str]]) -> list[str]:
+    return [f'iaso: not in the question, still holds the landing: "{t}": {why}' for t, why in out]
+
+
+def ask(core: Any, base: str | None, session: str) -> tuple[dict[str, Any] | None, list[str]]:
+    """The question for the question tool, or None, and what the agent is told with it.
+    ``base``: what the landing goes into (default: the default branch)."""
     from iaso.understand import files
 
     if levels.level("ask.judge", core.root) == levels.BLOCK:
         return None, ["iaso: here the judge asks the owner about each requirement: none is "
                       "approved with one question"]
-    fork = _git(core, "merge-base", base or default_branch_of(Path(core.root)), "HEAD").strip()
-    paths = _git(core, "diff", "--name-only", "-z", fork).split("\0")
-    sets = _unapproved_sets(core, fork, paths)
-    waiting = list(dict.fromkeys(i for s in sets for i in s["waiting"]))
-    rows, unread, out = _sort(core, waiting)
-    said = [f'iaso: not in the question, still holds the landing: "{t}": {why}' for t, why in out]
+    rows, unread, out = _sort(core, waiting(core, base))
+    said = left_out(out)
     if unread:
         from iaso.understand import judge, queue
 
@@ -134,15 +143,23 @@ def ask(core: Any, base: str | None, session: str) -> tuple[dict[str, Any] | Non
 
 
 def _codes(payload: Mapping[str, Any]) -> list[str] | None:
+    """``codes_of`` this question."""
+    return codes_of(payload, HEAD, TAIL, OPTIONS)
+
+
+def codes_of(payload: Mapping[str, Any], head: str, tail: str,
+             options: Sequence[Mapping[str, str]]) -> list[str] | None:
     """The codes of what ``payload``, an answered question, listed; None when it is not iaso's
     own question answered yes."""
     text = str(payload.get("question") or "")
     codes = _ROW.findall(text)
     texts = [line for line in text.splitlines() if line.startswith("  ")]
-    ours = (text.startswith(HEAD + "\n- ") and text.endswith("\n" + TAIL)
+    # a preview the agent added could say beside the yes that it means something else
+    ours = (not payload.get("preview")
+            and text.startswith(head + "\n- ") and text.endswith("\n" + tail)
             and len(text.splitlines()) == len(codes) + len(texts) + 2)
-    return codes if ours and payload.get("answer") == YES \
-        and payload.get("options") == OPTIONS else None
+    return codes if ours and payload.get("answer") == options[0]["label"] \
+        and payload.get("options") == options else None
 
 
 NOTHING = ("iaso: that yes approved nothing: a requirement changed since, or the question was not "
@@ -157,7 +174,6 @@ def approve(core: Any, made_in: Sequence[tuple[Path, Path]],
     (``made_in``: its root and ``ASKED_FILE``), when that checkout's records still make the same
     question, word for word. The approval cites the logged answer. The checkouts written to."""
     from iaso.api import open_core
-    from iaso.approvals import approval_items
 
     written = []
     for entry, digest in zip(entries, digests, strict=True):
@@ -171,23 +187,34 @@ def approve(core: Any, made_in: Sequence[tuple[Path, Path]],
             ids = [by_code[c] for c in codes if c in by_code]
             if entry["question"] != _text(_sort(where, ids)[0]):
                 continue
-            where.log_append("events", "approval", {
-                "records": approval_items(where, ids), "by": "owner-answer",
-                "prompt_digest": None, "quote": None, "quote_digest": None, "affirmation": None,
-                "stated_set": None, "note": "the owner's yes to the landing's one question",
-                "answer": {"digest": digest}})
+            log_yes(where, ids, digest, "the owner's yes to the landing's one question", lines)
             path.unlink(missing_ok=True)
             written.append(where)
-            lines.append(f"iaso: the owner approved {', '.join(ids)}, as they are written now")
             break
         else:
             lines.append(NOTHING)
     return written
 
 
-def problem(payload: Mapping[str, Any], logged: Mapping[str, Any]) -> str | None:
+def log_yes(where: Any, ids: Sequence[str], digest: str, note: str, lines: list[str],
+            parts: Sequence[str] = ()) -> None:
+    """``parts``: every answer the approval needs, where one question could not show it all."""
+    from iaso.approvals import approval_items
+
+    where.log_append("events", "approval", {
+        "records": approval_items(where, ids), "by": "owner-answer", "prompt_digest": None,
+        "quote": None, "quote_digest": None, "affirmation": None, "stated_set": None,
+        "note": note, "answer": {"digest": digest}, **({"answers": [*parts]} if parts else {})})
+    lines.append(f"iaso: the owner approved {', '.join(ids)}, as they are written now")
+
+
+def problem(payload: Mapping[str, Any], logged: Mapping[str, Any],
+            _answers: Mapping[str, Mapping[str, Any]]) -> str | None:
     """Why the logged answer does not carry this approval, or None (``confirm``)."""
-    codes = _codes(logged)
+    return covers(payload, _codes(logged))
+
+
+def covers(payload: Mapping[str, Any], codes: Sequence[str] | None) -> str | None:
     pinned = [_code(str(r.get("id")), str(r.get("hash"))) for r in payload.get("records") or ()]
     if codes is None or sorted(codes) != sorted(pinned):
         return "owner-answer approval covers more or less than the owner said yes to"
