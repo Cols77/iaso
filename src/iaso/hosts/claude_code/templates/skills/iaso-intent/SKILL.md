@@ -56,7 +56,8 @@ Stage A, clarify and integrate, until `{iaso} intent gate clarify` passes:
   invariants first: the principle that settles several gaps is asked once and the
   gaps are derived from it. Explore first, before any record is written, as iaso-records
   says (its references/exploring.md); a labelled assumption is recorded with
-  `{iaso} decide --question Q --chosen <it> --alt B --recommend <it>`.
+  `{iaso} decide --question Q --chosen <it> --alt B --recommend <it>`; what the owner's answer
+  settled, with `--answer <source>` too, else the judge never sees that answer.
 - The problem comes first, one question per question-tool call, even when the request repeats
   an earlier record (ask that after): who it is for, the situation, what hurts, what success
   looks like, what is out of scope, all five before any detail. Write down only what the owner

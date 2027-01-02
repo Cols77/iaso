@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from textwrap import shorten
+from types import SimpleNamespace
 from typing import Any
 
 from iaso.capture.records import CaptureError
@@ -97,6 +98,37 @@ def checked_links(core: Any, raw: Any, plan: Any, request: str | None) -> list[t
             raise CaptureError("answer link must name the clarification point")
         out.append((entry, target, passage, prior, str(item["point"]), request))
     return out
+
+
+def of_decision(core: Any, sources: list[str], question: str) -> list[tuple]:
+    """The checked links of one new decision to the owner's answers it rests on, each held to the
+    request that answer was given to."""
+    asked = {e.digest: e.payload.get("request") for e in core.events() if e.digest in sources}
+    plan = SimpleNamespace(updates=[], requirements=[], decisions=[None], intent=None,
+                           intent_ref=None)
+    out = []
+    for source in sources:
+        if source not in asked:
+            raise CaptureError(f"no reply of the owner's has the source {source}")
+        if not asked[source]:
+            raise CaptureError(f"{source} does not say which request it answered: write the "
+                               "decision with a capture that names the request and `answer_links`")
+        out += checked_links(core, [{"source": source, "target": "decision:1",
+                                     "point": question or "the decision"}], plan,
+                             str(asked[source]))
+    return out
+
+
+def decided(core: Any, record: str, links: list[tuple]) -> None:
+    """Tie the new decision ``record`` to its answers and have the judge read it with them. One that
+    rests on no answer is an assumption: no reading approves it, so none is asked for."""
+    if not links:
+        return
+    from iaso.contracts import CaptureResult
+    from iaso.understand import judge
+
+    bind_links(core, links, None, [], [record])
+    judge.queue_for_capture(core, CaptureResult(written=(record,)), prompt_digest=links[0][-1])
 
 
 def bind_links(core: Any, links: list[tuple], intent: str | None, requirements: list[str],
@@ -273,6 +305,20 @@ def unlinked_lines(core: Any, request: str | None) -> list[str]:
             "the others:",
             *(f'  {source}: "{shorten(str(p.get("question")), 100, placeholder="...")}" -> '
               f'"{shorten(reply_text(core, p), 100, placeholder="...")}"' for source, p in rows)]
+
+
+def unlinked_in_loop(core: Any) -> list[str]:
+    """The same for a decision written in this session's loop; a list already given is not given
+    again with each decision."""
+    from iaso.judgment import notice_once
+    from iaso.stale import current_session
+    from iaso.understand import cmd_intent
+
+    held = [d for _, d in cmd_intent.loops(core.root, current_session(core.root))
+            if not cmd_intent._passed(d, "build")]
+    lines = unlinked_lines(core, str(held[-1]["digest"]) if held else None)
+    said = "\n".join(lines)
+    return lines if said and notice_once(core.root, f"unlinked:{said}", said) else []
 
 
 def evidence_lines(core: Any, record: Any) -> list[str]:
