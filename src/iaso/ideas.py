@@ -714,13 +714,7 @@ def put_off(root: Path | str, items: list[dict[str, str]], loop: str,
     from iaso import gitfolder
 
     if gitfolder.closed(root):
-        # shortcut: a sandboxed command only adds; a part said again in other words keeps its
-        # first ones. A write that rewords in ``gitfolder`` is the upgrade if that is missed
-        have = [r["text"] for r in load(root) if r["loop"] in (loop, *replaces)]
-        fresh = [{"text": i["idea"], "why": i["why"], "loop": loop, "priority": "none",
-                  "reason": ""} for i in items
-                 if not i.get("same_as") and not any(_same(t, i["idea"]) for t in have)]
-        return gitfolder.ask(root, "ideas", ideas=fresh) if fresh else []
+        return gitfolder.ask(root, "put_off", items=items, loop=loop, replaces=list(replaces))
     out = []
     with change(root) as rows:
         for item in items:

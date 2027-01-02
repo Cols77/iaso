@@ -27,6 +27,7 @@ pytestmark = [pytest.mark.sr("SR-740"),
               pytest.mark.skipif(os.name == "nt", reason="Codex's sandbox of a POSIX system")]
 PIN = "sha256:" + "a" * 64
 IDEA = {"text": "colours", "why": "w", "loop": "", "priority": "next", "reason": "r"}
+LATER = {"idea": "colours", "why": "w"}
 COPY = {"kind": "fix", "slug": "x", "branch": "fix/x", "serves": {"session": "s1"}}
 
 
@@ -94,6 +95,10 @@ def project(root: Path) -> list[tuple[str, bytes]]:
     {"what": "ideas", "data": {"ideas": [{**IDEA, "said": {"digest": "d"}}]}},
     {"what": "ideas", "data": {"ideas": [{**IDEA, "priority": "owner"}]}},
     {"what": "ideas", "data": {"ideas": [{**IDEA, "why": ["x"]}]}},
+    {"what": "put_off", "data": {"items": [LATER], "loop": "../x", "replaces": []}},
+    {"what": "put_off", "data": {"items": [LATER], "loop": "INT-001", "replaces": ["x"]}},
+    {"what": "put_off", "data": {"items": [{**LATER, "by": "owner"}], "loop": "INT-001",
+                                 "replaces": []}},
 ])
 def test_only_a_named_write_with_plain_data_is_made(repo: Path, raw: Any) -> None:
     before = state(repo)
@@ -190,6 +195,17 @@ def test_whoever_asks_each_write_does_no_more_than_it_says(repo: Path) -> None:
     assert "yes" in served(repo, "copy", **COPY)
     assert run_git(repo, "rev-parse", "HEAD", "fix/x") == head * 2
     assert project(repo) == before      # the worker writes nothing in the project
+
+
+def test_a_part_put_off_again_keeps_its_one_idea_and_an_owners_stays(repo: Path) -> None:
+    ideas.add(repo, "sounds", by="owner", loop="INT-001")
+    said = [served(repo, "put_off", items=[later], loop="INT-001", replaces=[])
+            for later in (LATER, {**LATER, "idea": "all colours", "same_as": "I-2"},
+                          {**LATER, "idea": "no sounds", "same_as": "I-1"},
+                          {**LATER, "idea": "Sounds"})]
+    assert [set(s) for s in said] == [{"yes"}, {"yes"}, {"no"}, {"no"}]
+    assert [(r["by"], r["text"], r.get("earlier")) for r in ideas.load(repo)] == [
+        ("owner", "sounds", None), ("agent", "all colours", ["colours"])]
 
 
 def test_a_link_in_the_place_of_the_copies_leads_no_write_out(repo: Path, tmp_path: Path) -> None:

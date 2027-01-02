@@ -35,6 +35,7 @@ LOOK_S, IDLE_LOOK_S = 0.05, 0.5
 KEPT_S = 600.0                  # an answer, and a request nobody took
 _ID = re.compile(r"[0-9a-f]{32}")
 _PIN = re.compile(r"sha256:[0-9a-f]{64}")
+_INTENT = re.compile(r"INT-\d{1,6}")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}")
 
 
@@ -176,6 +177,22 @@ def _ideas(main: Path, _tree: Any, ideas: Any) -> list[str]:
     return ledger.agents_ideas(main, ideas)
 
 
+def _put_off(main: Path, _tree: Any, items: Any, loop: Any, replaces: Any) -> list[str]:
+    """Note the parts a loop puts off as ideas. At worst the list gets some nobody wants, or an
+    agent's open idea of a loop gets new words beside its earlier ones."""
+    from iaso import ideas
+
+    if not isinstance(replaces, list):
+        raise Refused("not loops")
+    loops = [_like(_INTENT, one) for one in (loop, *replaces)]
+    found = ideas.later_items(items)
+    mine = [r for r in ideas.load(main) if r["loop"] in loops and r["by"] != "agent"]
+    if any(i.get("same_as") in {r["id"] for r in mine}
+           or any(ideas._same(r["text"], i["idea"]) for r in mine) for i in found):
+        raise Refused("one of these is an idea of the owner's")
+    return ideas.put_off(main, found, loop, replaces)
+
+
 def _copy(main: Path, _tree: Any, kind: Any, slug: Any, branch: Any, serves: Any) -> str:
     """git's own part of a work copy, its folder in ``worktrees/``; the command writes the files.
     At worst there is one more entry there, or a new branch at main's commit. The entry is made
@@ -213,7 +230,8 @@ def _copy(main: Path, _tree: Any, kind: Any, slug: Any, branch: Any, serves: Any
     return str(entry)
 
 
-WRITES: dict[str, Callable[..., Any]] = {"ids": _ids, "pin": _pin, "ideas": _ideas, "copy": _copy}
+WRITES: dict[str, Callable[..., Any]] = {"ids": _ids, "pin": _pin, "ideas": _ideas,
+    "put_off": _put_off, "copy": _copy}
 
 
 # ---- the worker's side -----------------------------------------------------------------------
