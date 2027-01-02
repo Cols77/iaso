@@ -71,6 +71,12 @@ EXPLORE_ALONE = (
     "you write any record: who it is for, the situation, what hurts today, what success looks "
     "like, what is out of scope. Write down what you assumed as an assumption, and note it in one "
     "line of your reply. ")
+# where they are asked, but no longer one at a time (ask.one-at-a-time below block): a few, once
+EXPLORE_ONCE = (
+    "Before you write any record, ask the owner about the problem in ONE question-tool call, at "
+    "most four questions: of who it is for, the situation, what hurts today, what success looks "
+    "like and what is out of scope, only what their words leave open. Settle the rest yourself "
+    "and write it down as an assumption. After this call ask nothing more about the problem. ")
 NOTHING_TO_ASK = "Nothing in your request needs asking. "
 NEXT_CLARIFY = ("Build nothing yet: the intent loop's gates "
                 "are open. Next, capture the intent and its requirements as proposed records and "
@@ -348,7 +354,9 @@ def ready_in_loop(root: Path, session: str, outcome: Any) -> Any:
             and not d.get("handed_to") and not _passed(d, "build")]
     if outcome.state == "ask" and live and not live[-1].get("intent") \
             and levels.level("ask.problem", root) == levels.BLOCK:
-        return dataclasses.replace(outcome, lines=[PROBLEM_FIRST, *outcome.lines])
+        once = levels.level("ask.one-at-a-time", root) != levels.BLOCK
+        return dataclasses.replace(outcome, lines=[
+            EXPLORE_ONCE + "Then:" if once else PROBLEM_FIRST, *outcome.lines])
     if outcome.state not in ("ready", "couldnt_check") or not live or _over(live[-1], "plan"):
         return outcome
     if _passed(live[-1], "clarify"):
@@ -356,8 +364,10 @@ def ready_in_loop(root: Path, session: str, outcome: Any) -> Any:
     elif live[-1].get("intent"):
         told = NOTHING_TO_ASK + NEXT_CLARIFY
     else:       # SR-630: no record yet
-        told = EXPLORE if levels.level("ask.problem", root) == levels.BLOCK else (
-            EXPLORE_ALONE + NEXT_CLARIFY)
+        told = EXPLORE_ALONE + NEXT_CLARIFY
+        if levels.level("ask.problem", root) == levels.BLOCK:
+            told = EXPLORE if levels.level("ask.one-at-a-time", root) == levels.BLOCK else (
+                EXPLORE_ONCE + NEXT_CLARIFY)
     return dataclasses.replace(outcome, lines=[
         told if line == cmd_clarify.READY
         else line.replace(cmd_clarify.WORK_ON,
