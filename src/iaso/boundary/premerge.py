@@ -142,9 +142,25 @@ _TREE_CODE = ('t=$(git rev-parse --show-toplevel 2>/dev/null)/src\n'
               'export PYTHONPATH="$t${PYTHONPATH:+:$PYTHONPATH}"\n')
 
 
+def _tree_code() -> str:
+    """``_TREE_CODE`` for the repository this iaso itself runs from, "" when it is installed: a
+    project that merely holds such a file must not have its own code run by a hook."""
+    import shlex
+
+    from iaso.awareness.gitfiles import common_dir
+
+    source = Path(__file__).resolve().parents[2]
+    common = common_dir(source.parent) if source.name == "src" else None
+    if common is None:
+        return ""
+    return ('[ "$(git rev-parse --path-format=absolute --git-common-dir)" = '
+            f"{shlex.quote(common.as_posix())} ] && {{\n{_TREE_CODE}}}\n")
+
+
 def hook_text(interpreter: str) -> str:
     return (f"#!/bin/sh\n{HOOK_MARKER} (written by iaso; a quick check, no test run)\n"
-            + _TREE_CODE + launcher.git_hook_line(interpreter, HOOK, f"merge-check --hook {HOOK}"))
+            + _tree_code()
+            + launcher.git_hook_line(interpreter, HOOK, f"merge-check --hook {HOOK}"))
 
 
 def commit_hook_text(interpreter: str) -> str:
@@ -158,7 +174,7 @@ def commit_hook_text(interpreter: str) -> str:
             '|| [ -d "$d/rebase-merge" ] || [ -d "$d/rebase-apply" ] || exit 0\n'
             "if env | grep -q '^GITHEAD_' && grep -qs '" + HOOK_MARKER + "' "
             f'"$(git rev-parse --git-path hooks/{HOOK})"; then exit 0; fi\n'
-            + _TREE_CODE
+            + _tree_code()
             + launcher.git_hook_line(interpreter, COMMIT_HOOK,
                                      f"merge-check --hook {COMMIT_HOOK}"))
 
@@ -202,6 +218,20 @@ def pre_commit_hook_text(interpreter: str) -> str:
     return (f"#!/bin/sh{NL}{PRE_COMMIT_MARKER} (written by iaso; holds a commit that adds an "
             f"owner entry the owner store lacks){NL}{_NO_OWNER_ENTRY}{NL}"
             + launcher.git_hook_line(interpreter, PRE_COMMIT, f"merge-check --hook {PRE_COMMIT}"))
+
+
+def refresh_hook_code(root: Path) -> None:
+    """Hooks written before 2027-01-02 take iaso's code, or a module of Python's, from the
+    project they run in: they stop doing so."""
+    folder = hook_path(root).parent
+    for path in (folder / name for name in (*MARKERS, "pre-push", "commit-msg")):
+        text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+        if not text.startswith("#!/bin/sh\n# iaso "):
+            continue
+        new = text if "{\n" + _TREE_CODE in text else text.replace(_TREE_CODE, _tree_code())
+        new = new.replace('" -m iaso ', '" -P -m iaso ')
+        if new != text:
+            path.write_bytes(new.encode("utf-8"))
 
 
 def refresh_pre_commit_hook(root: Path) -> None:
