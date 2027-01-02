@@ -22,8 +22,9 @@ from awareness.test_claim_check import (
     _turn,
     early_asks,
 )
-from iaso import cli
+from iaso import cli, links
 from iaso.api import open_core
+from iaso.contracts import Target
 
 pytestmark = pytest.mark.sr("SR-259")
 
@@ -124,6 +125,26 @@ def test_swapped_descriptions_settle_nothing(raised: tuple[Path, Path, Any]) -> 
     assert "nothing was recorded" in _owner_picks(mine, {**q, "options": shown},
                                                   "feat-x's version")
     assert _state(mine, dec.id) == (dec.fields["chosen"], "proposed")
+
+
+@pytest.mark.sr("SR-747")
+def test_a_pick_does_not_cover_what_the_question_never_said_it_replaces(
+        raised: tuple[Path, Path, Any]) -> None:
+    from iaso.awareness.answer import AnswerError, ask
+
+    _other, mine, dec = raised
+    [q] = _asked(mine)["questions"]
+    assert _run(mine, "decide", "--question", "how long are logs kept", "--chosen", "a month",
+                "--decides", "SR-005")[0] == 0
+    other = max(i for i in open_core(mine).index() if i.startswith("DEC-") and i != dec.id)
+    added = open_core(mine).add_link(dec.id, "supersedes", Target(record=other))
+    assert "says more than its question shows" in _owner_picks(mine, q, "feat-y's version")
+    assert _state(mine, dec.id) == (dec.fields["chosen"], "proposed")
+    with pytest.raises(AnswerError, match="replaces or settles"):
+        ask(open_core(mine), dec.id, "s1")
+    links.unlink(open_core(mine), added.id, "taken back")
+    [q] = _asked(mine)["questions"]
+    assert "your answer is recorded" in _owner_picks(mine, q, "feat-y's version")
 
 
 def test_asked_in_another_session_is_still_bound(raised: tuple[Path, Path, Any],

@@ -344,3 +344,32 @@ def test_an_auto_jev_or_pre_intent_entry_needs_the_workers_token(
     with as_worker(world, SESSION):
         core.log_append("events", kind, {**payload, "session": SESSION})
     assert [e.kind for e in open_core(world).events()].count(kind) == 1
+
+
+@pytest.mark.sr("SR-747")
+def test_the_judge_reads_what_a_record_replaces_and_again_when_that_changes(
+        world: Path, write_record) -> None:  # noqa: F811
+    from iaso.contracts import Target
+    from iaso.understand import backlog
+    from understand.test_judge_job import requirement_text
+
+    write_record(world, requirement_text(2, "Pages load in five seconds",
+                                         "Public pages load within five seconds", intent=1))
+    answer = FakeDispatcher({"judge": {"verdicts": [{
+        "id": "SR-001", "verdict": "supported", "confidence": 0.95, "clear": True,
+        "beyond": [], "contradicts": []}]}})
+    job, done, applied = judged(open_core(world), ["SR-001"], answer)
+    assert "It replaces" not in job.inputs["records"][0]["text"]
+    write(world, applied)
+    core = open_core(world)
+    record = core.index()["SR-001"]
+    assert backlog.judged_ids(core, [record]) == {"SR-001"}
+    core.add_link("SR-001", "supersedes", Target(record="SR-002"))
+    core = open_core(world)
+    assert backlog.judged_ids(core, [core.index()["SR-001"]]) == set()
+    again = build_job(core, ["SR-001"])
+    assert again.id != job.id
+    assert "It replaces SR-002: " in again.inputs["records"][0]["text"]
+    assert "within five seconds" in again.inputs["records"][0]["text"]
+    late = judge.apply(core, job, done.answer)      # the link came while the judge read
+    assert approvals(late) == [] and "changed while it was judged" in "\n".join(late.notes)

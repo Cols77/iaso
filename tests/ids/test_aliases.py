@@ -13,6 +13,9 @@ from iaso import ids
 from iaso.api import open_core
 from iaso.capture.records import record_fields
 from iaso.cli import main
+from iaso.confirm import added_links
+from iaso.contracts import Target
+from iaso.trace import record_links
 from ids import scenario
 from ids.gitrepo import commit_all, run_git
 
@@ -120,3 +123,18 @@ def test_validate_rejects_forged_renumber(tmp_path: Path) -> None:
     assert any("does not exist" in f.message for f in errors)
     assert any("not SR-002's" in f.message for f in errors)
     assert core.status(["SR-002"])["SR-002"].confirmation == "proposed"
+
+
+@pytest.mark.sr("SR-747")
+def test_a_link_to_a_renumbered_record_is_not_a_new_link(tmp_path: Path) -> None:
+    """The approval noted it under the old number; a link of another kind is still new."""
+    s, new = _fixed(tmp_path)
+    core = open_core(s.origin)
+    core.add_link("SR-001", "relates_to", Target(record=new))
+    core = open_core(s.origin)
+    item = {"links": [*record_links(core.index()["SR-001"]), "relates_to SR-002"]}
+    item["links"].remove(f"relates_to {new}")
+    assert added_links(core, core.index()["SR-001"], item) == []
+    core.add_link("SR-001", "supersedes", Target(record=new))
+    core = open_core(s.origin)
+    assert added_links(core, core.index()["SR-001"], item) == [f"supersedes {new}"]
