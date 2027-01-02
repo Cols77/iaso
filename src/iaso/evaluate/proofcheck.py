@@ -5,6 +5,7 @@ side by side, and records each verdict through ``proof.record_verdict`` (the onl
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -19,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso.contracts import OUT_OF_QUOTA
-from iaso.evaluate import fault
+from iaso.evaluate import closed, fault
 from iaso.evaluate import run as runmod
 from iaso.paths import state_dir
 
@@ -416,10 +417,59 @@ def _uncopied(root: Path) -> str:
     return ", ".join(new[:5]) + (f" and {len(new) - 5} more" if len(new) > 5 else "")
 
 
+CLOSED_BRIEF = """
+You work closed off: the home folder is empty, nothing outside the project and your workspace \
+is there, and the network reaches only the models you and your cases run on. A proof that needs \
+anything else (a web page, a package to download, the owner's own files) is "could not check", \
+with "limit": true and what was out of reach in the summary.
+"""
+
+
+def _closed(root: Path, workspace: Path, env: dict[str, str], binary: str,
+            codex: bool) -> contextlib.AbstractContextManager[closed.Box]:
+    """The box of one run: what it may read and write, and where its door leads."""
+    from iaso.config import load_config
+    from iaso.heavy import common_dir
+
+    config = load_config(root)
+    read = [root, common_dir(root),
+            *closed.programs(binary, *runmod.BUILD_TOOLS, str(config.verify.python or ""))]
+    write = [workspace]
+    urls = [str((config.judgment.judge or {}).get("base_url") or "")]
+    if codex:      # its login, and the model provider its own config chooses
+        home = Path(env.get("CODEX_HOME") or Path.home() / ".codex")
+        write.append(home / "auth.json")
+        if provider := runmod.codex_provider(env):
+            read.append(home / "config.toml")
+            urls.append(str(provider.get("base_url") or ""))
+    return closed.box(read, write, closed.hosts(env, *urls))
+
+
+def _lend(box: closed.Box, root: Path, env: dict[str, str], minutes: int, codex: bool) -> str:
+    """Give the box the judge's key and Claude's pass; "" or why the run cannot sign in."""
+    from iaso.hosts.claude_code import LOGIN_VARS
+    from iaso.judgment.decider import resolve_key
+
+    key = env[runmod.EVAL_JUDGE_ENV]
+    keys = {key: resolve_key(root, env, key) or ""}
+    if not codex and not any(env.get(n) for n in (*LOGIN_VARS[1:], "ANTHROPIC_AUTH_TOKEN")):
+        keys[closed.TOKEN] = env[closed.TOKEN] = closed.claude_pass(env, minutes)
+        if not keys[closed.TOKEN]:
+            return (f"no Claude sign-in lasts the {minutes} minutes of the run: start claude "
+                    "once, which renews it, then evaluate again")
+    box.lend(keys)
+    return ""
+
+
 def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, claude: Any,
               binary: str, host: str, extra_env: dict[str, str],
               codex: bool = False) -> Verdict:
+    boxed = codex or claude is runmod._claude_call    # the real session, not a stand-in for it
+    if boxed and (why := closed.missing()):   # the owner, 2027-01-02: "Don't run it, say why"
+        return Verdict(name, "could not check", why, Path())
     workspace = Path(tempfile.mkdtemp(prefix="iaso-proof-"))
+    box: closed.Box | None = None
+    closing = contextlib.ExitStack()
     try:
         before, uncopied = _fingerprint(root), ""
         from iaso.background import child_env
@@ -460,25 +510,27 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
         from iaso.judgment.decider import credential_env
 
         env[runmod.EVAL_JUDGE_ENV] = credential_env(load_config(root))
+        if boxed:
+            box = closing.enter_context(_closed(root, workspace, env, binary, codex))
+            if why := _lend(box, root, env, minutes, codex):
+                return Verdict(name, "could not check", why, Path())
+            system += CLOSED_BRIEF
         began = time.monotonic()
         if codex:
             chosen = model_of(load_config(root), model, "codex")
             env[runmod.EVALUATOR_SANDBOX] = "1"
-            absent = runmod.sandbox_leftovers(Path(tempfile.gettempdir()))
             got = runmod._codex_call(
                 binary, workspace, message, model=chosen,
                 resume=False, system=system, timeout_s=minutes * 60, env=env,
-                extra=runmod.codex_contained(),
-                answer=workspace.parent / f"{workspace.name}.txt")
-            (workspace.parent / f"{workspace.name}.txt").unlink(missing_ok=True)
-            runmod.remove_leftovers(absent)
+                extra=[], answer=workspace / ".answer.txt", box=box)
         else:
             # an OpenRouter id on Hermes is used as it is; a Claude level maps to its model
             chosen = model if host == "hermes" else model_of(load_config(root), model,
                                                              "claude-code")
             got = claude(binary, workspace, message, model=chosen, session_id=None,
                          system=system, timeout_s=minutes * 60, env=env, max_turns=None,
-                         extra=[], tools=["Read", "Glob", "Grep", "Write", "Edit"])
+                         extra=[], tools=["Read", "Glob", "Grep", "Write", "Edit"],
+                         **({"box": box} if box else {}))
         runmod.record_use(root, f"proof {name}", chosen, time.monotonic() - began, got)
         verdict, summary, checked, limit = _read_verdict(workspace)
         if error := got.get("error"):   # the session itself, not the tree: the evaluator's own
@@ -494,11 +546,15 @@ def _evaluate(root: Path, name: str, subject: str, model: str, minutes: int, cla
             verdict, summary, limit = "could not check", TREE_NOT_HELD, False
         elif uncopied and verdict != "verified":    # it may have failed for lack of them alone
             summary += f" (not in the evaluated copy, because not committed: {uncopied})"
+        if box and box.door.refused and verdict != "verified":   # it may be why
+            summary += (" (the evaluator is closed off from the internet and was refused "
+                        f"{', '.join(box.door.refused[:5])})")
         check, expect, failure = _read_check(workspace) if verdict == "could not check" \
             else ("", "", "")
         return Verdict(name, verdict, summary, Path(), checked, limit, check, expect, failure,
                        fault.read(workspace) if verdict == "not verified" else {})
     finally:
+        closing.close()
         from iaso.understand.recover import forget_sessions_under
 
         forget_sessions_under(workspace)   # report-251bc353: nor the host's session folder

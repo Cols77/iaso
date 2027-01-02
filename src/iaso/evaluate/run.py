@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from iaso import usage
-from iaso.evaluate import ask_server, proctree
+from iaso.evaluate import ask_server, closed, proctree
 from iaso.evaluate import issues as issues_mod
 from iaso.evaluate import score as score_mod
 from iaso.hosts.claude_code import ask_gate
@@ -328,15 +328,6 @@ def _codex_stand_in(folder: Path, ask: dict[str, str]) -> list[str]:
             "-c", f'{name}.default_tools_approval_mode="approve"']
 
 
-def codex_contained() -> list[str]:
-    """The Codex evaluator's sandbox (owner, 2026-11-29): ``workspace-write``, so it writes only
-    its work folder, the temporary folders and Codex's own; the network is on, because the case
-    it runs starts Codex sessions of its own. The built tree is read-only to it."""
-    own = os.environ.get("CODEX_HOME") or str(Path.home() / ".codex")
-    return ["-c", "sandbox_workspace_write.network_access=true",
-            "-c", f"sandbox_workspace_write.writable_roots={_toml([own])}"]
-
-
 # set in the Codex evaluator's environment, so the Codex sessions its case starts know of it
 EVALUATOR_SANDBOX = "IASO_EVAL_SANDBOX"
 # report-d00cbd91: set by the proof evaluator on Hermes, which has no sandbox: its own
@@ -403,20 +394,6 @@ def case_outside_copy(folder: Any, runs_dir: Any, root: Any, texts: Sequence[str
     return ""
 
 
-def inside_evaluator_sandbox() -> bool:
-    """Whether this process is held by the Codex evaluator's sandbox: it is marked so, and a
-    write to the home folder is really refused (the mark alone is never trusted). Codex cannot
-    start a sandbox inside one, so a session started here adds none and stays held by it
-    (owner, 2026-11-29: one outer sandbox)."""
-    if os.environ.get(EVALUATOR_SANDBOX) != "1":
-        return False
-    try:
-        with tempfile.TemporaryFile(prefix=".iaso-sandbox-check-", dir=Path.home()):
-            return False
-    except OSError:
-        return True
-
-
 def _codex_cause(text: str) -> str:
     """What to report of a failed Codex call: the line saying Codex cannot serve (its usage
     limit) when there is one, since later noise follows it (SR-463), else the end."""
@@ -463,22 +440,6 @@ def _codex_storage_diagnostic(stdout: str, stderr: str) -> str:
     return ""
 
 
-def sandbox_leftovers(temp: Path) -> list[Path]:
-    """The folders a Codex sandbox makes in a folder it may write, to keep them read-only,
-    that are not there now."""
-    return [p for name in (".git", ".agents", ".codex") if not (p := temp / name).exists()]
-
-
-def remove_leftovers(absent: list[Path]) -> None:
-    """Remove those left behind empty (a cut-off sandbox does): an empty ``/tmp/.git`` makes
-    every temporary folder look like part of a repository. Only empty folders go."""
-    for path in absent:
-        try:
-            path.rmdir()
-        except OSError:
-            pass
-
-
 # the words that make a variable's name a secret's (AWS_SECRET_ACCESS_KEY, GITHUB_PAT)
 _SECRET = re.compile(r"(?:^|_)(?:(?:API)?KEYS?|(?:AUTH)?TOKENS?|SECRETS?|PATS?)(?:_|$)"
                      r"|PASS(?:WORDS?|WD|PHRASES?)(?:_|$)|_(?:PASS|PWD)$", re.I)
@@ -516,29 +477,36 @@ def _claude_login(env: Mapping[str, str]) -> tuple[list[str], list[str]]:
             ["CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE"])
 
 
-def _codex_login(env: Mapping[str, str]) -> tuple[list[str], list[str]]:
-    """The prefixes and the names of the variables Codex logs in with: OpenAI's, and those of
-    the model provider its own config chooses."""
+def codex_provider(env: Mapping[str, str]) -> dict[str, Any]:
+    """The model provider Codex's own config chooses, with its ``id``; empty: OpenAI."""
     home = env.get("CODEX_HOME") or str(Path.home() / ".codex")
     try:
         config = tomllib.loads((Path(home) / "config.toml").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         config = {}
     chosen = config.get("model_provider")
-    key = config.get("model_providers", {}).get(chosen, {}).get("env_key")
+    return {**config.get("model_providers", {}).get(chosen, {}), "id": chosen} if chosen else {}
+
+
+def _codex_login(env: Mapping[str, str]) -> tuple[list[str], list[str]]:
+    """The prefixes and the names of the variables Codex logs in with: OpenAI's, and those of
+    the model provider its own config chooses."""
+    provider = codex_provider(env)
+    chosen, key = provider.get("id"), provider.get("env_key")
     return (["OPENAI_", "CODEX_", "AZURE_OPENAI_",
              *(["AWS_"] if chosen == "amazon-bedrock" else [])], [key] if key else [])
 
 
 def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: bool, system: str,
                 timeout_s: float | None, env: dict[str, str] | None, extra: list[str],
-                answer: Path) -> dict[str, Any]:
+                answer: Path, box: closed.Box | None = None) -> dict[str, Any]:
     """One ``codex exec`` call in ``cwd`` (``exec resume --last`` when ``resume``: a resume has
     no ``-C`` or ``-s``, so the folder is the process's and the sandbox is a ``-c``)."""
     from iaso.background import GIT_HOOK_VARS
     from iaso.understand.dispatch import providers
 
-    mode = "danger-full-access" if inside_evaluator_sandbox() else "workspace-write"
+    # Codex cannot start a sandbox inside one: in the evaluator's box it adds none of its own
+    mode = "danger-full-access" if box or closed.inside() else "workspace-write"
     flags = ["-c", f"sandbox_mode={_toml(mode)}", "--dangerously-bypass-hook-trust",
              "--skip-git-repo-check", *(["-m", model] if model else []),
              "-o", str(answer), *extra]
@@ -554,6 +522,7 @@ def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: boo
     out = {"text": "", "session_id": "last" if resume else None, "capped": False, "error": "",
            "raw": None, "host": "codex"}
     text = message if resume or not system else f"{system}\n\n{message}"
+    argv = box.argv(argv, env) if box else argv
     try:
         done = proctree.run(argv, input=text, cwd=cwd, env=env, timeout=timeout_s)
     except subprocess.TimeoutExpired:
@@ -580,7 +549,8 @@ def _codex_call(binary: str, cwd: Path, message: str, *, model: str, resume: boo
 
 def _claude_call(binary: str, scratch: Path, message: str, *, model: str, session_id: str | None,
                  system: str, timeout_s: float | None, env: dict[str, str] | None,
-                 max_turns: int | None, extra: list[str], tools: list[str]) -> dict[str, Any]:
+                 max_turns: int | None, extra: list[str], tools: list[str],
+                 box: closed.Box | None = None) -> dict[str, Any]:
     argv = [binary, "-p", "--model", model, "--output-format", "json", *extra,
             *(["--max-turns", str(max_turns)] if max_turns else []),
             "--permission-mode", "acceptEdits",
@@ -604,6 +574,7 @@ def _claude_call(binary: str, scratch: Path, message: str, *, model: str, sessio
 
     argv[1:1] = login_args(env)   # report-31313dfd: started from an agent's shell
     out = {"text": "", "session_id": session_id, "capped": False, "error": ""}
+    argv = box.argv(argv, env) if box else argv
     try:
         done = proctree.run(argv, input=message, cwd=scratch, env=env, timeout=timeout_s)
     except subprocess.TimeoutExpired:
