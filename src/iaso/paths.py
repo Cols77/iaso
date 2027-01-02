@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 # where the installers put the claude command: npm's global prefix, the native installer,
@@ -28,6 +30,40 @@ def state_dir(root: Path) -> Path:
     """``<root>/.iaso``: the only records folder iaso supports (an old project is converted,
     SR-432)."""
     return Path(root) / ".iaso"
+
+
+def drop_links_out(root: Path, session: str,
+                   confined: Callable[[], bool] = lambda: True) -> list[str]:
+    """Remove each link in iaso's folder that leads out of the project; their names, and where
+    they led. iaso makes none, and any program of the project can: one in a host's sandbox would
+    have a hook or the worker, which run outside it, write in a folder it can't reach itself.
+    shortcut: a link made between this look and a write is still followed; open each folder by
+    handle (``dir_fd``) if that is ever seen. ``.iaso`` itself may be a link: iaso's own folder
+    names stand between its target and every file it writes. ``confined`` says whether the host
+    has a sandbox, and is asked only once such a link is found."""
+    top, home = state_dir(root), Path(root).resolve()
+    gone: list[str] = []
+
+    def look(place: Path) -> None:
+        try:
+            entries = list(os.scandir(place))
+        except OSError:
+            return
+        for entry in entries:
+            if entry.is_symlink():
+                target = Path(entry.path).resolve()
+                if not target.is_relative_to(home) and confined():
+                    try:
+                        os.unlink(entry.path)
+                    except OSError:
+                        continue
+                    gone.append(f"{Path(entry.path).relative_to(root).as_posix()} -> {target}")
+
+    # first the folder above: what is below a link that goes is never looked into. Of the session
+    # folders only this one's, where its hooks and worker write: all of them took 10 ms a hook
+    for place in (top, top / "cache", top / "log", top / "session", top / "session" / session):
+        look(place)
+    return gone
 
 
 def holds_records(candidate: Path) -> bool:

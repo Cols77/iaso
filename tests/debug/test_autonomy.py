@@ -12,7 +12,7 @@ import pytest
 from boundary.test_landing import debug_cases, docs, land_branch
 from mergedriver.mdhelpers import commit_all, run_git
 
-from iaso import debug
+from iaso import debug, selfdebug
 from iaso.boundary import landing
 from iaso.understand import files
 
@@ -27,6 +27,7 @@ def own(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (repo / "pyproject.toml").write_text('[project]\nname = "iaso"\n', "utf-8")
     (repo / "src" / "iaso").mkdir(parents=True)
     (repo / "src" / "iaso" / "__init__.py").write_text("", "utf-8")
+    monkeypatch.setattr(selfdebug, "_known", lambda: [repo])
     commit_all(repo, "iaso-shaped")
     monkeypatch.setenv("IASO_SESSION_ID", "s1")
     monkeypatch.setattr(backlog, "queue_waiting", lambda core, session, **kw: backlog.Started())

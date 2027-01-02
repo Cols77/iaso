@@ -8,6 +8,7 @@ git is real."""
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -73,12 +74,13 @@ def no_real_models(monkeypatch, tmp_path) -> None:
 
 
 @pytest.fixture
-def iaso_repo(repo: Path, write_record) -> Path:
+def iaso_repo(repo: Path, write_record, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A iaso-shaped repository with a defect in src/iaso/calc.py, a requirement whose code
     link names it and a decision pinned to the requirement; one open debug case."""
     (repo / "pyproject.toml").write_text('[project]\nname = "iaso"\n', "utf-8")
     (repo / "src" / "iaso").mkdir(parents=True)
     (repo / "src" / "iaso" / "__init__.py").write_text("", "utf-8")
+    monkeypatch.setattr(selfdebug, "_known", lambda: [repo])
     (repo / "src" / "iaso" / "calc.py").write_text(
         "def add(a, b):\n    return a - b  # BUG\n", "utf-8")
     write_record(repo, SR1.format(suffix=""))
@@ -501,3 +503,64 @@ def test_a_gone_sessions_other_jobs_are_not_read_and_a_closed_case_is_closed(
     queue.retry_failed(core, "new")
     assert jobs.load(iaso_repo, "new", job.id) is None
     assert not queue.failures(core, "old")                   # closed: not looked at again
+
+
+def test_a_project_that_looks_like_iasos_gets_no_fix_from_a_job_left_in_it(
+        iaso_repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The case and the job are files any agent there can write; the worker that reads them runs
+    outside a host's sandbox, and a fix starts an agent and the project's tests."""
+    from iaso.understand import queue, worker
+
+    ran = tmp_path / "ran"
+    claude = tmp_path / "claude-bin" / "claude"
+    claude.write_text(f"#!/bin/sh\necho \"$@\" >> '{ran}'\n", encoding="utf-8")
+    claude.chmod(0o755)
+    monkeypatch.setattr(selfdebug, "_known", lambda: [tmp_path / "iaso"])
+    core = open_core(iaso_repo)
+    queue.enqueue(core, kind.build(core, "s", case=CASE))
+    worker.run_once(core, "s")
+    assert not ran.exists() and not (iaso_repo / ".iaso" / "wt").exists()
+    assert not _git(iaso_repo, "branch", "--list", "debug/*").strip()
+
+
+def test_iasos_own_repository_is_known_from_outside_it(
+        iaso_repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The rule of the hook script: the plugin loaded from there, or the owner's settings."""
+    monkeypatch.undo()
+    monkeypatch.setenv("IASO_HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("IASO_PLUGIN_ROOT", raising=False)
+    assert selfdebug.looks_own(iaso_repo) and not selfdebug._own(iaso_repo)
+    assert selfdebug._own(Path(selfdebug.__file__).resolve().parents[2])
+    monkeypatch.setenv("IASO_PLUGIN_ROOT", str(iaso_repo / "plugin"))
+    assert selfdebug._own(iaso_repo)
+    tree = tmp_path / "tree"
+    _git(iaso_repo, "worktree", "add", "-q", "-b", "side", str(tree))
+    assert selfdebug._own(tree)
+    other = tmp_path / "other"      # a project whose .git only points at iaso's
+    shutil.copytree(tree, other)
+    assert selfdebug.looks_own(other) and not selfdebug._own(other)
+
+
+def test_no_fix_runs_from_a_codex_session_and_one_in_claude_code_takes_the_case(
+        iaso_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from iaso.understand import files, queue, worker
+
+    ran: list[str] = []
+    monkeypatch.setattr(selfdebug, "fix", lambda core, case, **_k: ran.append(case["id"])
+                        or selfdebug.Outcome("reported", "", ""))
+    core = open_core(iaso_repo)
+
+    def turn(session: str) -> None:
+        kind.take_up(core, session)
+        worker.run_once(core, session)
+
+    monkeypatch.setenv("IASO_HOST", "codex")
+    queue.enqueue(core, kind.build(core, "in-codex", case=CASE))
+    turn("in-codex")
+    turn("in-codex")
+    (case,) = [c for c in debug.all_cases(iaso_repo) if c["id"] == CASE]
+    assert not ran and case["state"] == "open" and "Claude Code" in case["waiting"]
+    assert len(list(files.jobs_dir(iaso_repo, "in-codex").glob("selfdebug-*"))) == 1
+    monkeypatch.setenv("IASO_HOST", "claude-code")
+    turn("in-claude")
+    assert ran == [CASE]

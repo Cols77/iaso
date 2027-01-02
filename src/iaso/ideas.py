@@ -711,6 +711,10 @@ def put_off(root: Path | str, items: list[dict[str, str]], loop: str,
     """SR-647: each part the loop ``loop`` puts off is an idea. The same part again, from it or
     from an intent it ``replaces``, updates its idea; one only close to another is added and
     names it, for the clean-up to sort out."""
+    from iaso import gitfolder
+
+    if gitfolder.closed(root):
+        return gitfolder.ask(root, "put_off", items=items, loop=loop, replaces=list(replaces))
     out = []
     with change(root) as rows:
         for item in items:
@@ -889,16 +893,25 @@ def _add(root: Path, args: argparse.Namespace) -> list[str]:
         items = [{"idea": args.text, "why": args.why, "priority": args.priority,
                   "reason": args.reason}]
     loop = args.loop if args.loop is not None else _loop_here(root)
+    from iaso import gitfolder
+
+    out = [f"not added, already built by {item['built']}: {item['idea']}"
+           for item in items if item.get("built")]
+    found = [{"text": str(item["idea"]).strip(), "why": str(item["why"]).strip(),
+              "loop": str(item.get("loop") or loop), "priority": str(item["priority"]),
+              "reason": str(item.get("reason") or "").strip()}
+             for item in items if not item.get("built")]
+    return out + (gitfolder.ask(root, "ideas", ideas=found) if gitfolder.closed(root)
+                  else agents_ideas(root, found))
+
+
+def agents_ideas(root: Path | str, found: list[dict[str, str]]) -> list[str]:
+    """Save ideas of the agent's; a line for each."""
     out = []
     with change(root) as rows:
-        for item in items:
-            if item.get("built"):
-                out.append(f"not added, already built by {item['built']}: {item['idea']}")
-                continue
-            near = nearest(rows, str(item["idea"]))
-            row = new(rows, str(item["idea"]).strip(), why=str(item["why"]).strip(),
-                      loop=str(item.get("loop") or loop), priority=str(item["priority"]),
-                      reason=str(item.get("reason") or "").strip(), near=near)
+        for idea in found:
+            near = nearest(rows, idea["text"])
+            row = new(rows, near=near, **idea)
             out += [f"{row['id']} added, marked as the agent's: {row['text']}",
                     *filter(None, [near_line(near)])]
     return out

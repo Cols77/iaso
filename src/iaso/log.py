@@ -1641,10 +1641,28 @@ def _pending(root: Path) -> tuple[list[Path], set[str]]:
     for note in notes:
         try:
             held = json.loads(note.read_text(encoding="utf-8"))
-            own |= {rel for rel, digest in held.items() if _file_digest(root, rel) == digest}
+            own |= {rel for rel, digest in held.items() if _ours(root, rel)
+                    and _file_digest(root, rel) == digest}
         except (OSError, ValueError, AttributeError):
             continue    # taken by another process, or unreadable
     return notes, own
+
+
+def _ours(root: Path, rel: str) -> bool:
+    """A file another process says iaso wrote may be committed for it: an agent can write that
+    note too, and its sandbox may keep it from committing. So only what lies in iaso's own folder,
+    never the settings, and an entry of the owner, the judge or a proof only with its receipt."""
+    from iaso import ownerstore
+
+    folder = state_dir(root).name
+    parts = rel.split("/")
+    if parts[0] != folder or len(parts) < 3 or {"", ".", ".."} & set(parts):
+        return False
+    if parts[1] != "log" or not (root / rel).is_file():
+        return True
+    raw = _parse_entry((root / rel).read_bytes()) or {}
+    return not (ownerstore.claims_owner(raw) or ownerstore.judges(raw)
+                or ownerstore.proves(raw)) or ownerstore.recorded(root, raw)
 
 
 def _keep_pending(root: Path, paths: Iterable[str]) -> None:
@@ -1764,8 +1782,10 @@ def commit_asked(key: str, records: Mapping[str, bool], names: Sequence[str]) ->
     Returns the lines saying what stays uncommitted; the worker logs them or, when another git
     command held the index (``busy_index``), asks again."""
     mine, mine_records = _WRITTEN.get(key), _RECORDS.get(key)
-    _RECORDS[key] = {**records, **(mine_records or {})}
-    _WRITTEN[key] = [*(mine or []), *names]
+    root, folder = Path(key), f"{state_dir(Path(key)).name}/log/"
+    _RECORDS[key] = {**{p: clean for p, clean in records.items() if _ours(root, p)},
+                     **(mine_records or {})}
+    _WRITTEN[key] = [*(mine or []), *(n for n in names if _ours(root, folder + n))]
     try:
         with live_only():   # SR-287 EX-4: part of a hook, so no archive segment is opened
             return commit_written(key)
@@ -1788,14 +1808,17 @@ def _commit_in(root: Path) -> str:
     entries = written_here(root)
     if not (records or entries or _waiting(root)) or not _on_default(root):
         return ""
+    from iaso import gitfolder
+
     held = [name for name in _IN_PROGRESS if (root / ".git" / name).exists()]
-    if held:    # no git run and no note read: only what this process wrote is noted
+    closed = gitfolder.closed(root)     # a sandboxed command: the next hook, outside it, commits
+    if held or closed:  # no git run and no note read: only what this process wrote is noted
         own = sorted({*(p for p, clean in records.items() if clean), *entries})
         if own:
             _keep_pending(root, own)
         records.clear()
         return (f"iaso: {len(own)} file(s) iaso wrote stay uncommitted: {held[0]} shows a "
-                "git command in progress") if own else ""
+                "git command in progress") if own and not closed else ""
     notes, waiting = _pending(root)
     own = committable(root, sorted({*(p for p, clean in records.items() if clean), *entries,
                                     *waiting}))

@@ -171,8 +171,12 @@ class Logged:
 
     def run(self, job: Job, *, system: str, user: str, schema: Mapping[str, Any],
             on_step: Callable[[str], None]) -> Mapping[str, Any]:
-        from iaso import modelruns
+        from iaso import gitfolder, modelruns
 
+        # Codex's name for it; a hook or the worker, outside the sandbox, may inherit it
+        if os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED") and gitfolder.closed(self.root):
+            raise DispatchError("run", "Codex's sandbox has no network, so iaso asks at the end "
+                                       "of the turn, outside it")
         try:
             answer = self.inner.run(job, system=system, user=user, schema=schema,
                                     on_step=on_step)
