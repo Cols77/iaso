@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -118,3 +119,21 @@ def test_the_question_is_about_the_end_now_and_later_decisions_supersede() -> No
     text = repin.decider_prompt(requirement="R", link_id=LINK, link_kind="implemented_by",
                             path="src/calc.py", change="", requirement_before="old", end=CODE)
     assert "as it was when the link was pinned" in text and "did not change" in text
+
+
+@pytest.mark.parametrize(("link_kind", "says"), [
+    ("implemented_by", "whether the code linked to one requirement"),
+    ("derives_from", "Silence is never\na reason"), ("decides", "Silence is never\na reason"),
+    ("supersedes", "the two are meant to differ")])
+def test_a_link_between_two_records_is_not_read_as_code(link_kind: str, says: str) -> None:
+    """numer-s1, 2027-01-01: an intent "did not do" the detail its requirement had added."""
+    asked = []
+
+    def run(job, *, system, user, schema, on_step):
+        asked.append(system)
+        return {"verdict": "unchanged", "reason": "r", "confidence": 0.9}
+
+    ModelMeaningJudge(SimpleNamespace(name="c", model="haiku", run=run)).same_meaning(
+        requirement="SR-001: a sixth book is refused", link_id=LINK, link_kind=link_kind,
+        path="x", before="five books", after="five books", requirement_before="five books")
+    assert says in asked[0]
